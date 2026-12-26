@@ -144,3 +144,111 @@ it("bounds output without emitting a partial result", () => {
   expect(writeResult(oversized, { text: "x".repeat(1024 * 1024 + 1) })).toBe(false);
   expect(oversized.read()).toBeNull();
 });
+
+describe("attribution and acquisition claims", () => {
+  it("rejects omitted WebView samples instead of masking a 100 MiB regression", () => {
+    const input = comparison();
+    expect(run("check", JSON.stringify(input)).status).toBe(0);
+    const local = input.candidate.series[0];
+    if (!local) throw new Error("fixture incomplete");
+    for (const trial of local.trials) {
+      if (!("idle" in trial)) throw new Error("fixture incomplete");
+      for (const point of trial.idle) {
+        const webview = point.members.find((member) => member.id === "webview");
+        if (!webview) throw new Error("fixture incomplete");
+        webview.pssBytes += 100 * 1048576;
+      }
+    }
+    const complete = run("check", JSON.stringify(input));
+    expect(complete.status).toBe(1);
+    const result: unknown = JSON.parse(complete.stdout);
+    if (!isRecord(result) || !Array.isArray(result.overruns)) throw new Error("invalid report");
+    expect(result.overruns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metric: "idle-memory-peak",
+          observed: 170,
+          ceiling: 70,
+          unit: "MiB",
+        }),
+      ]),
+    );
+    for (const trial of local.trials) {
+      if (!("idle" in trial)) throw new Error("fixture incomplete");
+      for (const point of trial.idle)
+        point.members = point.members.filter((member) => member.id !== "webview");
+    }
+    const incomplete = run("check", JSON.stringify(input));
+    expect(incomplete.status).toBe(2);
+    expect(incomplete.stdout).toBe("");
+    expect(incomplete.stderr).toContain("invalid");
+  });
+
+  it("rejects a final sample before the last input rather than masking a 400 MiB regression", () => {
+    const input = comparison();
+    const margin = input.policy.margins.find((row) => row.metric === "replay-rate");
+    if (!margin) throw new Error("fixture incomplete");
+    margin.margin = 1;
+    expect(run("check", JSON.stringify(input)).status).toBe(0);
+    const replay = input.candidate.series[1];
+    if (!replay) throw new Error("fixture incomplete");
+    for (const trial of replay.trials) {
+      if (!("replay" in trial)) throw new Error("fixture incomplete");
+      const final = trial.replay.at(-1);
+      const app = final?.members.find((member) => member.id === "app");
+      if (!final || !app) throw new Error("fixture incomplete");
+      app.pssBytes += 400 * 1048576;
+    }
+    const complete = run("check", JSON.stringify(input));
+    expect(complete.status).toBe(1);
+    const result: unknown = JSON.parse(complete.stdout);
+    if (!isRecord(result) || !Array.isArray(result.overruns)) throw new Error("invalid report");
+    expect(result.overruns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metric: "replay-growth",
+          observed: 700,
+          ceiling: 300,
+          unit: "MiB",
+        }),
+      ]),
+    );
+    for (const trial of replay.trials) {
+      if (!("replay" in trial)) throw new Error("fixture incomplete");
+      const final = trial.replay.at(-1);
+      const app = final?.members.find((member) => member.id === "app");
+      if (!final || !app) throw new Error("fixture incomplete");
+      final.timeMs -= 100;
+      app.pssBytes -= 400 * 1048576;
+    }
+    const incomplete = run("check", JSON.stringify(input));
+    expect(incomplete.status).toBe(2);
+    expect(incomplete.stdout).toBe("");
+    expect(incomplete.stderr).toContain("invalid");
+  });
+
+  it.each(["measure", "check"])(
+    "limits the %s CLI result to declared observations even when labels claim a package",
+    (command) => {
+      const input = comparison();
+      expect(run("check", JSON.stringify(input)).status).toBe(0);
+      for (const document of [input.baseline, input.candidate]) {
+        document.origin = "observed";
+        document.environment.kind = "packaged-native";
+      }
+      input.policy.scope = "package";
+      input.policy.environment = "packaged-native";
+      const document = command === "measure" ? input.candidate : input;
+      const result = run(command, JSON.stringify(document));
+      expect(result.status).toBe(0);
+      const report: unknown = JSON.parse(result.stdout);
+      expect(report).toMatchObject({
+        evidence: {
+          basis: "declared-observations",
+          acquisition: "unverified",
+          packageQualification: "not-established",
+        },
+      });
+    },
+  );
+});

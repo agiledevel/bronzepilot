@@ -174,3 +174,100 @@ it("lists missing milestone scenarios with reasons and represented counts", () =
     expect(entry?.reason.trim().length).toBeGreaterThan(0);
   }
 });
+
+describe("independent process attribution", () => {
+  it.each(["local", "terminal-replay"])(
+    "requires an independently supplied %s roster",
+    (workload) => {
+      const good = observations();
+      expect(measure(good)).toBeDefined();
+      const input: Record<string, unknown> = structuredClone(good);
+      input.series = good.series.map((series) => {
+        if (series.workload !== workload) return series;
+        const { roster, ...withoutRoster } = series;
+        if (roster.length === 0) throw new Error("fixture incomplete");
+        return withoutRoster;
+      });
+      expect(() => measure(input)).toThrow(/invalid/i);
+    },
+  );
+  it.each(["local", "terminal-replay"])(
+    "requires the declared WebView at tick zero and every %s tick",
+    (workload) => {
+      const input = observations();
+      expect(measure(input)).toBeDefined();
+      const series = input.series.find((item) => item.workload === workload);
+      if (!series) throw new Error("fixture incomplete");
+      for (const trial of series.trials) {
+        const points = "idle" in trial ? trial.idle : trial.replay;
+        for (const point of points)
+          point.members = point.members.filter((member) => member.id !== "webview");
+      }
+      expect(() => measure(input)).toThrow(/invalid/i);
+    },
+  );
+  it.each(["local", "terminal-replay"])(
+    "requires the WebView role in the independent %s roster",
+    (workload) => {
+      const input = observations();
+      expect(measure(input)).toBeDefined();
+      const series = input.series.find((item) => item.workload === workload);
+      if (!series) throw new Error("fixture incomplete");
+      series.roster = series.roster.filter((member) => member.role !== "webview");
+      for (const trial of series.trials) {
+        const points = "idle" in trial ? trial.idle : trial.replay;
+        for (const point of points)
+          point.members = point.members.filter((member) => member.id !== "webview");
+      }
+      expect(() => measure(input)).toThrow(/invalid/i);
+    },
+  );
+  it.each(["application", "helper", "webview"])(
+    "rejects a missing %s role even when tick members are present",
+    (role) => {
+      const input = observations();
+      expect(measure(input)).toBeDefined();
+      const series = input.series[0];
+      if (!series) throw new Error("fixture incomplete");
+      series.roster = series.roster.filter((member) => member.role !== role);
+      expect(() => measure(input)).toThrow(/invalid/i);
+    },
+  );
+  it.each([
+    ["local", "application", "app"],
+    ["local", "helper", "helper"],
+    ["local", "webview", "webview"],
+    ["terminal-replay", "application", "app"],
+    ["terminal-replay", "helper", "helper"],
+    ["terminal-replay", "webview", "webview"],
+  ])("rejects %s when %s is omitted from both roster and every sample", (workload, role, id) => {
+    const input = observations();
+    expect(measure(input)).toBeDefined();
+    const series = input.series.find((item) => item.workload === workload);
+    if (!series) throw new Error("fixture incomplete");
+    series.roster = series.roster.filter((member) => member.role !== role);
+    for (const trial of series.trials) {
+      const points = "idle" in trial ? trial.idle : trial.replay;
+      for (const point of points)
+        point.members = point.members.filter((member) => member.id !== id);
+    }
+    expect(() => measure(input)).toThrow(/invalid/i);
+  });
+});
+
+describe("final replay sample ordering", () => {
+  it.each(["before-input", "before-drain"])(
+    "rejects final sample %s while accepting the equality boundary",
+    (fault) => {
+      const input = observations();
+      expect(measure(input)).toBeDefined();
+      const trial = input.series[1]?.trials[0];
+      if (!trial || !("replay" in trial)) throw new Error("fixture incomplete");
+      const final = trial.replay.at(-1);
+      if (!final) throw new Error("fixture incomplete");
+      if (fault === "before-input") final.timeMs -= 100;
+      if (fault === "before-drain") final.drainMs += 50;
+      expect(() => measure(input)).toThrow(/invalid/i);
+    },
+  );
+});

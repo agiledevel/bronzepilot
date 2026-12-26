@@ -36,8 +36,8 @@ export function observations() {
       ],
       completed: i,
       inputMs: i * 1000,
-      completionMs: i === 0 ? 0 : i * 1000 + 10,
-      drainMs: i === 0 ? 0 : i * 1000 + 20,
+      completionMs: i === 0 || i === 300 ? i * 1000 : i * 1000 + 10,
+      drainMs: i === 0 || i === 300 ? i * 1000 : i * 1000 + 20,
       drained: true,
     })),
     replayClosed: true,
@@ -60,6 +60,11 @@ export function observations() {
     const { replay, replayClosed, replayCloseMs, probe } = trial(index);
     return { index, replay, replayClosed, replayCloseMs, probe };
   };
+  const roster = () => [
+    { id: "app", role: "application" },
+    { id: "helper", role: "helper" },
+    { id: "webview", role: "webview" },
+  ];
   return {
     version: 1,
     source: { revision: "a".repeat(40), artifactFormat: "deb", artifactDigest: "b".repeat(64) },
@@ -94,11 +99,13 @@ export function observations() {
     series: [
       {
         workload: "local",
+        roster: roster(),
         load: "local",
         trials: Array.from({ length: 5 }, (_, i) => localTrial(i)),
       },
       {
         workload: "terminal-replay",
+        roster: roster(),
         load: "synthetic",
         trials: Array.from({ length: 5 }, (_, i) => replayTrial(i)),
       },
