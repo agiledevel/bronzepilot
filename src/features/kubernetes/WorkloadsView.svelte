@@ -49,6 +49,26 @@ and its header stays visible while rows scroll.
   const displayedPods = $derived(workloads.watchPods);
   const readinessLabel = (readiness: string): string => readiness.replaceAll("_", " ");
 
+  /** Adds a keyboard stop while the table has content outside its scroll area. */
+  function makeTableScrollable(region: HTMLDivElement): () => void {
+    if (typeof ResizeObserver === "undefined") {
+      region.tabIndex = 0;
+      return () => undefined;
+    }
+    function updateTabStop(): void {
+      const scrolls =
+        region.scrollHeight > region.clientHeight || region.scrollWidth > region.clientWidth;
+      region.tabIndex = scrolls ? 0 : -1;
+    }
+
+    const observer = new ResizeObserver(updateTabStop);
+    observer.observe(region);
+    const table = region.querySelector("table");
+    if (table !== null) observer.observe(table);
+    updateTabStop();
+    return () => observer.disconnect();
+  }
+
   /** Escape abandons unsubmitted edits and restores the applied fields without listing. */
   function restoreOnEscape(event: KeyboardEvent): void {
     if (event.key === "Escape") {
@@ -243,6 +263,9 @@ and its header stays visible while rows scroll.
         {#if displayedPods.length > 0}
           <div
             class="min-h-0 min-w-0 flex-1 overflow-auto rounded-base border border-surface-200-800"
+            role="region"
+            aria-label="Pod table scroll area"
+            {@attach makeTableScrollable}
           >
             <table class="w-full min-w-[36rem] text-left text-base">
               <caption class="sr-only">
