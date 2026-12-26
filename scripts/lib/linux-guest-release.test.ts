@@ -8,6 +8,7 @@ import type {
   GuestOperation,
   GuestPorts,
   GuestReport,
+  GuestResult,
 } from "./linux-guests";
 
 const ubuntu: GuestId = "bronzepilot-tp05-ubuntu-2204";
@@ -110,6 +111,25 @@ function ports(): FakePorts {
 }
 const run = (p: GuestPorts) => runGuest(ubuntu, p, new AbortController().signal);
 
+function reservationConsumer() {
+  const state = { held: true, requests: 0, releases: 0, authorizations: 0 };
+  return {
+    state,
+    requestPreparation() {
+      state.requests += 1;
+    },
+    consume(outcome: GuestResult) {
+      if (outcome.ownership === "release-authorized") {
+        state.authorizations += 1;
+        if (state.held) {
+          state.held = false;
+          state.releases += 1;
+        }
+      }
+    },
+  };
+}
+
 describe("real immutable input", () => {
   function realManifest(): GuestManifest {
     const content = readFileSync(
@@ -196,10 +216,10 @@ describe("terminal release authority", () => {
     });
     const p = ports();
     const perform = p.perform.bind(p);
-    let reservation = true;
-    let releases = 0;
+    const consumer = reservationConsumer();
     p.perform = async (operation, signal) => {
       if (operation === "release-ownership") {
+        consumer.requestPreparation();
         p.events.push(operation);
         entered();
         await gate;
@@ -217,27 +237,25 @@ describe("terminal release authority", () => {
       ]);
       await vi.advanceTimersByTimeAsync(120_000);
       const outcome = await pending;
-      // Model the caller consuming the disposition before any assertion can stop it.
-      if (outcome.ownership === "release-authorized") {
-        reservation = false;
-        releases += 1;
-      }
-      const reservationAtReturn = reservation;
-      const releasesAtReturn = releases;
+      // Consume the terminal disposition before any assertion can stop the caller.
+      consumer.consume(outcome);
+      const atReturn = { ...consumer.state };
       const captured = { ...outcome };
       if (late === "resolve") resolveGate();
       else rejectGate(new Error("synthetic late rejection"));
       await vi.advanceTimersByTimeAsync(0);
-      expect(reservationAtReturn).toBe(true);
-      expect(releasesAtReturn).toBe(0);
-      expect(reservation).toBe(true);
-      expect(releases).toBe(0);
+      expect(atReturn.requests).toBe(1);
+      expect(consumer.state.requests).toBe(1);
+      expect(atReturn.held).toBe(true);
+      expect(atReturn.authorizations).toBe(0);
+      expect(atReturn.releases).toBe(0);
+      expect(consumer.state.held).toBe(true);
+      expect(consumer.state.authorizations).toBe(0);
+      expect(consumer.state.releases).toBe(0);
       expect(captured.status).not.toBe(0);
       expect(captured.cleanupOk).toBe(false);
       expect(captured.ownership).toBe("retain");
       expect(outcome).toEqual(captured);
-      expect(reservation).toBe(true);
-      expect(releases).toBe(0);
     } finally {
       timeout.mockRestore();
       vi.useRealTimers();
@@ -321,8 +339,11 @@ describe("terminal release authority", () => {
     });
     const p = ports();
     const perform = p.perform.bind(p);
+    let preparationSignal: AbortSignal | undefined;
     p.perform = async (operation, signal) => {
+      if (operation === "shutdown") elapsed = 70_000;
       if (operation === "release-ownership") {
+        preparationSignal = signal;
         p.events.push(operation);
         entered();
         await gate;
@@ -338,7 +359,12 @@ describe("terminal release authority", () => {
           throw new Error("Preparation was not entered");
         }),
       ]);
+      expect(elapsed).toBe(70_000);
+      expect(p.events).toContain("shutdown");
+      expect(preparationSignal?.aborted).toBe(false);
+      // 120001 ms since cleanup began, but only 50001 ms since preparation began.
       elapsed = 120_001;
+      expect(preparationSignal?.aborted).toBe(false);
       open();
       const outcome = await pending;
       expect(outcome.status).not.toBe(0);
@@ -353,12 +379,22 @@ describe("terminal release authority", () => {
 
   it("authorizes exactly one simulated release after timely preparation", async () => {
     const p = ports();
+    const consumer = reservationConsumer();
+    const perform = p.perform.bind(p);
+    p.perform = async (operation, signal) => {
+      if (operation === "release-ownership") consumer.requestPreparation();
+      await perform(operation, signal);
+    };
     const outcome = await run(p);
-    const releases = outcome.ownership === "release-authorized" ? 1 : 0;
+    consumer.consume(outcome);
+    expect(consumer.state.requests).toBe(1);
+    expect(consumer.state.authorizations).toBe(1);
+    expect(consumer.state.releases).toBe(1);
+    expect(consumer.state.held).toBe(false);
     expect(outcome.status).toBe(0);
     expect(outcome.cleanupOk).toBe(true);
+    expect(outcome.ownership).toBe("release-authorized");
     expect(p.events.filter((event) => event === "release-ownership")).toHaveLength(1);
-    expect(releases).toBe(1);
   });
 
   it.each([
