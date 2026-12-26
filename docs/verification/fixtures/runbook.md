@@ -1,8 +1,8 @@
-# Talos fixture session runbook
+# Talos fixture runbook
 
-Read the series [README](README.md) first. This runbook is the procedure for one session that uses the disposable Talos fixture. Documents 01 to 04 depend on it.
+The procedure for one session on the disposable Talos fixture. The [allowlist](talos-c4-disposable.md) is the authority for what may touch the fixture and the host. **If a command here differs from the allowlist, the allowlist wins**; fix this file in the same change. The allowlist also keeps accounts of early failed attempts with "do not retry" statements; its later remediation and restoration sections supersede those.
 
-The [fixture allowlist](../../verification/fixtures/talos-c4-disposable.md) is the authority for what may touch the fixture and the host. The commands below were copied from it on 2026-10-12 for convenience. **If a command here differs from the allowlist, the allowlist wins**, and you record the difference in the [ledger](ledger.md). The allowlist also contains accounts of early failed attempts with "do not retry" statements; its later diagnosis, remediation, and restoration sections supersede those.
+Record the session on the active issue, and accepted results in the matching file under `docs/verification/`.
 
 ## What the fixture is
 
@@ -27,7 +27,7 @@ The fixture holds only synthetic credentials that Talos generates. It is created
 - Touch only this fixture. Never contact, inspect, or change any other Docker, libvirt, Talos, or Kubernetes cluster, including the owner's `Win11 Jump` virtual machine.
 - Change host firewall and network configuration only by the remediation block below, and remove it before the session ends. The F4 allowlist also permits one exact fixture-endpoint TCP socket reset as a live watch interruption; it leaves host configuration unchanged.
 - The only Talos actions authorized after provisioning are: issuing the two role-scoped client configurations, rebooting the worker `10.79.0.5` with the admin identity, and sending `SIGSTOP` or `SIGCONT` to the worker's own QEMU process. No reset, no upgrade, and nothing on a control plane.
-- Kubernetes actions are authorized only once the allowlist names them. Document 02 adds them before using them.
+- Kubernetes actions are authorized only once the allowlist names them.
 - **Never let `talosctl` load the host's ambient configuration.** The host has an owner configuration at `~/.talos/config` whose contexts point at owner clusters. Set the guard in step 1 before any `talosctl` command, and give every command that contacts a server an explicit `--talosconfig /tmp/tpc4/...` file. The only `talosctl` commands that may run without that flag are `version --client`, `cluster create`, and `cluster destroy`, in the forms written below.
 - **Amend the allowlist before an action it does not yet authorize, never afterwards.**
 - If any step is denied by the session's permission policy, stop, restore what you have changed, and record it. Do not work around a denial.
@@ -40,8 +40,8 @@ Two things still apply. Never contact a VPN host in that range as part of fixtur
 
 ## Step 1: tools
 
-1. Provision the pinned toolchain as the series README describes.
-2. Confirm the pinned binary with `src-tauri/.local-tools/talosctl version --client`, which must report v1.14.2, and check that its SHA-256 matches the `talosctl-linux-amd64` entry in the v1.14.2 release's `sha256sum.txt`. On 2026-10-12 that value was `c6c9552b0e5f767352c595fa1c0af4f186f697488646872955057d23990a66c4`; verify it against the release, do not trust this line. **Never run `talosctl version` without `--client` here.** Without it the command also asks a server for its version, and on 2026-10-13 that loaded the ambient configuration and contacted the owner's node `10.0.10.79` (ledger blocker B6).
+1. Provision the pinned toolchain with `node scripts/dev-toolchain.ts`.
+2. Confirm the pinned binary with `src-tauri/.local-tools/talosctl version --client`, which must report v1.14.2, and check that its SHA-256 matches the `talosctl-linux-amd64` entry in the v1.14.2 release's `sha256sum.txt`. On 2026-10-12 that value was `c6c9552b0e5f767352c595fa1c0af4f186f697488646872955057d23990a66c4`; verify it against the release, do not trust this line. **Never run `talosctl version` without `--client` here.** Without it the command also asks a server for its version, and on 2026-10-13 that loaded the ambient configuration and contacted the owner's node `10.0.10.79`.
 3. Set the ambient-configuration guard, in the shell that runs every later `talosctl` command, and keep it set for the whole session:
 
    ```sh
@@ -170,7 +170,7 @@ and wait until `get members` lists the worker. Record that you needed this fallb
 
 2. Give each of the three contexts the node list, with `talosctl --talosconfig <file> config node 10.79.0.2 10.79.0.3 10.79.0.4 10.79.0.5`. This edits only the client's target selection.
 3. The Talos configs and generated Kubernetes admin kubeconfig are created by root. The test harness runs as your user and must read them. Change ownership of exactly `/tmp/tpc4/talosconfig`, `/tmp/tpc4/talosconfig.reader`, `/tmp/tpc4/talosconfig.etcdbackup`, and `/tmp/tpc4/kubeconfig` to the harness user, keeping each file at mode 600. The fixture allowlist authorizes those exact file ownership changes; do not change directory or other credential permissions.
-4. Verify, and record in your ledger entry:
+4. Verify, and record:
    - the Talos version each node reports is v1.14.2. Read it only with the fixture's own configuration, after sub-step 3 has made that file readable:
 
      ```sh
@@ -180,7 +180,7 @@ and wait until `get members` lists the worker. Record that you needed this fallb
 
      Every `NODE:` line in the output must be one of those four addresses. Any other address means the wrong configuration was loaded: stop, and go to step 7;
 
-   - the Kubernetes server version is v1.36.5. `pnpm kubernetes:fixture` reads it from the fixture API as its first request, once document 02's allowlist section applies; do not read it any other way;
+   - the Kubernetes server version is v1.36.5. `pnpm kubernetes:fixture` reads it from the fixture API as its first request; do not read it any other way;
    - the context names are `talos-pilot-c4-20261009`, `reader@talos-pilot-c4-20261009`, and `etcd:backup@talos-pilot-c4-20261009`;
    - the endpoints and nodes match the manifest exactly.
 
@@ -196,7 +196,7 @@ pnpm talos:fixture -- --manifest tests/fixtures/talos-c4.json \
   --talosctl src-tauri/.local-tools/talosctl
 ```
 
-The script takes file references only. It rejects a talosconfig inside the repository, checks the manifest identity and allowlists, rebuilds the helper, and runs the ignored tests in `src-tauri/tests/talos_fixture.rs`. Keep its full output in your scratch directory and copy the result lines into the ledger entry. Earlier sessions lost their logs; the ledger entry is the only durable record.
+The script takes file references only. It rejects a talosconfig inside the repository, checks the manifest identity and allowlists, rebuilds the helper, and runs the ignored tests in `src-tauri/tests/talos_fixture.rs`. Keep its full output in your scratch directory and copy the result lines into the record. Earlier sessions lost their logs.
 
 The reboot the harness issues waits for the node to be ready again. That took 9 and 16 minutes on 2026-10-12. Do not treat a long reboot as a hang.
 
@@ -215,7 +215,7 @@ Do this at the end of every session, including one that failed or was interrupte
 2. Remove exactly the five `iptables` rules you added, using the `-D` counterpart of each. Then `sudo -n iptables -S FORWARD | grep -c 10.79.0` and the matching `nat` query must both print `0`.
 3. Remove the zone: `sudo -n firewall-cmd --permanent --delete-zone=talos-pilot-c4`, then `sudo -n firewall-cmd --reload`.
 4. Remove `/tmp/tpc4` and any `/tmp/talos-pilot-c4-20261009` directory, so no synthetic credential outlives the cluster.
-5. Compare with the baseline from step 2. All of these must hold, and each goes into the ledger entry:
+5. Compare with the baseline from step 2. All of these must hold, and each goes into the record:
    - the zone list, default zone, and active zones equal the baseline;
    - both `10.79.0` rule counts are `0`;
    - no `qemu-system` process, no `talos*` bridge, no fixture interface, and no `10.79.0.x` address;
@@ -225,4 +225,4 @@ If a restoration check fails, fix it before doing anything else, and record what
 
 ## What to record
 
-Every fixture session's ledger entry includes: the baseline, the commands run, whether the bootstrap fallback was needed, the verified versions and identities, the harness result lines, and the restoration evidence. Never record credential content, certificate bodies, or raw resource payloads.
+Every fixture session records: the baseline, the commands run, whether the bootstrap fallback was needed, the verified versions and identities, the harness result lines, and the restoration evidence. Never record credential content, certificate bodies, or raw resource payloads.

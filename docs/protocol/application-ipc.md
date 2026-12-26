@@ -137,7 +137,8 @@ is bounded by the watcher request and acknowledgement limits. The watch
 transport applies a 15-second deadline through response headers, including
 connection, request write, and server response establishment. It leaves the
 body open without an idle read timeout so a quiet watch remains active; see the
-F4 ledger for the tests and remaining acceptance cases.
+[watch resource baseline](../verification/kubernetes-watch-resource-baseline.md)
+for the tests by acceptance case.
 
 ## Streaming results
 

@@ -123,8 +123,10 @@ pnpm advisories:check
 
 ## Final gate record
 
-Final renderer/static, production rebuild/exclusion, advisory, documentation and
-review outcomes are recorded in the [session ledger](../plans/foundation-finish/ledger.md).
+Final `pnpm check:ci` passed with 191 tests in 26 files, followed by
+`pnpm desktop:build`, `pnpm production:check` and `pnpm advisories:check` (67,079
+symbols against five records). An independent review of the X11 spec found no
+defect and did not rerun native tests.
 The hosted Foundation `40211034434` and Security `40211034162` results passed at
 `d5cf15c`, including hosted Chromium 16/16. They are earlier exact-revision
 hosted evidence, not execution of this new native X11 spec. Browser, real-cluster,

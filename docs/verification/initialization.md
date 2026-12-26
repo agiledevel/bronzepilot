@@ -51,7 +51,7 @@ Final review: inspected application and tooling sources, capability/CSP configur
 
 ## Remaining foundation tasks
 
-The [milestone 1 FLASH LLM implementation plan](../plans/milestone-1-flash.md) expands these task IDs into ordered checkpoints, implementation guidance, failure-path tests, and a final acceptance matrix. The plan incorporates the later [automation evidence](automation.md); it does not mark any remaining task as completed.
+The [milestone 1 FLASH LLM implementation plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/milestone-1-flash.md) expands these task IDs into ordered checkpoints, implementation guidance, failure-path tests, and a final acceptance matrix. The plan incorporates the later [automation evidence](automation.md); it does not mark any remaining task as completed.
 
 | Task                                        | Acceptance criteria                                                                                                                                                                                                                                                                                       |
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

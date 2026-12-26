@@ -116,7 +116,7 @@ After the owner merges, S3 may start **only after**:
    assume the merge revision equals the PR head or that merge itself passed CI.
    Preserve source/evidence attribution if the owner squashes or adds changes.
 
-[S3/document 07](../plans/foundation-finish/07-f8-dependencies-notices-security.md)
+[S3/document 07](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/07-f8-dependencies-notices-security.md)
 is otherwise a defined, fixture-independent next packet. Before implementation,
 replace its obsolete step 6 instructions about PR #2 with discovery of the
 owner-designated active branch/PR and exact candidate runs. The series README's

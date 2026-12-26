@@ -1,59 +1,10 @@
-# Milestone 2: Connections and read views — FLASH implementation plan
+# Milestone 2: Connections and read views
 
-Date: 2026-10-11. Plan revision: 2 (same-day review: design-row coverage,
-storage/label authority, router decision, reuse of foundation views and query
-adapter, decision triggers, and three owner decisions recorded in section 8).
-Status: prepared; implementation entry gate **unmet** (Linux foundation and owner review pending).
+Status: specified on 2026-10-11, not started. Work starts after the Linux foundation is accepted ([TP09](implementation-plan.md#tp09--foundation-accepted-on-linux)); order and dependencies are in the [implementation plan](implementation-plan.md#milestone-2-rows).
 
-Audience: a fast LLM working in small, independently verifiable sessions. FLASH
-describes the execution format, not a model vendor. This document prepares the
-next milestone; it does not establish that foundation is complete or that these
-features have been implemented.
+## 1. Objective
 
-## 1. Authority, objective, and entry gate
-
-Follow [AGENTS.md](../../AGENTS.md), the [locked design](../design.md), and
-[quality.md](../quality.md). Milestone 2 delivers context import/linking, a
-cluster overview, Talos nodes/services/logs, and the Kubernetes
-discovery/resource browser. Invalid credentials, partial permissions,
-unavailable nodes, and reconnects must produce usable states.
-
-The [foundation readiness review](../verification/foundation-readiness-2026-10-11.md)
-inspected `main` at `f0731cf870ed832e30a5c3d0b4de7f668089e7c5`.
-Foundation completion could not be verified: C4 reconnect/resync remains open,
-C5 has no adapter, and C6/C8/C9 have incomplete implementation or qualification.
-The [milestone 1 ledger](../verification/milestone-1.md) remains authoritative
-for those rows. Do not reinterpret the owner's completion statement as passing
-evidence or silently change the milestone order.
-
-Before M2.0 is accepted:
-
-1. Complete the remaining packets in the
-   [foundation completion plan](foundation-completion-flash.md), starting with
-   F1a, then F3–F10. Preserve closed F0 and F1 and accepted F2.
-2. Record final-candidate evidence for every row of the original
-   [foundation acceptance matrix](milestone-1-flash.md#8-milestone-acceptance-matrix),
-   including actual Kubernetes reads/watches, offline workers, OS vaults,
-   packages/runtime targets, cleanup, and enforced measured budgets.
-3. Record the milestone UX/tradeoff review and its outcome. Update README's
-   current stage only when acceptance is supported by evidence.
-
-Source inspection and dependency/API research for milestone 2 may proceed
-before acceptance. Feature implementation follows foundation acceptance.
-If the owner directs a changed sequence, record that decision and its
-consequences; keep unexecuted checks visible.
-
-**Owner decision, 2026-10-12.** The owner has no macOS or Windows machine and
-decided that milestone 1 may stay open for those platform rows without blocking
-further development. The entry gate above is therefore met when documents 01 to
-09 of the [foundation finish series](foundation-finish/README.md) are done on
-Linux, as its [ledger](foundation-finish/ledger.md) records. The deferred rows
-stay listed there as unexecuted and are revisited through
-[series document 10](foundation-finish/10-platform-revisit.md) when the
-platforms are available. Items 2 and 3 above apply to the Linux rows now and to
-the deferred rows then.
-
-**Current follow-up, 2026-10-26:** S0/S1/S2/S3 are accepted on Linux (S0 only under the recorded B11 exception). The [S4 handoff](foundation-finish/s4-launch-prompt.md) prepares F9 shared artifacts and clean Linux runtime qualification. F1a/F5 fixtures, F9 packages, F10 budgets and Q13 owner review still gate Linux close. This is a route to the entry gate, not evidence that it is met. M2.0 and its evidence ledger are not started; do not implement M2.1 from this planning document.
+Milestone 2 delivers context import and linking, a cluster overview, Talos nodes, services and logs, and the Kubernetes discovery and resource browser. Invalid credentials, partial permissions, unavailable nodes and reconnects must produce usable states. This document places design rows in packets and fixes their contracts, limits and acceptance. The [design](design.md) and [quality standards](quality.md) take precedence.
 
 ## 2. Scope and boundaries
 
@@ -64,9 +15,9 @@ the deferred rows then.
 | Overview                             | Bounded health, version, node, and event summaries with timestamps, provenance, partial permission and stale states                                                           |
 | Talos read views                     | Node inventory/details, service status, service/kernel logs, and safe resource/event inspection using upstream clients and sensitivity metadata                               |
 | Kubernetes read browser              | Built-in and discovered resources, basic CRD discovery, namespaced/cluster scope, list/filter/sort, details, conditions, events, read-only YAML, basic owner links            |
-| Context-safe desktop UX              | Cluster switcher, namespace scope, hash routing, tabs pinned to their original cluster, accessible status and recovery actions                                                |
+| Context-safe desktop UX              | Cluster switcher, namespace scope, hash routing, a separate workspace and tabs per cluster, accessible status and recovery actions                                            |
 
-The table condenses these [design](../design.md) rows. Each is placed in a
+The table condenses these [design](design.md) rows. Each is placed in a
 packet below so none is lost between milestones:
 
 | Design row or page                                               | Milestone 2 placement                                                                                                 |
@@ -80,7 +31,7 @@ packet below so none is lost between milestones:
 | Live diagnostics: logs, node events, process/resource inspection | M2.4/M2.5; process command lines and environment are not projected by default                                         |
 | Kubernetes Nodes: links to matching Talos nodes                  | M2.6, using demonstrated identity evidence only                                                                       |
 | Navigation: Home (saved clusters, connection state)              | M2.2/M2.3; "recent operations" waits for the operation engine                                                         |
-| Navigation: Overview, Talos, Custom resources, Kubernetes groups | Entries arrive with their working views, per [0009](../decisions/0009-desktop-shell-layout.md)                        |
+| Navigation: Overview, Talos, Custom resources, Kubernetes groups | Entries arrive with their working views, per [0009](decisions/0009-desktop-shell-layout.md)                           |
 | Version matrix: legacy 1.33/1.34 browsing                        | Not a milestone 2 acceptance row; M2.7 records whether it ran and M2.9 tracks the remainder for release qualification |
 
 Creation/configuration mutation belongs to milestone 3. Kubernetes CRUD, pod
@@ -95,19 +46,18 @@ reveal, or arbitrary helper RPC as a convenience action. Access-review API
 requests may inform permission feedback; server authorization is always final.
 Fixture setup mutations are separately allowlisted harness activity.
 
-## 3. Existing implementation and mandatory reading
+## 3. Existing implementation
 
-The following paths exist at the reviewed baseline. Locate them again with
-`rg` when implementation starts; foundation F2–F10 will add contracts and
-code that this plan must reuse rather than duplicate.
+These paths existed on 2026-10-11. Locate them again before editing and reuse
+the contracts and code that the foundation added since.
 
-| Boundary                     | Inspect before editing                                                                                                                                                                                                                                                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native commands/capabilities | [lib.rs](../../src-tauri/src/lib.rs), [main capability](../../src-tauri/capabilities/main.json), [build.rs](../../src-tauri/build.rs)                                                                                                                                                                                     |
-| Storage/import               | [storage runtime](../../src-tauri/src/storage/runtime.rs), [kubeconfig parser](../../src-tauri/src/storage/kubeconfig.rs), [Talos sessions](../../src-tauri/src/talos.rs), [storage contract](../storage/storage-v1.md), [0005](../decisions/0005-native-kubeconfig-import.md)                                            |
-| Contracts and helper         | [Rust DTO source](../../src-tauri/src/contracts.rs), [application IPC](../protocol/application-ipc.md), [helper protocol](../protocol/helper-v1.md), [helper owner](../../src-tauri/src/helper/service.rs), [Talos client](../../helper/internal/talosprobe/client.go)                                                    |
-| Renderer                     | [shell](../../src/components/PilotApp.svelte), [shell state](../../src/lib/state/shell.svelte.ts), [transport](../../src/lib/ipc/transport.ts), [cluster view](../../src/features/clusters/ClustersView.svelte), [0008](../decisions/0008-svelte-skeleton-renderer.md), [0009](../decisions/0009-desktop-shell-layout.md) |
-| Harnesses and automation     | [native tests](../../tests/native/helper-status.spec.ts), [Talos fixture harness](../../scripts/talos-fixture.ts), [fixture authority](../verification/fixtures/talos-c4-disposable.md), [CI](../../.github/workflows/check.yml), [CI/release setup](../ci-release.md)                                                    |
+| Boundary                     | Inspect before editing                                                                                                                                                                                                                                                                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native commands/capabilities | [lib.rs](../src-tauri/src/lib.rs), [main capability](../src-tauri/capabilities/main.json), [build.rs](../src-tauri/build.rs)                                                                                                                                                                            |
+| Storage/import               | [storage runtime](../src-tauri/src/storage/runtime.rs), [kubeconfig parser](../src-tauri/src/storage/kubeconfig.rs), [Talos sessions](../src-tauri/src/talos.rs), [storage contract](storage/storage-v1.md), [0005](decisions/0005-native-kubeconfig-import.md)                                         |
+| Contracts and helper         | [Rust DTO source](../src-tauri/src/contracts.rs), [application IPC](protocol/application-ipc.md), [helper protocol](protocol/helper-v1.md), [helper owner](../src-tauri/src/helper/service.rs), [Talos client](../helper/internal/talosprobe/client.go)                                                 |
+| Renderer                     | [shell](../src/components/PilotApp.svelte), [shell state](../src/lib/state/shell.svelte.ts), [transport](../src/lib/ipc/transport.ts), [cluster view](../src/features/clusters/ClustersView.svelte), [0008](decisions/0008-svelte-skeleton-renderer.md), [0009](decisions/0009-desktop-shell-layout.md) |
+| Harnesses and automation     | [native tests](../tests/native/helper-status.spec.ts), [Talos fixture harness](../scripts/talos-fixture.ts), [fixture authority](verification/fixtures/talos-c4-disposable.md), [CI](../.github/workflows/check.yml), [CI/release setup](ci-release.md)                                                 |
 
 Facts at the reviewed baseline that constrain milestone 2:
 
@@ -118,27 +68,19 @@ Facts at the reviewed baseline that constrain milestone 2:
 - The configured-node bound limits default targets only. Node inventory comes
   from upstream member discovery, so the design's 100-node fixture must not be
   capped by, or derived from, the talosconfig node list.
-- [Storage v1](../storage/storage-v1.md) has a nonsecret profile display name,
+- [Storage v1](storage/storage-v1.md) has a nonsecret profile display name,
   credential references with a bounded free-form `value_kind` (unique per
   profile), and encrypted values whose AAD binds profile, reference and value
   kind. One Talos and one Kubernetes credential per profile therefore fit
-  without a schema change; tags, favorites and link metadata have no field. [0005](../decisions/0005-native-kubeconfig-import.md) writes a generic
+  without a schema change; tags, favorites and link metadata have no field. [0005](decisions/0005-native-kubeconfig-import.md) writes a generic
   display name and keeps the imported context label out of plaintext rows.
 - The C4 Talos probe view and foundation F3's Workloads feasibility view are
   scaffolding for these features. M2.5 and M2.7 absorb or remove them rather
   than leave two paths to the same data. Preserve their tests where they still
   describe behavior.
-- [0008](../decisions/0008-svelte-skeleton-renderer.md) defers the router
+- [0008](decisions/0008-svelte-skeleton-renderer.md) defers the router
   choice, a small hash router or SvelteKit, to the first routed view, which
   M2.2 introduces.
-
-Apply the [Rust](../../.agents/skills/talos-pilot-rust/SKILL.md),
-[Tauri](../../.agents/skills/talos-pilot-tauri/SKILL.md),
-[TypeScript](../../.agents/skills/talos-pilot-typescript/SKILL.md), and
-[project Svelte](../../.agents/skills/talos-pilot-svelte/SKILL.md) skills for
-their affected domains. Read the [Svelte reference](../../.agents/skills/svelte/SKILL.md)
-for components/runes and [Svelte tooling](../../.agents/skills/svelte-tooling/SKILL.md)
-for its diagnostics. Go work uses the Go gates in quality.md.
 
 Keep pinned tools and committed lockfiles. Resolve new API/dependency questions
 from primary documentation for the selected version before writing dependent
@@ -186,11 +128,11 @@ the exact additions with producer/consumer tests.
   different tab. Replace a snapshot atomically after a successful bounded relist.
 - Retain accepted foundation limits for session admission, in-flight requests,
   subscriptions, frames, projection bytes, delivery acknowledgement, retry,
-  timeout and cancellation. Milestone 2's linked sessions must reconcile the
-  separate Talos/Kubernetes caps that the foundation plan's
-  [section 4](foundation-completion-flash.md#4-contracts-and-resource-limits)
-  proposes and F2–F4 implement. Do not count a saved profile as an active
-  client or assume a single helper stream multiplexes.
+  timeout and cancellation ([application IPC](protocol/application-ipc.md)).
+  Today the adapters admit four Talos and four Kubernetes sessions separately,
+  and seven Kubernetes watches plus one Talos probe reach the global ceiling of
+  eight. Linked sessions must reconcile these caps. Do not count a saved profile
+  as an active client or assume a single helper stream multiplexes.
 - Before adding each stream, record its numeric per-message, queue, retained
   byte/item, task and aggregate session limits in application/helper contracts.
   A proposed starting log ring is 5,000 lines and 4 MiB per viewer, with at most
@@ -218,14 +160,15 @@ the exact additions with producer/consumer tests.
 
 ## 5. Execution packets
 
-Sequence: **M2.0 → M2.1 → M2.2 → M2.3 → M2.4 → M2.5 → M2.6 → M2.7 → M2.8 → M2.9**.
-Implement one packet or its smallest complete numbered subpacket per session.
-Each leaves a runnable app, updates relevant contracts/docs, and records actual
-gate results. An unavailable required integration keeps its packet in progress.
+Sequence: **M2.0 → M2.1 → M2.2 → M2.3 → (M2.4 → M2.5 and M2.7 → M2.8 in parallel) → M2.6 → M2.9**.
+The parallel packets use different adapters. Serialize their changes to shared
+contracts, the shell and shared list components.
+Each packet leaves a runnable app and updates its contracts and documentation.
+An unavailable required integration keeps its packet in progress.
 
-### M2.0 — Accept the foundation handoff and establish the evidence ledger
+### M2.0 — Accept the foundation handoff and establish the evidence record
 
-**Prerequisite:** section 1's foundation entry gate. **Result:** the implementing
+**Prerequisite:** TP09. **Result:** the implementing
 session can identify accepted APIs, limits, measured budgets and platform/version
 evidence without reconstructing chat history.
 
@@ -242,9 +185,7 @@ evidence without reconstructing chat history.
 5. Recheck the current Talos 1.14 patch and the Kubernetes fixture patches from
    primary sources, per the design's version policy. A newer patch moves module,
    CLI, image and manifests together, as F1 did. Record the expiry dates of
-   accepted security exceptions. Both Trivy exceptions were re-proved on 2026-10-26 and now expire
-   on **2027-02-28** ([F8 evidence](../verification/f8-notices-security.md));
-   the former 2026-11-30 date is superseded. Recheck the actual records on entry.
+   accepted security exceptions.
 
 **Acceptance:** prerequisite rows have evidence; the baseline passes or newly
 found defects are fixed and verified before dependent feature packets proceed.
@@ -293,10 +234,12 @@ through an explicit reviewed action.
 storage flows, migration/encryption/redaction/restart checks. Source files remain
 unchanged; imported bytes/paths stay behind the backend boundary.
 
-### M2.2 — Add cluster selection, namespace scope, and context-pinned tabs
+### M2.2 — Add cluster selection, namespace scope, and per-cluster tabs
 
 **Prerequisite:** M2.1. **Result:** profile selection opens implemented read
-destinations; changing the global cluster does not retarget an open work tab.
+destinations; each cluster keeps its own workspace and tabs
+([0023](decisions/0023-cluster-workspaces.md)), so changing the cluster never
+retargets an open tab.
 
 1. Introduce the first hash routes with explicit unknown-route recovery. Use
    stable IDs, never credentials, endpoints or imported context labels in URLs.
@@ -357,8 +300,8 @@ the supported auth subset explicitly; unimplemented exec trust stays open here.
 have distinct identities and bounded lifetimes; a diagnostic stream cannot
 indefinitely block helper control/status or another admitted read.
 
-1. Resolve the tracked R3 serialization limitation in
-   [the remediation plan](foundation-review-remediation-flash.md). Use one child
+1. Resolve the tracked R3 serialization limitation
+   ([TP11](implementation-plan.md#tp11-to-tp16)). Use one child
    owner to route admitted requests/events/cancellation and prioritize control
    outcomes. Document numeric concurrency/queue limits; do not add competing
    readers of the same pipe or start a helper per table row.
@@ -402,7 +345,7 @@ checks, live multi-node/service/kernel diagnostics and observed task cleanup.
 
 ### M2.6 — Add a bounded overview with independent health summaries
 
-**Prerequisite:** M2.5. **Result:** the overview identifies which API, nodes,
+**Prerequisite:** M2.5 and M2.8. **Result:** the overview identifies which API, nodes,
 and permissions contribute to its health summary and when each observation aged.
 
 1. Compose lightweight Kubernetes node/workload/event and Talos summaries with
@@ -412,8 +355,7 @@ and permissions contribute to its health summary and when each observation aged.
    states and partial coverage distinct. Do not compute healthy from zero visible
    objects or missing permission. Show optional metrics as unavailable until
    supported; no fabricated charts or alternate metrics adapter.
-3. Link safe summary items into the implemented Talos details. Add Kubernetes
-   detail links with M2.8, when their destination exists. Correlate Talos/Kubernetes
+3. Link safe summary items into the implemented Talos and Kubernetes details. Correlate Talos/Kubernetes
    nodes only using demonstrated identity evidence; ambiguous matches remain
    unlinked rather than matching display names alone.
 4. Test either API offline, restricted namespace-only access, no nodes/events,
@@ -424,7 +366,7 @@ live restricted/partial/offline scenarios and measured watch/resource budgets.
 
 ### M2.7 — Add permission-aware Kubernetes discovery and list views
 
-**Prerequisite:** M2.6. **Result:** accessible built-in and custom resource
+**Prerequisite:** M2.3. **Result:** accessible built-in and custom resource
 types are browsable in their correct namespace/cluster scope.
 
 1. Extend foundation dynamic discovery in Rust. Bound API groups, versions,
@@ -491,55 +433,16 @@ acceptance decision and a concrete handoff to milestone 3.
    supported versions, limitations, generated contracts and dependency notices.
 4. Review the matrix below with the owner, together with every section 8
    question still open and any untracked legacy-version rows. Update README to milestone 3 only after
-   acceptance. Prepare the creation/configuration FLASH plan with durable
+   acceptance. Prepare the creation/configuration plan with durable
    operation plans, locks, journaling and reconciliation before its first mutation.
 
-## 6. Verification commands and enforcement
+## 6. Verification
 
-Use pinned tools from their actual installed locations; historical `/tmp`
-locations are not setup instructions. Check Node/pnpm/Rust/Go/protoc versions
-before executing gates. Local and CI commands must remain identical.
-
-Existing commands to select according to the changed boundary:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm check
-pnpm test:coverage
-pnpm test:e2e
-pnpm contracts:check
-pnpm format:rust:check
-cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
-cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
-RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path src-tauri/Cargo.toml --locked --no-deps
-cargo build --manifest-path src-tauri/Cargo.toml --locked
-pnpm test:native
-pnpm desktop:build
-pnpm production:check
-pnpm advisories:check
-pnpm audit --audit-level=low
-pnpm audit:go
-pnpm inventory:check
-git diff --check
-```
-
-Also run Clippy/tests with `--features native-test` when that boundary changes.
-Run doctests (`cargo test --manifest-path src-tauri/Cargo.toml --locked --doc`)
-for crates exposing executable examples. The existing live Talos harness is
-`pnpm talos:fixture -- --manifest tests/fixtures/talos-c4.json` with
-`--talosconfig`, `--reader-talosconfig` and `--denied-talosconfig` file
-references. The [C4 allowlist](../verification/fixtures/talos-c4-disposable.md)
-authorizes its use; extend both before a new action, identity or node. In `helper/`, assert
-`test -z "$(gofmt -l .)"`, then run `go vet ./...`, `go test ./...`,
-`go test -race ./...`, `go mod verify`, and `go build ./...` on supported targets.
-Rebuild default production after `pnpm test:native`, which shares its executable
-path, before production/advisory artifact inspection. Package qualification
-requires actual bundles, not `desktop:build`'s `--no-bundle` executable alone.
-
-M2.0 must record the actual cluster/platform/performance commands delivered by
-foundation F5/F9/F10. Do not invent their names here or count their absence as a
-pass. Extend their real harnesses with these packets and enforce the same gates
-in CI. Preserve exact-revision CodeQL/Trivy and contract drift failure semantics.
+`pnpm verify` selects the local gates ([quality-gates](../.agents/skills/quality-gates/SKILL.md)). Live
+reads use the harnesses in the [fixture runbook](verification/fixtures/runbook.md);
+extend the [allowlist](verification/fixtures/talos-c4-disposable.md) before a new
+action, identity or node. Package rows need actual bundles, not the
+`--no-bundle` executable.
 
 Fixture authority is independent of a profile's display label. Verify manifest
 identity, API endpoint, version, synthetic credentials, and allowed setup/fault
@@ -550,13 +453,13 @@ baseline after success and failure; document anything deliberately retained.
 ## 7. Milestone acceptance matrix
 
 Every row starts pending. Link implementation, revision, commands, actual
-environments, results and unexecuted limits in the milestone 2 ledger.
+environments, results and unexecuted limits in `docs/verification/milestone-2.md`.
 
 | Required result                           | Packets   | Evidence                                                                                                                                                  |
 | ----------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Foundation accepted                       | M2.0      | All original C/FND acceptance rows, measured budgets, final review and milestone handoff                                                                  |
 | Safe profile/context lifecycle            | M2.1      | Atomic import/selection, persistent/session/mixed modes, migration, restart, rename/tag/favorite/remove, reviewed credential export, no plaintext secrets |
-| Context and navigation isolation          | M2.2      | Two clusters with same names, namespaces, tab pinning, old response rejection, keyboard/resize/theme checks                                               |
+| Context and navigation isolation          | M2.2      | Two clusters with same names, namespaces, workspace separation, old response rejection, keyboard/resize/theme checks                                      |
 | Independent linked access                 | M2.3      | Talos-only/Kubernetes-only/linked access, retrieval, mismatched/failed links, restricted identities, TLS and trusted exec failure paths                   |
 | Talos read/diagnostic views               | M2.4–M2.5 | Upstream read semantics, sensitivity handling, node routing, bounded logs/export, permission/reconnect/helper/control/cleanup cases                       |
 | Honest overview                           | M2.6      | Partial coverage, API independence, stale/recovery, missing metrics and identity-safe node links                                                          |
@@ -579,6 +482,11 @@ environments, results and unexecuted limits in the milestone 2 ledger.
    because the design's milestone table leaves it unassigned. This assigns an
    existing v1 row; it does not change the release scope.
 
+**Owner decisions (2026-12-26).** Each cluster has its own workspace and tabs
+([0023](decisions/0023-cluster-workspaces.md)). Talos and Kubernetes views are
+built in parallel after M2.3, and the overview comes last. The first release
+stays on Talos 1.14 with its latest patch and on Kubernetes 1.35–1.37.
+
 No other milestone 2 scope question is open. The following need an answer
 before the step that depends on them. A default applies unless the owner
 directs otherwise. An owner-required item blocks only its dependent step.
@@ -589,27 +497,4 @@ directs otherwise. An owner-required item blocks only its dependent step.
 | Which kubeconfig exec providers can be trusted, and on what contract? | M2.3 step 3            | The design permits trusted exec. Write the trust contract and threat review before any code. It runs no provider until the review is accepted. Providers that need credential arguments or environment stay unsupported |
 | Do the starting log-ring and viewer limits survive measurement?       | M2.5, against F10 data | 5,000 lines/4 MiB per viewer and two live viewers. Change them only with the measurements and the contract update                                                                                                       |
 | Does a new Talos 1.14 patch or Kubernetes fixture patch exist?        | M2.0, M2.9             | Refresh module, CLI, image and manifests together after primary-source verification. Never mix versions                                                                                                                 |
-| Do Trivy exceptions expire during this milestone?                     | Before 2027-02-28      | Repeat the applicability evidence and renew or remove each exception, as foundation F8 describes. Never widen one to unblock a packet                                                                                   |
-
-## 9. Session handoff and first execution prompt
-
-For each packet record: base revision and working-tree state; trigger and expected
-result; inspected sources/skills; prerequisite evidence; contract/schema/generation
-changes; ownership and numeric limits; normal/invalid/denied/failure/cleanup tests;
-commands, exit codes and actual hosts; mock versus native/live evidence; separate
-review findings; remaining tasks with acceptance criteria; next smallest packet.
-
-**Current next executable work:** the
-[foundation finish series](foundation-finish/README.md); its
-[ledger](foundation-finish/ledger.md) names the next document. This milestone 2 plan remains prepared until that acceptance gate closes.
-
-After foundation acceptance, use:
-
-> Read AGENTS.md, docs/plans/milestone-2-flash.md, and the final foundation
-> evidence. Execute M2.0 only: verify its entry gate on the current revision,
-> inventory the accepted contracts and measured budgets, create the milestone 2
-> ledger, and run the applicable baseline gates. Read relevant skills first.
-> Record actual environments and failed/unexecuted checks; preserve unrelated
-> changes. Review the final diff separately and hand off the next smallest
-> packet. Do not implement M2.1 in the same session or relabel a missing
-> foundation result as a pass.
+| Does the Trivy exception expire during this milestone?                | Before 2027-02-28      | Repeat the applicability evidence and renew or remove it. Never widen one to unblock a packet                                                                                                                           |

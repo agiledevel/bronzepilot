@@ -1,12 +1,14 @@
 # Foundation readiness review — 2026-10-11
 
+**Superseded.** This is the state on 2026-10-11. Kubernetes access, the editor, the terminal, charts and notices were implemented later. Use the [checkpoint table](milestone-1.md#checkpoint-status-and-acceptance-criteria) and the [implementation plan](../implementation-plan.md) for the current state.
+
 ## Result and reviewed baseline
 
 **Foundation completion is not verified on this checkout.** Milestone 2 is
-planned in [its FLASH document](../plans/milestone-2-flash.md), with foundation
+planned in [its FLASH document](../milestone-2.md), with foundation
 acceptance as an explicit implementation entry gate. Continue foundation F1
 steps 4–5, then F2–F10, using the
-[foundation completion plan](../plans/foundation-completion-flash.md).
+[foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md).
 
 Reviewed branch `main`, revision
 `f0731cf870ed832e30a5c3d0b4de7f668089e7c5`, with a clean working tree before
@@ -14,7 +16,7 @@ this documentation change. The owner's statement that foundation is complete
 triggered this review; it cannot supply missing implementation or test evidence.
 The locked [design](../design.md#9-development-course),
 [quality standards](../quality.md), and
-[original acceptance matrix](../plans/milestone-1-flash.md#8-milestone-acceptance-matrix)
+[original acceptance matrix](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/milestone-1-flash.md#8-milestone-acceptance-matrix)
 define completion.
 
 This is a current source/contract/documentation review. Historical native,
@@ -137,7 +139,7 @@ job result and every local application gate remain unexecuted by this review.
 ## Handoff
 
 The documentation deliverable is the
-[milestone 2 FLASH plan](../plans/milestone-2-flash.md). Its packets define
+[milestone 2 FLASH plan](../milestone-2.md). Its packets define
 profile/context import, connection linking and auth trust, context-safe routing,
 Talos subscriptions/diagnostics, overview, Kubernetes discovery/browser, safe
 details/YAML and final qualification, each with prerequisites and failure tests.

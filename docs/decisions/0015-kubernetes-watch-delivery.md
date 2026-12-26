@@ -65,6 +65,6 @@ ownership, late snapshot replay, source sequence gaps, and namespace
 replacement. The native WebKitGTK suite exercises ordered channel delivery,
 closed-consumer timeout, session close, and active-watch shutdown cleanup
 through Tauri IPC. The live Kubernetes 1.36 interruption and resumed-UID case
-is recorded separately in the [foundation ledger](../plans/foundation-finish/ledger.md).
+is recorded in the [watch resource baseline](../verification/kubernetes-watch-resource-baseline.md).
 F4 acceptance evidence is complete on Linux; the 1.35/1.37 version matrix
 remains in F5.

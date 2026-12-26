@@ -183,5 +183,5 @@ assets, CSP denial, offline behavior and model/worker/listener cleanup still
 pass. The corrective revision (S1-P2-1/2/3) was approved by a separate review,
 covered by fresh local renderer/browser and Linux native evidence, and accepted
 with hosted Foundation/Security results on 2026-10-25; the acceptance is recorded
-in the [ledger](../plans/foundation-finish/ledger.md) and closes document 05 on
+in the [ledger](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/ledger.md) and closes document 05 on
 Linux. Installed-package and other-platform rows remain with documents 08 and 10.

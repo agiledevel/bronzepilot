@@ -4,7 +4,7 @@ Date: 2026-10-11. Status: accepted. Owner-directed: asked to resolve the
 contradiction between the declared macOS minimum and the renderer's browser
 target, the owner chose to raise the declared minimum to macOS 13.3 rather
 than keep 13.0 as a documented best-effort. The question and the alternatives
-are recorded under [foundation completion](../plans/foundation-completion-flash.md#5-implementation-packets),
+are recorded under [foundation completion](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#5-implementation-packets),
 packet F0 step 5.
 
 ## Context

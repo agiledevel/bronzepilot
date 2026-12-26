@@ -1,7 +1,7 @@
 # 0020 — Generated third-party notices from locked dependency graphs
 
 - **Status:** accepted for F8 (2026-10-26)
-- **Packet:** [F8/document 07](../plans/foundation-finish/07-f8-dependencies-notices-security.md)
+- **Packet:** [F8/document 07](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/07-f8-dependencies-notices-security.md)
 - **Supersedes:** the "final installer notice packaging remains a release task" note in [dependencies](../dependencies.md); it is replaced only for the rows F8 actually qualifies.
 - **Related:** [0014](0014-ci-scope-and-caching.md) (analysis scope), [0018](0018-ci-feedback-and-cache-budgets.md) (evidence reuse)
 
@@ -74,7 +74,7 @@ and fails the check when the locked graph no longer contains its component.
 | `pnpm notices:check-packaged -- <payload-root>` | Read-only. Compares an extracted installed payload against the committed artifacts byte for byte, and fails on missing/extra files. |
 
 `pnpm notices:check` runs before every Tauri build (`beforeBuildCommand`) and in the
-Linux desktop CI job, so a stale committed artifact cannot be masked by a build that
+`shared` CI job, so a stale committed artifact cannot be masked by a build that
 would regenerate it, and a bundle cannot be produced from stale legal files.
 
 Bundling uses Tauri's `bundle.resources` map, which ships the two artifacts to a
@@ -133,4 +133,4 @@ file with ordinary tools, offline.
 - The Linux bundle payload is extracted and compared against the manifest, including
   negative missing/tampered cases, and the native suite observes the installed resources.
 - Evidence, hashes and limits are recorded in
-  [the F8 verification record](../verification/f8-notices-security.md) and the ledger.
+  [the F8 verification record](../verification/f8-notices-security.md).
