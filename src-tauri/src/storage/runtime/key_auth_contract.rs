@@ -346,3 +346,39 @@ fn authentic_existing_key_allows_retry_and_persistent_import() {
         CredentialStorageMode::Persistent
     );
 }
+
+#[test]
+fn authentic_existing_key_allows_first_import_without_prior_retry() {
+    let directory = tempdir().unwrap_or_else(|_| panic!("temporary directory must open"));
+    let path = directory.path().join("auth.sqlite");
+    let original_handle = seed(&path);
+    let before = snapshot(&path);
+    assert!(!before.is_empty());
+    let vault = Arc::new(SyntheticVault(Mutex::new(RIGHT_KEY)));
+    let mut runtime = runtime(&path, vault, CredentialBackend::VaultNotChecked);
+
+    let imported = runtime
+        .store_kubeconfig(&metadata(), source())
+        .unwrap_or_else(|_| panic!("first import with the original key must succeed"));
+    assert_eq!(imported.storage_mode, CredentialStorageMode::Persistent);
+    assert_eq!(runtime.credential_mode(), CredentialStorageMode::Persistent);
+    assert_eq!(
+        runtime
+            .resolve_kubeconfig_credential(&original_handle)
+            .unwrap_or_else(|_| panic!("original ciphertext must decrypt"))
+            .source
+            .expose_secret(),
+        SOURCE
+    );
+    assert_eq!(
+        runtime
+            .resolve_kubeconfig_credential(&imported.handle)
+            .unwrap_or_else(|_| panic!("new ciphertext must decrypt"))
+            .source
+            .expose_secret(),
+        SOURCE
+    );
+    let after = snapshot(&path);
+    assert!(after.len() > before.len());
+    assert!(before.iter().all(|row| after.contains(row)));
+}

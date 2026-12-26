@@ -14,6 +14,10 @@ mod contract;
 #[cfg(test)]
 #[path = "vault/alias_contract.rs"]
 mod alias_contract;
+
+#[cfg(test)]
+#[path = "vault/linux_create_contract.rs"]
+mod linux_create_contract;
 mod provider;
 
 use super::EncryptionKey;
