@@ -73,6 +73,20 @@ impl Peer {
     }
 }
 
+impl Drop for Peer {
+    fn drop(&mut self) {
+        if self.dir.path().join("descendant-ready").exists() {
+            let _ = std::fs::write(self.dir.path().join("descendant-release"), b"");
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !self.dir.path().join("descendant-exit").exists()
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::yield_now();
+            }
+        }
+    }
+}
+
 type Probe = JoinHandle<Result<(), bronzepilot::contracts::ApplicationErrorDto>>;
 fn probe(
     service: Arc<HelperService>,
@@ -492,4 +506,136 @@ async fn dropping_probe_caller_then_shutdown_cleans_up() {
     assert!(timeout(OVERLAP, status).await.is_ok());
     assert!(service.status(&peer.executable).await.is_err());
     assert_eq!(peer.launches(), 1);
+}
+
+async fn retained_stderr_case(scenario: &'static str) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
+    next(&mut events).await;
+    peer.marker("descendant-ready").await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let (started, waiting) = oneshot::channel();
+    let next_status = tokio::spawn(async move {
+        let _ = started.send(());
+        s.status(&p).await
+    });
+    waiting
+        .await
+        .unwrap_or_else(|_| panic!("next status caller must start"));
+    if scenario == "desc-cancel" {
+        assert!(service.stop_talos_probe("owner"));
+        peer.marker("cancel-received").await;
+    }
+    let (status_result, probe_result, next_result) = tokio::join!(
+        timeout(Duration::from_secs(7), status),
+        timeout(Duration::from_secs(7), probe),
+        timeout(Duration::from_secs(7), next_status),
+    );
+    let status_result = status_result
+        .unwrap_or_else(|_| panic!("status waiter must settle while descendant retains stderr"))
+        .unwrap_or_else(|e| panic!("status task: {e}"));
+    assert!(status_result.is_err());
+    let probe_result = probe_result
+        .unwrap_or_else(|_| panic!("probe waiter must settle while descendant retains stderr"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"));
+    assert!(probe_result.is_err());
+    let next_result = next_result
+        .unwrap_or_else(|_| panic!("next admission must settle while descendant retains stderr"))
+        .unwrap_or_else(|e| panic!("next status task: {e}"))
+        .unwrap_or_else(|e| panic!("next status must start a fresh helper: {e:?}"));
+    assert_eq!(next_result.state, HelperState::Ready);
+    assert_eq!(peer.launches(), 2);
+    assert!(
+        !peer.dir.path().join("descendant-exit").exists(),
+        "recovery must not depend on descendant exit"
+    );
+    std::fs::write(peer.dir.path().join("descendant-release"), b"")
+        .unwrap_or_else(|e| panic!("release descendant: {e}"));
+    peer.marker("descendant-exit").await;
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn status_timeout_reaps_child_despite_inherited_stderr() {
+    retained_stderr_case("desc-status").await;
+}
+#[tokio::test]
+async fn cancel_timeout_reaps_child_despite_inherited_stderr() {
+    retained_stderr_case("desc-cancel").await;
+}
+
+#[tokio::test]
+async fn unauthorized_terminal_survives_pending_status_timeout() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(
+        service.clone(),
+        peer.executable.clone(),
+        "unauthorized-pending",
+        "owner",
+    );
+    next(&mut events).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    peer.marker("unauthorized-sent").await;
+    let result = timeout(Duration::from_secs(7), probe)
+        .await
+        .unwrap_or_else(|_| panic!("terminal probe must settle"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"))
+        .err()
+        .unwrap_or_else(|| panic!("unauthorized terminal must fail"));
+    assert_eq!(result.code, "TALOS_UNAUTHORIZED");
+    assert!(!result.retryable);
+    assert!(
+        timeout(Duration::from_secs(7), status)
+            .await
+            .unwrap_or_else(|_| panic!("status must settle"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .is_err()
+    );
+    ready(&service, &peer).await;
+    service.shutdown().await;
+}
+
+async fn cancel_without_status_case(scenario: &'static str) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
+    next(&mut events).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(service.stop_talos_probe("owner"));
+    peer.marker("cancel-outcomes-sent").await;
+    let result = timeout(OVERLAP, probe)
+        .await
+        .unwrap_or_else(|_| panic!("both cancel outcomes must settle without the status reply"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"));
+    assert!(result.is_ok());
+    assert!(
+        timeout(Duration::from_secs(7), status)
+            .await
+            .unwrap_or_else(|_| panic!("status must settle"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .is_err()
+    );
+    ready(&service, &peer).await;
+    service.shutdown().await;
+}
+#[tokio::test]
+async fn cancel_reply_first_does_not_wait_for_status() {
+    cancel_without_status_case("cancel-hold-reply").await;
+}
+#[tokio::test]
+async fn cancel_terminal_first_does_not_wait_for_status() {
+    cancel_without_status_case("cancel-hold-terminal").await;
 }

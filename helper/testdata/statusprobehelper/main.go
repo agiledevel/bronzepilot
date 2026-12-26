@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -28,6 +29,14 @@ func main() {
 		os.Exit(2)
 	}
 	dir := filepath.Dir(exe)
+	if len(os.Args) == 2 && os.Args[1] == "hold-stderr" {
+		if mark(dir, "descendant-ready") != nil {
+			os.Exit(2)
+		}
+		wait(dir, "descendant-release")
+		_ = mark(dir, "descendant-exit")
+		return
+	}
 	marker, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("launch-%d", os.Getpid())), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		os.Exit(2)
@@ -106,6 +115,13 @@ func startPartial(w io.Writer, e *pb.Envelope, body bool) ([]byte, error) {
 func serve(r *bufio.Reader, w io.Writer, dir string) error {
 	var scenario, probeID, pending string
 	var partial []byte
+	var descendant *exec.Cmd
+	defer func() {
+		if descendant != nil {
+			_ = descendant.Process.Kill()
+			_ = descendant.Wait()
+		}
+	}()
 	count, statuses := 0, 0
 	seen := map[string]bool{}
 	for count < 32 {
@@ -138,6 +154,18 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 			}
 			probeID = q.RequestId
 			scenario = string(q.GetTalosProbeRequest().TalosConfig)
+			if strings.HasPrefix(scenario, "desc-") {
+				exe, err := os.Executable()
+				if err != nil {
+					return err
+				}
+				descendant = exec.Command(exe, "hold-stderr")
+				descendant.Stderr = os.Stderr
+				if err = descendant.Start(); err != nil {
+					return err
+				}
+				wait(dir, "descendant-ready")
+			}
 			if err = mark(dir, "probe"); err != nil {
 				return err
 			}
@@ -239,6 +267,17 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 				if err = status(w, q.RequestId, buildIdentity); err != nil {
 					return err
 				}
+			case scenario == "unauthorized-pending":
+				e := envelope(pb.MessageKind_MESSAGE_KIND_ERROR, probeID)
+				e.Payload = &pb.Envelope_Error{Error: &pb.ProtocolError{Code: "talos_unauthorized", SafeMessage: "denied"}}
+				if err = send(w, e); err != nil {
+					return err
+				}
+				if err = mark(dir, "unauthorized-sent"); err != nil {
+					return err
+				}
+			case strings.HasPrefix(scenario, "desc-") || strings.HasPrefix(scenario, "cancel-hold-"):
+				pending = q.RequestId
 			case strings.HasPrefix(scenario, "cancel") || scenario == "shutdown":
 				pending = q.RequestId
 			case scenario == "wrong-id":
@@ -276,6 +315,12 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 			if q.GetTalosCancelRequest().SubscriptionRequestId != probeID {
 				return errors.New("wrong cancellation owner")
 			}
+			if scenario == "desc-cancel" {
+				if err = mark(dir, "cancel-received"); err != nil {
+					return err
+				}
+				continue
+			}
 			if scenario == "cancel-missing" {
 				ticker := time.NewTicker(200 * time.Millisecond)
 				for i := uint64(1); i <= 12; i++ {
@@ -297,7 +342,7 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 				reply = envelope(pb.MessageKind_MESSAGE_KIND_ERROR, q.RequestId)
 				reply.Payload = &pb.Envelope_Error{Error: &pb.ProtocolError{Code: "unknown_subscription", SafeMessage: "subscription ended"}}
 			}
-			if scenario == "cancel-terminal-first" || scenario == "cancel-natural" {
+			if scenario == "cancel-terminal-first" || scenario == "cancel-natural" || scenario == "cancel-hold-terminal" {
 				code := "cancelled"
 				if scenario == "cancel-natural" {
 					code = "stream_complete"
@@ -306,7 +351,7 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 					return err
 				}
 			}
-			if pending != "" {
+			if pending != "" && !strings.HasPrefix(scenario, "cancel-hold-") {
 				if err = status(w, pending, buildIdentity); err != nil {
 					return err
 				}
@@ -315,12 +360,17 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 			if err = send(w, reply); err != nil {
 				return err
 			}
-			if scenario != "cancel-terminal-first" && scenario != "cancel-natural" {
+			if scenario != "cancel-terminal-first" && scenario != "cancel-natural" && scenario != "cancel-hold-terminal" {
 				sequence := uint64(1)
 				if scenario == "closed" {
 					sequence = 2
 				}
 				if err = ended(w, probeID, sequence, "cancelled"); err != nil {
+					return err
+				}
+			}
+			if strings.HasPrefix(scenario, "cancel-hold-") {
+				if err = mark(dir, "cancel-outcomes-sent"); err != nil {
 					return err
 				}
 			}
