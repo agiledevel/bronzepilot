@@ -1,23 +1,24 @@
-import { writeFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
 
 import {
   assembleDraftAssets,
-  MANIFEST_NAME,
   readDraftTargets,
-  verifyDraftAssets,
+  verifyDraftForPublication,
+  type DraftSource,
 } from "./lib/draft-assets.ts";
-import { validatePackageVersion, validateSourceRevision } from "./lib/release.ts";
+import { validatePackageVersion, validateSourceRevision, versionFromTag } from "./lib/release.ts";
 
 /**
- * Selects and assembles the reviewed draft attachments for one release version.
+ * Selects, assembles and publishes the reviewed draft attachments for one version.
  *
- * `select` validates the version's reviewed target file and is run by the source
- * job before any downstream work. `assemble` runs in the draft job on the same
- * revision: it verifies all four matrix downloads, stages only the selected
- * attachments in a fresh directory, re-reads the staged manifest, and writes the
- * attachment names to a list outside the staging directory. The selection file is
- * always read from the version, never from an input or environment override.
+ * `select` validates the version's reviewed target file in the source job.
+ * `assemble` stages the selected attachments in a fresh directory. `publish` is
+ * the only write boundary: it derives the expected attachment set again from the
+ * selection, the matrix downloads and the notes, verifies the staged directory
+ * against that set, and then creates the draft with the verified paths as
+ * positional arguments. No attachment list is read, so nothing written between
+ * the steps can widen the set. The selection file is always read from the version.
  */
 
 const KNOWN_OPTIONS: ReadonlySet<string> = new Set([
@@ -25,7 +26,6 @@ const KNOWN_OPTIONS: ReadonlySet<string> = new Set([
   "--preview",
   "--notes",
   "--output",
-  "--attachments",
 ]);
 
 function valueOf(args: readonly string[], name: string): string {
@@ -47,10 +47,21 @@ const [command = "", ...args] = process.argv.slice(2);
 const version = validatePackageVersion(requiredEnvironment("RELEASE_VERSION"));
 const selectionFile = join(".github", "release-targets", `${version}.txt`);
 
+function sourceFrom(revision: string): DraftSource {
+  return {
+    downloads: valueOf(args, "--downloads"),
+    selectionFile,
+    preview: valueOf(args, "--preview"),
+    notes: valueOf(args, "--notes"),
+    revision,
+    version,
+  };
+}
+
 if (command === "select") {
   const targets = await readDraftTargets(selectionFile, version);
   console.info(`Draft selection validated: ${targets.join(", ")} for version ${version}.`);
-} else if (command === "assemble") {
+} else if (command === "assemble" || command === "publish") {
   for (const argument of args) {
     if (argument.startsWith("--") && !KNOWN_OPTIONS.has(argument)) {
       throw new Error(`Unknown option ${argument}.`);
@@ -58,25 +69,49 @@ if (command === "select") {
   }
   const revision = validateSourceRevision(requiredEnvironment("RELEASE_REVISION"));
   const output = resolve(valueOf(args, "--output"));
-  const attachmentList = resolve(valueOf(args, "--attachments"));
-  if (attachmentList === output || attachmentList.startsWith(`${output}${sep}`)) {
-    throw new Error("The attachment list must be written outside the staging directory.");
+  const input = { ...sourceFrom(revision), output };
+  if (command === "assemble") {
+    const names = await assembleDraftAssets(input);
+    console.info(`Assembled ${names.length} draft attachments for ${version} at ${revision}.`);
+  } else {
+    const tag = requiredEnvironment("RELEASE_TAG");
+    if (versionFromTag(tag) !== version) {
+      throw new Error("RELEASE_TAG must name the version being published.");
+    }
+    if (requiredEnvironment("RELEASE_SHA") !== revision) {
+      throw new Error("RELEASE_SHA must match RELEASE_REVISION.");
+    }
+    const paths = await verifyDraftForPublication(input);
+    const result = spawnSync(
+      "gh",
+      [
+        "release",
+        "create",
+        tag,
+        ...paths,
+        "--verify-tag",
+        "--target",
+        revision,
+        "--draft",
+        "--prerelease",
+        "--title",
+        `Bronzepilot ${tag} — preview`,
+        "--notes-file",
+        join(output, "CHANGELOG.md"),
+      ],
+      { stdio: "inherit" },
+    );
+    if (result.error !== undefined) {
+      throw new Error("The draft publisher could not be started.", { cause: result.error });
+    }
+    if (result.status !== 0) {
+      process.exitCode = result.status ?? 1;
+    } else {
+      console.info(`Created the draft prerelease for ${tag} with ${paths.length} verified files.`);
+    }
   }
-  const names = await assembleDraftAssets({
-    downloads: valueOf(args, "--downloads"),
-    selectionFile,
-    output,
-    preview: valueOf(args, "--preview"),
-    notes: valueOf(args, "--notes"),
-    revision,
-    version,
-  });
-  await verifyDraftAssets(
-    output,
-    names.filter((name) => name !== MANIFEST_NAME),
-  );
-  writeFileSync(attachmentList, `${names.join("\n")}\n`, { flag: "wx" });
-  console.info(`Assembled ${names.length} draft attachments for ${version} at ${revision}.`);
 } else {
-  throw new Error("Usage: draft-assets.ts select | assemble --downloads ... --attachments ...");
+  throw new Error(
+    "Usage: draft-assets.ts select | assemble | publish with --downloads, --preview, --notes and --output.",
+  );
 }

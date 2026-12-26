@@ -50,15 +50,33 @@ const MAX_NAME_BYTES = 255;
 /** GitHub rewrites other names on upload, so only plain ASCII names may be attached. */
 const UPLOAD_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u;
 
-/** Inputs for an offline draft assembled from four isolated matrix downloads. */
-export interface DraftAssetInput {
+/** The inputs that define one draft: the matrix, the reviewed selection, and the notes sources. */
+export interface DraftSource {
   readonly downloads: string;
   readonly selectionFile: string;
-  readonly output: string;
   readonly notes: string;
   readonly preview: string;
   readonly revision: string;
   readonly version: string;
+}
+
+/** Inputs for an offline draft assembled from four isolated matrix downloads. */
+export interface DraftAssetInput extends DraftSource {
+  readonly output: string;
+}
+
+/** One attachment the draft must carry, with the identity its bytes must match. */
+interface ExpectedFile extends VerifiedFile {
+  /** The verified source file, or `undefined` for the notes, which are generated. */
+  readonly source: string | undefined;
+}
+
+/** Everything a draft must contain, derived only from the selection, downloads and notes. */
+export interface DraftPlan {
+  /** The exact notes bytes: the preview followed by the generated release notes. */
+  readonly changelog: string;
+  /** Every attachment except the manifest, sorted by file name. */
+  readonly expected: readonly ExpectedFile[];
 }
 
 interface VerifiedDirectory {
@@ -172,73 +190,8 @@ function requireUploadName(name: string): void {
   }
 }
 
-/**
- * Verifies all matrix downloads and creates a fresh, checksummed draft staging directory.
- *
- * Everything is checked before the output is created: the selection, the source
- * identity, the combined notes size and every downloaded target. The output must
- * not already exist. Only selected installers, their target checksum files and
- * provenance are copied, each re-hashed against its verified identity. The
- * changelog is the preview followed by the generated notes. A failure removes the
- * staging directory this call created and then rethrows.
- */
-export async function assembleDraftAssets(input: DraftAssetInput): Promise<readonly string[]> {
-  const revision = validateSourceRevision(input.revision);
-  const version = validatePackageVersion(input.version);
-  const targets = await readDraftTargets(input.selectionFile, version);
-  if (
-    sizeOf(input.preview, "The preview") + sizeOf(input.notes, "The release notes") >
-    NOTES_MAX_BYTES
-  ) {
-    throw new Error(`The combined release notes are larger than ${NOTES_MAX_BYTES} bytes.`);
-  }
-  if (existsSync(input.output)) {
-    throw new Error("The draft staging directory already exists and is never overwritten.");
-  }
-  const chosen = new Set(targets);
-  const sources = (await verifyDownloads(input.downloads, revision, version)).filter((entry) =>
-    chosen.has(entry.target),
-  );
-
-  mkdirSync(input.output, { mode: 0o700 });
-  try {
-    const staged: ArtifactInstaller[] = [];
-    for (const entry of sources) {
-      for (const file of entry.files) {
-        requireUploadName(file.file);
-        const destination = join(input.output, file.file);
-        copyFileSync(join(entry.directory, file.file), destination, constants.COPYFILE_EXCL);
-        const copy = {
-          file: file.file,
-          bytes: statSync(destination).size,
-          sha256: await sha256File(destination),
-        };
-        if (copy.bytes !== file.bytes || copy.sha256 !== file.sha256) {
-          throw new Error(`The staged copy of ${file.file} does not match its verified bytes.`);
-        }
-        staged.push(copy);
-      }
-    }
-    const notes = `${readFileSync(input.preview, "utf8")}${readFileSync(input.notes, "utf8")}`;
-    writeFileSync(join(input.output, CHANGELOG_NAME), notes, { flag: "wx" });
-    staged.push({
-      file: CHANGELOG_NAME,
-      bytes: Buffer.byteLength(notes),
-      sha256: createHash("sha256").update(notes).digest("hex"),
-    });
-    const sorted = [...staged].sort((left, right) => compareNames(left.file, right.file));
-    if (new Set(sorted.map((item) => item.file)).size !== sorted.length) {
-      throw new Error("The draft attachments repeat a file name.");
-    }
-    if (sorted.length > MAX_MANIFEST_ENTRIES) {
-      throw new Error("The draft has more attachments than the manifest allows.");
-    }
-    writeFileSync(join(input.output, MANIFEST_NAME), renderChecksums(sorted), { flag: "wx" });
-    return [...sorted.map((item) => item.file), MANIFEST_NAME].sort(compareNames);
-  } catch (error) {
-    rmSync(input.output, { recursive: true, force: true });
-    throw error;
-  }
+function digestText(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
 }
 
 function compareNames(left: string, right: string): number {
@@ -246,8 +199,96 @@ function compareNames(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
+/** Reads the preview and generated notes, bounding their combined size before loading them. */
+function readNotes(preview: string, notes: string): string {
+  if (sizeOf(preview, "The preview") + sizeOf(notes, "The release notes") > NOTES_MAX_BYTES) {
+    throw new Error(`The combined release notes are larger than ${NOTES_MAX_BYTES} bytes.`);
+  }
+  return `${readFileSync(preview, "utf8")}${readFileSync(notes, "utf8")}`;
+}
+
 /**
- * Rechecks a staged draft before any upload.
+ * Derives the complete expected draft from its independent inputs.
+ *
+ * Every matrix download is verified, selected or not, and the selection decides
+ * which verified attachments belong. Nothing is read from a staging directory or
+ * a list, so a later mutation can never widen the expected set. Throws on any
+ * invalid source, identity, bound or name before anything is written.
+ */
+export async function planDraft(input: DraftSource): Promise<DraftPlan> {
+  const revision = validateSourceRevision(input.revision);
+  const version = validatePackageVersion(input.version);
+  const targets = await readDraftTargets(input.selectionFile, version);
+  const changelog = readNotes(input.preview, input.notes);
+  const chosen = new Set(targets);
+  const expected: ExpectedFile[] = [];
+  for (const entry of await verifyDownloads(input.downloads, revision, version)) {
+    if (!chosen.has(entry.target)) continue;
+    for (const file of entry.files) {
+      requireUploadName(file.file);
+      expected.push({ ...file, source: join(entry.directory, file.file) });
+    }
+  }
+  requireUploadName(CHANGELOG_NAME);
+  expected.push({
+    file: CHANGELOG_NAME,
+    bytes: Buffer.byteLength(changelog),
+    sha256: digestText(changelog),
+    source: undefined,
+  });
+  expected.sort((left, right) => compareNames(left.file, right.file));
+  if (new Set(expected.map((item) => item.file)).size !== expected.length) {
+    throw new Error("The draft attachments repeat a file name.");
+  }
+  if (expected.length > MAX_MANIFEST_ENTRIES) {
+    throw new Error("The draft has more attachments than the manifest allows.");
+  }
+  return { changelog, expected };
+}
+
+/** Requires a staged file to carry exactly the verified size and digest. */
+async function requireIdentity(path: string, item: ExpectedFile): Promise<void> {
+  if (statSync(path).size !== item.bytes || (await sha256File(path)) !== item.sha256) {
+    throw new Error(`The staged copy of ${item.file} does not match its verified bytes.`);
+  }
+}
+
+/**
+ * Verifies all matrix downloads and creates a fresh, checksummed draft staging directory.
+ *
+ * The plan is derived and checked before the output is created. The output must
+ * not already exist. Only selected installers, their target checksum files and
+ * provenance are copied, each re-hashed against its verified identity. The
+ * changelog is the preview followed by the generated notes. A failure removes
+ * the staging directory this call created and then rethrows.
+ */
+export async function assembleDraftAssets(input: DraftAssetInput): Promise<readonly string[]> {
+  const plan = await planDraft(input);
+  if (existsSync(input.output)) {
+    throw new Error("The draft staging directory already exists and is never overwritten.");
+  }
+  mkdirSync(input.output, { mode: 0o700 });
+  try {
+    for (const item of plan.expected) {
+      const destination = join(input.output, item.file);
+      if (item.source === undefined) {
+        writeFileSync(destination, plan.changelog, { flag: "wx" });
+      } else {
+        copyFileSync(item.source, destination, constants.COPYFILE_EXCL);
+      }
+      await requireIdentity(destination, item);
+    }
+    const manifest = renderChecksums(plan.expected);
+    writeFileSync(join(input.output, MANIFEST_NAME), manifest, { flag: "wx" });
+    return [...plan.expected.map((item) => item.file), MANIFEST_NAME].sort(compareNames);
+  } catch (error) {
+    rmSync(input.output, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/**
+ * Rechecks a staged draft against the expected files before any upload.
  *
  * `expected` lists every attachment except the manifest. The directory must hold
  * exactly those files plus the manifest, all regular, and the manifest must be the
@@ -269,10 +310,12 @@ export async function verifyDraftAssets(
   const allowed = new Set([...names, MANIFEST_NAME]);
   const present = boundedEntries(directory, allowed.size);
   for (const entry of present) {
-    if (!entry.isFile())
+    if (!entry.isFile()) {
       throw new Error("The draft directory contains an entry that is not a file.");
-    if (!allowed.has(entry.name))
+    }
+    if (!allowed.has(entry.name)) {
       throw new Error("The draft directory contains an unexpected file.");
+    }
   }
   const found = new Set(present.map((entry) => entry.name));
   for (const name of allowed) {
@@ -294,11 +337,33 @@ export async function verifyDraftAssets(
     const sha256 = await sha256File(path);
     const listed = digests.get(name);
     if (listed === undefined) throw new Error(`The manifest does not list ${name}.`);
-    if (listed !== sha256)
+    if (listed !== sha256) {
       throw new Error(`The manifest does not match the staged bytes of ${name}.`);
+    }
     actual.push({ file: name, bytes: statSync(path).size, sha256 });
   }
   if (text !== renderChecksums(actual)) {
     throw new Error("The manifest is not the canonical sorted listing of the staged files.");
   }
+}
+
+/**
+ * Verifies a staged draft at the final write boundary and returns its upload paths.
+ *
+ * The expected set comes from `planDraft`, never from the staging directory or
+ * any list. The staged directory must match it exactly, and every staged file
+ * must carry the verified size and digest, so a changed installer, checksum,
+ * sidecar or notes file fails even when a coordinated manifest agrees. The
+ * returned paths are sorted and include the manifest.
+ */
+export async function verifyDraftForPublication(
+  input: DraftAssetInput,
+): Promise<readonly string[]> {
+  const plan = await planDraft(input);
+  const names = plan.expected.map((item) => item.file);
+  await verifyDraftAssets(input.output, names);
+  for (const item of plan.expected) {
+    await requireIdentity(join(input.output, item.file), item);
+  }
+  return [...names, MANIFEST_NAME].sort(compareNames).map((name) => join(input.output, name));
 }

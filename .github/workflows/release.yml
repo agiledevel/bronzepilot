@@ -125,15 +125,12 @@ jobs:
       - name: Verify the matrix and stage the selected draft attachments
         run: |
           set -euo pipefail
-          node scripts/draft-assets.ts assemble --downloads release-assets --preview docs/release-preview.md --notes release-notes.md --output "${RUNNER_TEMP}/bronzepilot-draft-assets" --attachments "${RUNNER_TEMP}/bronzepilot-draft-attachments.txt"
-      - name: Create the reviewable draft
+          node scripts/draft-assets.ts assemble --downloads release-assets --preview docs/release-preview.md --notes release-notes.md --output "${RUNNER_TEMP}/bronzepilot-draft-assets"
+      # The only write boundary: it re-derives the exact attachment set from the
+      # reviewed selection, the matrix downloads and the notes before creating the draft.
+      - name: Verify the staged draft and create the reviewable draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          staging="${RUNNER_TEMP}/bronzepilot-draft-assets"
-          (cd "$staging" && sha256sum --check --quiet SHA256SUMS.txt)
-          mapfile -t names < "${RUNNER_TEMP}/bronzepilot-draft-attachments.txt"
-          files=()
-          for name in "${names[@]}"; do files+=("${staging}/${name}"); done
-          gh release create "$RELEASE_TAG" "${files[@]}" --verify-tag --target "$RELEASE_SHA" --draft --prerelease --title "Bronzepilot $RELEASE_TAG — preview" --notes-file "${staging}/CHANGELOG.md"
+          node scripts/draft-assets.ts publish --downloads release-assets --preview docs/release-preview.md --notes release-notes.md --output "${RUNNER_TEMP}/bronzepilot-draft-assets"
