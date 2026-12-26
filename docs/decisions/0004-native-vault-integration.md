@@ -84,3 +84,29 @@ Primary references:
 - [KDE Wallet UTF-8 Secret Service limitation](https://docs.rs/keyring/3.6.3/keyring/#caveats)
 - [base64 0.22.1](https://docs.rs/base64/0.22.1/base64/)
 - [zeroize 1.9.1](https://docs.rs/zeroize/1.9.1/zeroize/)
+
+## TP14 amendment on 2026-12-26
+
+Use the approved split Keyring API. `keyring-core` 1.1.1 uses an explicit
+store per access, with `dbus-secret-service-keyring-store` 1.1.0 on Linux,
+`apple-native-keyring-store` 1.0.3 on macOS, and
+`windows-native-keyring-store` 1.1.0 on Windows. The Keychain uses its login
+domain and the Windows store uses the legacy `account.service` target.
+
+Linux searches for the exact target across collections before resolving the
+default alias. The Linux-only `dbus-secret-service` 4.2.1 dependency uses the
+same system D-Bus and Rust crypto path. It exposes the actual collection path
+and collection-scoped search that the split store keeps private. The adapter
+checks the exact parent of each returned item and unlocks only the selected
+item. A missing alias, ambiguous result, or incomplete lookup fails closed.
+The split store builds a creation specifier only after both searches succeed
+without a match. The owner approved this direct pin and rejected replacement
+key creation while ciphertext exists. The database enforces that check under
+the immediate transaction shared by persistent import and retry.
+
+Synthetic checks cover platform identity, lookup order, the alias transport,
+ambiguity, and failed retry with existing ciphertext. Native restart, upgrade,
+and failure qualification remain open on all three platforms.
+
+- [Owner decision](https://github.com/agiledevel/bronzepilot/issues/23#issuecomment-8101657045)
+- [Secret Service object paths and collection search](https://specifications.freedesktop.org/secret-service/latest-single/)

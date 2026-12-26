@@ -116,22 +116,28 @@ impl MasterKeyVault for PlatformVault {
 }
 
 fn load_entry(entry: &Entry) -> Result<EncryptionKey, VaultError> {
-    match entry.get_password() {
-        Ok(encoded) => key_from_encoded(encoded),
-        Err(_) => Err(VaultError::Unavailable),
-    }
+    read_entry_key(entry)?.ok_or(VaultError::Unavailable)
 }
 
 fn load_or_create_entry(entry: &Entry) -> Result<EncryptionKey, VaultError> {
+    if let Some(key) = read_entry_key(entry)? {
+        return Ok(key);
+    }
+    let key = generate_key()?;
+    let encoded = Zeroizing::new(STANDARD.encode(key.expose_to_vault()));
+    entry
+        .set_password(encoded.as_str())
+        .map_err(|_| VaultError::Unavailable)?;
+    Ok(key)
+}
+
+fn read_entry_key(entry: &Entry) -> Result<Option<EncryptionKey>, VaultError> {
     match entry.get_password() {
-        Ok(encoded) => key_from_encoded(encoded),
-        Err(KeyringError::NoEntry) => {
-            let key = generate_key()?;
-            let encoded = Zeroizing::new(STANDARD.encode(key.expose_to_vault()));
-            entry
-                .set_password(encoded.as_str())
-                .map_err(|_| VaultError::Unavailable)?;
-            Ok(key)
+        Ok(encoded) => key_from_encoded(encoded).map(Some),
+        Err(KeyringError::NoEntry) => Ok(None),
+        Err(KeyringError::BadEncoding(bytes)) => {
+            drop(Zeroizing::new(bytes));
+            Err(VaultError::InvalidKey)
         }
         Err(_) => Err(VaultError::Unavailable),
     }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdvisoryExpectation } from "./advisories";
 import {
-  FOUNDATION_ADVISORIES,
   parseAuditReport,
   reviewAbsentFromResolvedGraph,
   reviewAdvisoryBaseline,
@@ -27,6 +26,13 @@ const recordedReport = {
   vulnerabilities: { found: false, count: 0, list: [] },
   warnings: { unmaintained: [zbusNames, zvariant, zvariantDerive] },
 };
+const recordedExpectations = recordedReport.warnings.unmaintained.map((finding) => ({
+  id: finding.advisory.id,
+  crate: finding.package.name,
+  version: finding.package.version,
+  kind: finding.kind,
+  rationale: "Historical fixture for an advisory outside the resolved graph.",
+}));
 
 describe("advisory baseline review", () => {
   it("reads both advisory sections from the scanner report", () => {
@@ -75,7 +81,10 @@ describe("advisory baseline review", () => {
   });
 
   it("accepts exactly the recorded baseline", () => {
-    expect(reviewAdvisoryBaseline(parseAuditReport(recordedReport))).toEqual([]);
+    expect(reviewAdvisoryBaseline([])).toEqual([]);
+    expect(reviewAdvisoryBaseline(parseAuditReport(recordedReport), recordedExpectations)).toEqual(
+      [],
+    );
   });
 
   it("demands a deliberate revision when a recorded advisory disappears", () => {
@@ -83,7 +92,7 @@ describe("advisory baseline review", () => {
       vulnerabilities: { list: [] },
       warnings: { unmaintained: [zvariant] },
     };
-    expect(reviewAdvisoryBaseline(parseAuditReport(report))).toEqual([
+    expect(reviewAdvisoryBaseline(parseAuditReport(report), recordedExpectations)).toEqual([
       "Recorded advisory RUSTSEC-2026-0371 (zbus_names 3.0.0) is no longer reported; revise the record deliberately.",
       "Recorded advisory RUSTSEC-2026-0372 (zvariant_derive 4.2.0) is no longer reported; revise the record deliberately.",
     ]);
@@ -102,7 +111,7 @@ describe("advisory baseline review", () => {
         ],
       },
     };
-    expect(reviewAdvisoryBaseline(parseAuditReport(report))).toEqual([
+    expect(reviewAdvisoryBaseline(parseAuditReport(report), recordedExpectations)).toEqual([
       "Unrecorded advisory RUSTSEC-2099-0001 in openssl 0.10.0 (info).",
     ]);
   });
@@ -117,7 +126,7 @@ describe("advisory baseline review", () => {
         ],
       },
     };
-    expect(reviewAdvisoryBaseline(parseAuditReport(report))).toEqual([
+    expect(reviewAdvisoryBaseline(parseAuditReport(report), recordedExpectations)).toEqual([
       "Advisory RUSTSEC-2026-0370 drifted to zvariant 4.2.1 (unsound); the record expects zvariant 4.2.0 (unmaintained).",
     ]);
   });
@@ -138,7 +147,7 @@ describe("advisory baseline review", () => {
 });
 
 function expectationFor(id: string): AdvisoryExpectation {
-  const entry = FOUNDATION_ADVISORIES.find((item) => item.id === id);
+  const entry = recordedExpectations.find((item) => item.id === id);
   if (entry === undefined) {
     throw new Error(`the advisory record has no ${id} entry`);
   }

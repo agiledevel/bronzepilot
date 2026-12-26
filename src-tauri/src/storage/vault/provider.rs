@@ -1,10 +1,15 @@
 //! Selects the vault provider and resolves the application's credential identity.
 
-use std::{borrow::Cow, sync::Arc};
+use std::borrow::Cow;
 
-use keyring_core::{CredentialStore, Entry};
+use keyring_core::Entry;
 
 use super::VaultError;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::open as open_native;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Platform {
@@ -115,7 +120,30 @@ pub(super) fn native_entry(service: &str, account: &str) -> Result<Entry, VaultE
     entry_with(platform, service, account, |_| open_native())
 }
 
-struct NativeStore(Arc<CredentialStore>);
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn resolve_default_alias(
+    read_alias: impl FnOnce(&str) -> Result<String, VaultError>,
+) -> Result<String, VaultError> {
+    let path = read_alias("default")?;
+    if path == "/" || path.is_empty() {
+        return Err(VaultError::Unavailable);
+    }
+    Ok(path)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn is_default_collection(
+    resolved_alias: &str,
+    collection: &str,
+) -> Result<bool, VaultError> {
+    if collection == "/" || collection.is_empty() {
+        return Err(VaultError::Unavailable);
+    }
+    Ok(resolved_alias == collection)
+}
+
+#[cfg(not(target_os = "linux"))]
+struct NativeStore(std::sync::Arc<keyring_core::CredentialStore>);
 
 #[cfg(target_os = "macos")]
 fn open_native() -> Result<NativeStore, VaultError> {
@@ -130,13 +158,12 @@ fn open_native() -> Result<NativeStore, VaultError> {
     Ok(NativeStore(store))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn open_native() -> Result<NativeStore, VaultError> {
-    // The pinned Linux store cannot resolve the default collection alias through
-    // its public API. Keep lookups unavailable until that scope can be proven.
     Err(VaultError::Unavailable)
 }
 
+#[cfg(not(target_os = "linux"))]
 impl Store for NativeStore {
     type Handle = Entry;
 

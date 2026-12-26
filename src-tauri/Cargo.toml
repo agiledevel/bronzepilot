@@ -86,6 +86,7 @@ name = "kubernetes-synthetic-apiserver"
 required-features = ["native-test"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service = { version = "=4.2.1", default-features = false, features = ["crypto-rust"] }
 dbus-secret-service-keyring-store = { version = "=1.1.0", default-features = false, features = ["crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

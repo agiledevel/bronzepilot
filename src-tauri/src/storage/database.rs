@@ -154,7 +154,8 @@ impl Database {
     /// the vault directly. The immediate transaction serializes first-key
     /// creation across processes that share this database file, preventing a
     /// second instance from overwriting a key after the first has encrypted
-    /// records with it. The transaction commits before the key is returned.
+    /// records with it. Existing ciphertext requires the existing vault key.
+    /// The transaction commits before the key is returned.
     ///
     /// # Errors
     ///
@@ -167,7 +168,16 @@ impl Database {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let key = vault.load_or_create_key()?;
+        let has_ciphertext = transaction.query_row(
+            "SELECT EXISTS (SELECT 1 FROM encrypted_values)",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
+        let key = if has_ciphertext {
+            vault.load_key()?
+        } else {
+            vault.load_or_create_key()?
+        };
         transaction.commit()?;
         Ok(key)
     }

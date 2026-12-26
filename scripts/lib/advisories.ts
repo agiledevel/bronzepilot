@@ -27,32 +27,7 @@ export interface AdvisoryExpectation {
  * version, or a resolved entry all fail the gate. See
  * `docs/decisions/0017-keyring-zbus-advisory-applicability.md`.
  */
-export const FOUNDATION_ADVISORIES: readonly AdvisoryExpectation[] = [
-  {
-    id: "RUSTSEC-2026-0370",
-    crate: "zvariant",
-    version: "4.2.0",
-    kind: "unmaintained",
-    rationale:
-      "Locked only through keyring 3.6.3's unused async secret-service backend; the Linux build enables the synchronous dbus backend, so it is absent from the resolved graph on every declared target.",
-  },
-  {
-    id: "RUSTSEC-2026-0371",
-    crate: "zbus_names",
-    version: "3.0.0",
-    kind: "unmaintained",
-    rationale:
-      "Locked only through keyring 3.6.3's unused async secret-service backend; it is absent from the resolved graph on every declared target, so no code is compiled or linked.",
-  },
-  {
-    id: "RUSTSEC-2026-0372",
-    crate: "zvariant_derive",
-    version: "4.2.0",
-    kind: "unmaintained",
-    rationale:
-      "Locked only through keyring 3.6.3's unused async secret-service backend; it is absent from the resolved graph on every declared target, so no code is compiled or linked.",
-  },
-];
+export const FOUNDATION_ADVISORIES: readonly AdvisoryExpectation[] = [];
 
 /** Extracts the gated fields from a `cargo audit --json` report. */
 export function parseAuditReport(value: unknown): readonly AdvisoryFinding[] {

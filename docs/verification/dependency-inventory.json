@@ -8,7 +8,7 @@
     "go": "1.27.5",
     "lockfiles": {
       "pnpmLock": "3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12",
-      "cargoLock": "a1c78d4105acca874c3f65f877365494bdb92e155edbb62e39e20f0bbf815d5e",
+      "cargoLock": "200284cea66276db03e64e104b08eb7f45ca05f3776dfcd47c9ce2768c42981e",
       "goSum": "d1f7ef97046826947f3f9ca77372158130cd32888fae89cd7050173d81aa6c81"
     }
   },

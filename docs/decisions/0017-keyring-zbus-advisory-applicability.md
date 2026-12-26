@@ -7,6 +7,13 @@ keyring held at 3.6.3: the scanner reports exactly these three records and the
 crates stay outside the resolved graph. They are now the only records, and the
 check no longer needs a built executable ([0022](0022-parallel-ci-lanes-and-local-verification.md)).
 
+TP14 disposition on 2026-12-26. The split vault providers remove all three
+affected package versions from the lockfile and from every desktop target
+graph in both feature configurations. The unfiltered RustSec scan found no
+findings on the new lock and reproduced all three records on the prior
+Keyring 3.6.3 lock. Trivy found no vulnerability in the new Rust lockfile.
+The live baseline is empty and its enforcement remains active.
+
 ## Context
 
 On 2026-10-22 `cargo audit --file src-tauri/Cargo.lock` with cargo-audit 0.22.2,
