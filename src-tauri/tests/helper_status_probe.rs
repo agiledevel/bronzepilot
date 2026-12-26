@@ -3,11 +3,14 @@
 use bronzepilot::{
     contracts::{HelperCapability, HelperState, TalosProbeEventDto, TalosProbeState},
     helper::service::HelperService,
+    talos::TalosSessionStore,
 };
 use std::{
+    future::{Future, poll_fn},
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
+    task::Poll,
     time::Duration,
 };
 use tempfile::TempDir;
@@ -575,8 +578,24 @@ async fn shutdown_interrupts_inflight_work_without_restart() {
     timeout(Duration::from_secs(8), service.shutdown())
         .await
         .unwrap_or_else(|_| panic!("shutdown must finish despite withheld replies"));
-    assert!(timeout(OVERLAP, task).await.is_ok());
-    assert!(timeout(OVERLAP, status).await.is_ok());
+    assert!(
+        peer.dir.path().join("cancel-received").exists(),
+        "shutdown must dispatch cancellation for the active probe"
+    );
+    assert!(
+        timeout(OVERLAP, task)
+            .await
+            .unwrap_or_else(|_| panic!("probe must settle"))
+            .unwrap_or_else(|e| panic!("probe task must not panic: {e}"))
+            .is_err()
+    );
+    assert!(
+        timeout(OVERLAP, status)
+            .await
+            .unwrap_or_else(|_| panic!("status must settle"))
+            .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+            .is_err()
+    );
     assert!(
         service.status(&peer.executable).await.is_err(),
         "shutdown closes admission"
@@ -591,7 +610,7 @@ async fn dropping_probe_caller_then_shutdown_cleans_up() {
     let (task, mut rx) = probe(
         service.clone(),
         peer.executable.clone(),
-        "shutdown",
+        "cancel-reply-first",
         "owner",
     );
     next(&mut rx).await;
@@ -600,10 +619,31 @@ async fn dropping_probe_caller_then_shutdown_cleans_up() {
     let status = tokio::spawn(async move { s.status(&p).await });
     peer.marker("status-1").await;
     task.abort();
+    assert!(
+        task.await.unwrap_err().is_cancelled(),
+        "probe caller must actually be dropped"
+    );
+    let response = timeout(OVERLAP, status)
+        .await
+        .unwrap_or_else(|_| panic!("pending status must complete after caller drop"))
+        .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+        .unwrap_or_else(|e| panic!("status must remain valid: {e:?}"));
+    assert_eq!(response.state, HelperState::Ready);
+    assert!(
+        timeout(OVERLAP, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("probe event channel must close"))
+            .is_none()
+    );
+    ready(&service, &peer).await;
+    assert_eq!(
+        peer.launches(),
+        1,
+        "caller drop must not retire the healthy helper"
+    );
     timeout(Duration::from_secs(8), service.shutdown())
         .await
         .unwrap_or_else(|_| panic!("shutdown must clean up after the probe caller is dropped"));
-    assert!(timeout(OVERLAP, status).await.is_ok());
     assert!(service.status(&peer.executable).await.is_err());
     assert_eq!(peer.launches(), 1);
 }
@@ -892,4 +932,117 @@ fn unconfirmed_descendant_exit_preserves_executable() {
     );
     // This case creates no process; removing the deliberately retained fixture is safe.
     std::fs::remove_dir_all(directory).unwrap_or_else(|e| panic!("remove inert fixture: {e}"));
+}
+
+async fn close_during_admission(hold_idle_status: bool) {
+    let peer = Peer::build();
+    let service = HelperService::default();
+    let mut idle_status = if hold_idle_status {
+        ready(&service, &peer).await;
+        std::fs::write(peer.dir.path().join("hold-idle-status"), b"")
+            .unwrap_or_else(|e| panic!("hold idle status: {e}"));
+        Some(Box::pin(service.status(&peer.executable)))
+    } else {
+        None
+    };
+    if let Some(status) = idle_status.as_mut() {
+        poll_fn(|cx| {
+            assert!(status.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        peer.marker("idle-status-received").await;
+    }
+    let sessions = TalosSessionStore::default();
+    let config = b"context: synthetic\ncontexts:\n  synthetic:\n    endpoints: [192.0.2.1]\n    nodes: [192.0.2.1]\n    ca: YQ==\n    crt: Yg==\n    key: Yw==\n";
+    let id = sessions
+        .insert(Zeroizing::new(config.to_vec()))
+        .unwrap_or_else(|e| panic!("insert synthetic session: {e:?}"))
+        .session_id;
+    let input = sessions
+        .probe_input(&id, "192.0.2.1")
+        .unwrap_or_else(|e| panic!("select synthetic target: {e:?}"));
+    let (events, mut received) = mpsc::unbounded_channel();
+    let mut call = Box::pin(service.talos_probe(
+        &peer.executable,
+        input.config,
+        input.endpoints,
+        input.node,
+        input.session_id,
+        move |event| events.send(event).map_err(|_| ()),
+    ));
+    poll_fn(|cx| {
+        assert!(
+            call.as_mut().poll(cx).is_pending(),
+            "admitted probe must yield before owner handoff"
+        );
+        Poll::Ready(())
+    })
+    .await;
+    assert!(
+        !peer.dir.path().join("probe").exists(),
+        "session closes before the peer can receive the probe"
+    );
+    let foreign = service.stop_talos_probe("foreign-session");
+    let stopped = service.stop_talos_probe(&id);
+    let stopped_at_close = service.stop_talos_probe(&id);
+    let removed = sessions
+        .remove(&id)
+        .unwrap_or_else(|e| panic!("remove synthetic session: {e:?}"));
+    if let Some(status) = idle_status.as_mut() {
+        std::fs::write(peer.dir.path().join("release-idle-status"), b"")
+            .unwrap_or_else(|e| panic!("release idle status: {e}"));
+        let response = timeout(OVERLAP, status)
+            .await
+            .unwrap_or_else(|_| panic!("held status must settle after release"))
+            .unwrap_or_else(|e| panic!("held status failed: {e:?}"));
+        assert_eq!(response.state, HelperState::Ready);
+    }
+    let settled = timeout(OVERLAP, &mut call).await;
+    let survived = settled.is_err();
+    if survived {
+        assert!(
+            service.stop_talos_probe(&id),
+            "cleanup must cancel the leaked subscription"
+        );
+        timeout(OVERLAP, &mut call)
+            .await
+            .unwrap_or_else(|_| panic!("cleanup cancellation must finish"))
+            .unwrap_or_else(|e| panic!("cleanup cancellation failed: {e:?}"));
+    }
+    drop(call);
+    service.shutdown().await;
+    println!(
+        "session close: first_stop={stopped}, close_stop={stopped_at_close}, removed={removed}, probe_survived_bound={survived}"
+    );
+    assert!(!foreign, "a different session must not cancel the probe");
+    assert!(
+        stopped && stopped_at_close,
+        "the admitted owner must remain cancellable throughout handoff"
+    );
+    assert!(removed, "close removes the selected session");
+    assert!(
+        !survived,
+        "a closed session must not retain an admitted probe past the cancellation bound"
+    );
+    timeout(OVERLAP, async {
+        let mut count = 0;
+        while let Some(event) = received.recv().await {
+            count += 1;
+            assert!(count <= 1, "the synthetic peer emits at most one snapshot");
+            assert_eq!(event.session_id, id);
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("probe callback ownership must settle"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_session_cancels_probe_admitted_before_owner_registration() {
+    close_during_admission(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_session_cancels_probe_while_owner_handles_idle_status() {
+    close_during_admission(true).await;
 }

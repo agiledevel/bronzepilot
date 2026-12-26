@@ -208,6 +208,12 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 			}
 		case pb.MessageKind_MESSAGE_KIND_STATUS_REQUEST:
 			if probeID == "" {
+				if _, err := os.Stat(filepath.Join(dir, "hold-idle-status")); err == nil {
+					if err = mark(dir, "idle-status-received"); err != nil {
+						return err
+					}
+					wait(dir, "release-idle-status")
+				}
 				if err = status(w, q.RequestId, buildIdentity); err != nil {
 					return err
 				}
@@ -363,6 +369,9 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 				continue
 			}
 			if scenario == "shutdown" {
+				if err = mark(dir, "cancel-received"); err != nil {
+					return err
+				}
 				continue
 			}
 			reply := envelope(pb.MessageKind_MESSAGE_KIND_TALOS_CANCEL_RESPONSE, q.RequestId)
