@@ -1,8 +1,12 @@
 //! Versioned SQLite schema and transactional access to encrypted values.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, Error, ErrorCode, OptionalExtension, TransactionBehavior, ffi, params};
 use secrecy::SecretBox;
 
 use super::{
@@ -13,6 +17,9 @@ pub(crate) const MAX_IDENTIFIER_BYTES: usize = 128;
 pub(crate) const MAX_SECRET_BYTES: usize = 16 * 1024 * 1024;
 const CURRENT_SCHEMA_VERSION: i64 = 1;
 const MAX_DISPLAY_NAME_BYTES: usize = 256;
+const DATABASE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const JOURNAL_MAX_ATTEMPTS: usize = 128;
+const JOURNAL_MAX_BACKOFF: Duration = Duration::from_millis(50);
 const MIGRATION_V1: &str = r#"
 CREATE TABLE profiles (
   profile_id TEXT PRIMARY KEY NOT NULL
@@ -116,23 +123,26 @@ pub struct Database {
 impl Database {
     /// Opens the backend database and migrates a fresh file to schema version 1.
     ///
-    /// Journal mode and foreign-key enforcement are enabled before migrations.
+    /// Foreign-key enforcement is enabled before migration. After commit, the
+    /// journal setup allows up to five seconds for transient SQLite contention.
     /// The schema is deliberately limited to profile metadata, credential
     /// references, encrypted values, and nonsensitive preferences.
     ///
     /// # Errors
     ///
     /// Returns a safe storage error if the database cannot be opened, a
-    /// migration fails, or its schema version is newer than this application.
+    /// migration or journal setup fails, or its schema version is unsupported.
     ///
     /// The path must be selected by trusted backend code. Renderer-provided
     /// paths are not accepted by this storage boundary.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         let mut connection = Connection::open(path)?;
-        connection.busy_timeout(Duration::from_secs(5))?;
+        connection.busy_timeout(DATABASE_BUSY_TIMEOUT)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         migrate(&mut connection)?;
-        let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        #[cfg(test)]
+        initialization_tests::after_migration();
+        configure_journal(&connection, path)?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         Ok(Self { connection })
     }
@@ -608,6 +618,68 @@ fn store_envelope_rows(
     Ok(())
 }
 
+fn configure_journal(connection: &Connection, path: &Path) -> rusqlite::Result<()> {
+    let expected_mode = if path == Path::new(":memory:") {
+        "memory"
+    } else {
+        "wal"
+    };
+    let deadline = Instant::now() + DATABASE_BUSY_TIMEOUT;
+    let mut backoff = Duration::from_millis(1);
+    connection.busy_timeout(deadline.saturating_duration_since(Instant::now()))?;
+    let mut result = request_journal_mode(connection, expected_mode);
+    #[cfg(test)]
+    initialization_tests::journal_contention_point();
+
+    // A peer may hold the writer reservation immediately after our migration
+    // commits. SQLite can return BUSY without waiting for the WAL transition.
+    // Each query finalizes its statement before we wait or issue another query.
+    for _ in 1..JOURNAL_MAX_ATTEMPTS {
+        if !matches!(&result, Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy))
+        {
+            break;
+        }
+        thread::sleep(backoff.min(deadline.saturating_duration_since(Instant::now())));
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        backoff = (backoff * 2).min(JOURNAL_MAX_BACKOFF);
+        connection.busy_timeout(remaining)?;
+        result = match query_journal_mode(connection, "PRAGMA journal_mode") {
+            Ok(mode) if mode == expected_mode => Ok(()),
+            Ok(_) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                connection.busy_timeout(remaining)?;
+                request_journal_mode(connection, expected_mode)
+            }
+            Err(error) => Err(error),
+        };
+    }
+
+    result?;
+    connection.busy_timeout(DATABASE_BUSY_TIMEOUT)
+}
+
+fn request_journal_mode(connection: &Connection, expected_mode: &str) -> rusqlite::Result<()> {
+    let mode = query_journal_mode(connection, "PRAGMA journal_mode = WAL")?;
+    if mode == expected_mode {
+        return Ok(());
+    }
+    Err(Error::SqliteFailure(
+        ffi::Error::new(ffi::SQLITE_ERROR),
+        Some("SQLite declined the requested journal mode".into()),
+    ))
+}
+
+fn query_journal_mode(connection: &Connection, sql: &str) -> rusqlite::Result<String> {
+    // The first row can precede a failure while completing the statement.
+    connection.query_one(sql, [], |row| row.get(0))
+}
+
 fn migrate(connection: &mut Connection) -> Result<(), StorageError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let version: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -679,6 +751,20 @@ mod tests {
         let directory = must(tempdir());
         let path = directory.path().join("profiles.db");
         (directory, path)
+    }
+
+    #[test]
+    fn journal_mode_query_propagates_error_after_first_row() {
+        let connection = must(Connection::open_in_memory());
+        // SQLite emits the mode row before stepping into the overflowing expression.
+        let sql = "SELECT 'wal' UNION ALL SELECT abs(-9223372036854775808)";
+        match super::query_journal_mode(&connection, sql) {
+            Err(rusqlite::Error::SqliteFailure(code, message)) => {
+                assert_eq!(code.extended_code.get(), rusqlite::ffi::SQLITE_ERROR);
+                assert_eq!(message.as_deref(), Some("integer overflow"));
+            }
+            result => panic!("expected SQLite's statement completion error, got {result:?}"),
+        }
     }
 
     fn profile() -> ProfileMetadata {
@@ -1155,3 +1241,6 @@ mod tests {
         assert_eq!(reference_count, 0);
     }
 }
+
+#[cfg(test)]
+mod initialization_tests;
