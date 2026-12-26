@@ -1552,3 +1552,74 @@ describe("Formal R1: recovery and independent cleanup outcomes", () => {
     },
   );
 });
+
+describe("Formal R2: independent cleanup after a recovery failure", () => {
+  it.each(["outer-complete", "outer-failed"] as const)(
+    "retains the surviving-writer cause with failed inner cleanup and %s",
+    (outer) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      const events = trace.supervisor.trace.events;
+      const survivor = events[13];
+      if (!survivor || survivor.type !== "survivor-observation")
+        throw new Error("synthetic survivor invariant");
+      survivor.survivors = 1;
+      trace.innerCleanup = "failed";
+      if (outer === "outer-failed") {
+        events.splice(16);
+        trace.outerCleanup = "failed";
+        trace.outerReaped = false;
+      }
+      expect(
+        advanceSupervisor(expected.supervisor, trace.supervisor.trace, bindings.recoveryEvidence),
+      ).toMatchObject({
+        kind: "refused",
+        reason: "surviving-writer",
+        dispatch: false,
+        reservation: "retained",
+      });
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: "supervisor",
+        reason: "supervisor:surviving-writer",
+        success: false,
+        cleanupOutcomes: {
+          inner: "failed",
+          outer: outer === "outer-complete" ? "complete" : "failed",
+          outerReaped: outer === "outer-complete",
+        },
+      });
+    },
+  );
+  it("keeps the provider failure without affirming outer cleanup when independent observations disagree", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    bindings.recoveryEvidence.providerState = "missing";
+    bindings.recoveryEvidence.innerDestroy = "skipped";
+    const destroy = trace.supervisor.trace.events[11];
+    if (!destroy || destroy.type !== "inner-destroy")
+      throw new Error("synthetic destroy invariant");
+    destroy.type = "inner-destroy-skipped";
+    trace.outerCleanup = "failed";
+    trace.outerReaped = false;
+    expect(
+      advanceSupervisor(expected.supervisor, trace.supervisor.trace, bindings.recoveryEvidence),
+    ).toMatchObject({
+      kind: "refused",
+      reason: "provider-state-missing",
+      dispatch: false,
+      reservation: "retained",
+    });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "supervisor",
+      reason: "supervisor:provider-state-missing",
+      success: false,
+      cleanupOutcomes: { inner: "ambiguous", outer: "failed", outerReaped: false },
+    });
+  });
+});
