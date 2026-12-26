@@ -7,12 +7,19 @@ export default defineConfig({
   plugins: [tailwindcss(), svelte()],
 
   clearScreen: false,
-  // The lazy Diagnostics page hides Monaco and YAML from the initial dependency
-  // crawl, including imports made directly by the editor ownership tests. In
-  // development, discovery on first use can reload an open page mid-operation.
-  // Prebundle these dependencies while keeping their browser imports lazy.
+  // The lazy Diagnostics page hides its editor, terminal, and chart dependencies
+  // from the initial dependency crawl. In development, discovery on first use can
+  // reload an open page mid-operation. Prebundle these dependencies while
+  // keeping their browser imports lazy.
   optimizeDeps: {
-    include: ["monaco-editor/editor/editor.api", "monaco-editor/editor/editor.worker", "yaml"],
+    include: [
+      "monaco-editor/editor/editor.api",
+      "monaco-editor/editor/editor.worker",
+      "yaml",
+      "@xterm/addon-fit",
+      "@xterm/xterm",
+      "uplot",
+    ],
   },
   server: { host: "127.0.0.1", port: 1420, strictPort: true },
   // No `manualChunks` rule: forcing Monaco into a named chunk also captured the
