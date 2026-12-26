@@ -61,9 +61,8 @@ describe("specialized appearance mapping", () => {
   });
 
   it("falls back when a token is missing or cannot be normalized", () => {
-    const appearance = mapSpecializedAppearance(
-      sources({ readToken: () => "" }),
-      (raw, fallback) => (raw.length === 0 ? fallback : raw),
+    const appearance = mapSpecializedAppearance(sources({ readToken: () => "" }), (raw, fallback) =>
+      raw.length === 0 ? fallback : raw,
     );
     expect(appearance.background).toMatch(/^#/u);
     expect(appearance.foreground).toMatch(/^#/u);

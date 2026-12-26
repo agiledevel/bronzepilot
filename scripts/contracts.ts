@@ -19,7 +19,7 @@ const helperDir = join(root, "helper");
 const protoDir = join(root, "proto");
 const generatedGo = join(helperDir, "internal/protocol/helper/v1/envelope.pb.go");
 const schema = "helper/v1/envelope.proto";
-const protoVersion = "libprotoc 36.2";
+const protoVersion = "libprotoc 37.1";
 // The Go pin of record is helper/go.mod, which CI also reads through setup-go's
 // go-version-file; deriving it here keeps the contract gate from drifting.
 const goDirective = /^go\s+(\S+)$/mu.exec(readFileSync(join(helperDir, "go.mod"), "utf8"))?.[1];

@@ -18,13 +18,13 @@ export interface ToolchainPins {
   readonly talosctl: string;
 }
 
-/** The recorded pins. Refresh them only with the evidence the ledger requires. */
+/** The recorded pins. Refresh them together with the files that `docs/dependencies.md` names. */
 export const TOOLCHAIN_PINS: ToolchainPins = {
-  node: "26.12.1",
+  node: "26.13.1",
   pnpm: "12.15.0",
-  rust: "1.99.1",
-  go: "1.27.3",
-  protoc: "36.2",
+  rust: "1.100.1",
+  go: "1.27.5",
+  protoc: "37.1",
   talosctl: "v1.14.2",
 };
 
@@ -40,10 +40,10 @@ export interface ToolPlatform {
 
 /** protoc archive digests published for the pinned release. Mirrors the CI action. */
 export const PROTOC_SHA256: Readonly<Record<string, string>> = {
-  "linux-x86_64": "121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278",
-  "osx-aarch_64": "9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466",
-  "osx-x86_64": "228cc7add4616cc14ca5e80dee83209d44449a7aee95a914ae748fa374efb078",
-  win64: "f0c128dc0d8492eceece83bb459a4c0e316764b929ffbf1aa416357fd644edd3",
+  "linux-x86_64": "46f17ec11a31c78aee697c1e588924b8a3c85d72ffbd10690f6b617a331e4bd8",
+  "osx-aarch_64": "54960dc0dd71d714d653ec2050bd3f3b0e8393f4c3f174dffc89445e5cee601f",
+  "osx-x86_64": "47eb86a5ea0eed207916b81534774ab046036a66c2678cc3c2310c41cda9c2ed",
+  win64: "45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0",
 };
 
 /**
@@ -119,17 +119,17 @@ export function talosctlChecksumsUrl(talosctlVersion: string): string {
   return `https://github.com/siderolabs/talos/releases/download/${talosctlVersion}/sha256sum.txt`;
 }
 
-/** Parses the `go version` output, for example `go version go1.27.3 linux/amd64`. */
+/** Parses the `go version` output, for example `go version go1.27.5 linux/amd64`. */
 export function parseGoVersion(output: string): string | undefined {
   return /^go version go(\d+\.\d+\.\d+) /mu.exec(output)?.[1];
 }
 
-/** Parses the `rustc --version` output, for example `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. */
+/** Parses the `rustc --version` output, for example `rustc 1.100.1 (20ddd0171 2026-11-25)`. */
 export function parseRustcVersion(output: string): string | undefined {
   return /^rustc (\d+\.\d+\.\d+) /mu.exec(output)?.[1];
 }
 
-/** Parses a Node `--version` output, for example `v26.12.1`. */
+/** Parses a Node `--version` output, for example `v26.13.1`. */
 export function parseNodeVersion(output: string): string | undefined {
   return /^v(\d+\.\d+\.\d+)\s*$/mu.exec(output)?.[1];
 }
@@ -139,7 +139,7 @@ export function parsePnpmVersion(output: string): string | undefined {
   return /^(\d+\.\d+\.\d+)\s*$/mu.exec(output)?.[1];
 }
 
-/** Parses a `protoc --version` output, for example `libprotoc 36.2`. */
+/** Parses a `protoc --version` output, for example `libprotoc 37.1`. */
 export function parseProtocVersion(output: string): string | undefined {
   return /^libprotoc (\d+(?:\.\d+)+)\s*$/mu.exec(output)?.[1];
 }

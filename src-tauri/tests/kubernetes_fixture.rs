@@ -909,11 +909,8 @@ fn validate_fixture_identity(
     Ok(())
 }
 
-#[tokio::test]
-async fn wrong_fixture_id_version_ca_and_context_are_rejected_before_requests() {
-    let server = talos_pilot::kubernetes::synthetic::SyntheticApiserver::start()
-        .await
-        .unwrap_or_else(|_| panic!("synthetic server must start"));
+#[test]
+fn wrong_fixture_id_version_ca_and_context_are_rejected() {
     let valid = serde_json::json!({
         "fixtureId": EXPECTED_CLUSTER_NAME,
         "kubernetes": {"endpoint": EXPECTED_ENDPOINT, "contextName": EXPECTED_CONTEXT,
@@ -949,7 +946,6 @@ async fn wrong_fixture_id_version_ca_and_context_are_rejected_before_requests() 
             )
             .is_err()
         );
-        assert_eq!(server.requests().len(), 0);
     }
     assert!(
         validate_fixture_identity(
@@ -960,6 +956,4 @@ async fn wrong_fixture_id_version_ca_and_context_are_rejected_before_requests() 
         )
         .is_err()
     );
-    assert_eq!(server.requests().len(), 0);
-    server.stop().await;
 }

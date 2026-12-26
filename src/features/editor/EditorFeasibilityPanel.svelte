@@ -119,8 +119,7 @@ the same toggle button.
   {/if}
 
   {#if status === "ready" && feasibility.surface.surface !== null}
-    {@const Surface = feasibility.surface.surface}
-    <Surface
+    <feasibility.surface.surface
       readValue={() => feasibility.readValue()}
       onChange={(next) => {
         feasibility.acceptEdit(next);

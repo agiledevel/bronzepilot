@@ -4,7 +4,12 @@
   // declaration files (WebdriverIO/Mocha and Vitest globals, csstype) conflict
   // with each other, so this program skips declaration files only; project
   // TypeScript and Svelte sources keep every strict option from tsconfig.json.
+  //
+  // TypeScript 7 reads `.svelte` sources through the content mapper. Oxlint's
+  // engine cannot run content mappers, so the mapper belongs to this program
+  // only; Oxlint types component imports through src/svelte-modules.d.ts.
   "extends": "./tsconfig.json",
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }],
   "compilerOptions": {
     "skipLibCheck": true
   }

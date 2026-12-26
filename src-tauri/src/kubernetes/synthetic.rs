@@ -373,14 +373,20 @@ fn synthetic_authority() -> io::Result<SyntheticAuthority> {
         CertificateDer::from(authority_certificate.der().to_vec()),
     ];
     let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key.serialize_der()));
-    let server_config = ServerConfig::builder_with_provider(Arc::new(
-        tokio_rustls::rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(invalid_input)?
-    .with_no_client_auth()
-    .with_single_cert(certificate_chain, private_key)
-    .map_err(invalid_input)?;
+    // rustls deprecates its ring provider in favour of post-quantum key exchange.
+    // Decision 0012 keeps ring as the only linked provider, and this loopback
+    // server exists only in tests, so the synthetic endpoint stays on it.
+    #[expect(
+        deprecated,
+        reason = "decision 0012 links ring as the single Rustls provider"
+    )]
+    let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+    let server_config = ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .map_err(invalid_input)?
+        .with_no_client_auth()
+        .with_single_cert(certificate_chain, private_key)
+        .map_err(invalid_input)?;
 
     let mut token_bytes = [0_u8; 24];
     getrandom::fill(&mut token_bytes).map_err(io::Error::other)?;

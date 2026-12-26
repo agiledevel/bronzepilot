@@ -29,19 +29,19 @@
     {
       "path": "upstream/kube-LICENSE.txt",
       "kind": "upstream",
-      "source": "https://github.com/kube-rs/kube/blob/526f1f2cfa996ed0e92510feabb2d2327df5e49f/LICENSE",
+      "source": "https://github.com/kube-rs/kube/blob/24f900ab1dc4f0372bc6fa9ebf17f93590a23026/LICENSE",
       "sha256": "ed80bd7cef632e261d2d4e5d4dc96ea900429825fd6076008e7ebffd962466b9"
     },
     {
       "path": "upstream/tauri-LICENSE-APACHE-2.0.txt",
       "kind": "upstream",
-      "source": "https://github.com/tauri-apps/tauri/blob/30da1fd6e17de6107ecc850c95dfb16b5729f2dd/LICENSE-APACHE-2.0",
+      "source": "https://github.com/tauri-apps/tauri/blob/e8a798648533627cda58889c09ec970a47e56dc8/LICENSE-APACHE-2.0",
       "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
     },
     {
       "path": "upstream/tauri-LICENSE-MIT.txt",
       "kind": "upstream",
-      "source": "https://github.com/tauri-apps/tauri/blob/30da1fd6e17de6107ecc850c95dfb16b5729f2dd/LICENSE-MIT",
+      "source": "https://github.com/tauri-apps/tauri/blob/e8a798648533627cda58889c09ec970a47e56dc8/LICENSE-MIT",
       "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d"
     },
     {
@@ -53,7 +53,7 @@
     {
       "path": "upstream/stylo-README-license.txt",
       "kind": "upstream",
-      "source": "https://github.com/servo/stylo/blob/572ecba2d1600e7c3d490586692a209faf703baa/README.md",
+      "source": "https://github.com/servo/stylo/blob/34d25f741765a0bdb894f8271852e633299352d8/README.md",
       "sha256": "cfae6fbe85507f30bab8ebb4a85d95e390ee3201ec09945cbc9422847fca89d7"
     },
     {
@@ -61,18 +61,6 @@
       "kind": "upstream",
       "source": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE",
       "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2"
-    },
-    {
-      "path": "upstream/defmt-LICENSE-APACHE.txt",
-      "kind": "upstream",
-      "source": "https://github.com/knurling-rs/defmt/blob/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-APACHE",
-      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
-    },
-    {
-      "path": "upstream/defmt-LICENSE-MIT.txt",
-      "kind": "upstream",
-      "source": "https://github.com/knurling-rs/defmt/blob/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-MIT",
-      "sha256": "2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50"
     },
     {
       "path": "upstream/webview2-rs-LICENSE.txt",
@@ -89,13 +77,13 @@
     {
       "path": "upstream/libappindicator-rs-LICENSE-APACHE.txt",
       "kind": "upstream",
-      "source": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-APACHE",
+      "source": "https://github.com/tauri-apps/libappindicator-rs/blob/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-APACHE",
       "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
     },
     {
       "path": "upstream/libappindicator-rs-LICENSE-MIT.txt",
       "kind": "upstream",
-      "source": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-MIT",
+      "source": "https://github.com/tauri-apps/libappindicator-rs/blob/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-MIT",
       "sha256": "eb227437252b2a7a9c1fc342c93ade1f3d7ce38cc6dd754f613db07d53ceff0b"
     },
     {
@@ -288,6 +276,24 @@
     },
     {
       "ecosystem": "cargo",
+      "name": "objc2-uniform-type-identifiers",
+      "version": "0.3.2",
+      "selectedLicense": "MIT",
+      "texts": [
+        {
+          "path": "upstream/objc2-LICENSE.md",
+          "source": "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md"
+        },
+        {
+          "path": "canonical/MIT.txt",
+          "source": "https://github.com/spdx/license-list-data/blob/v3.29.0/text/MIT.txt"
+        }
+      ],
+      "reason": "The published crate omits its license file and the objc2 repository ships only LICENSE.md, a pointer to the MIT, Zlib and Apache-2.0 texts. The MIT text is the canonical SPDX text; the project's LICENSE.md is reproduced as its licensing statement.",
+      "note": "The crates are derived from Apple SDKs; the upstream statement records the Xcode licence implications."
+    },
+    {
+      "ecosystem": "cargo",
       "name": "block2",
       "version": "0.6.2",
       "selectedLicense": "MIT",
@@ -325,12 +331,12 @@
     {
       "ecosystem": "cargo",
       "name": "kube",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "selectedLicense": "Apache-2.0",
       "texts": [
         {
           "path": "upstream/kube-LICENSE.txt",
-          "source": "https://github.com/kube-rs/kube/blob/526f1f2cfa996ed0e92510feabb2d2327df5e49f/LICENSE"
+          "source": "https://github.com/kube-rs/kube/blob/24f900ab1dc4f0372bc6fa9ebf17f93590a23026/LICENSE"
         }
       ],
       "reason": "The published crate omits its license file; the repository LICENSE at the published commit is the project's Apache-2.0 text."
@@ -338,12 +344,12 @@
     {
       "ecosystem": "cargo",
       "name": "kube-client",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "selectedLicense": "Apache-2.0",
       "texts": [
         {
           "path": "upstream/kube-LICENSE.txt",
-          "source": "https://github.com/kube-rs/kube/blob/526f1f2cfa996ed0e92510feabb2d2327df5e49f/LICENSE"
+          "source": "https://github.com/kube-rs/kube/blob/24f900ab1dc4f0372bc6fa9ebf17f93590a23026/LICENSE"
         }
       ],
       "reason": "The published crate omits its license file; the repository LICENSE at the published commit is the project's Apache-2.0 text."
@@ -351,12 +357,12 @@
     {
       "ecosystem": "cargo",
       "name": "kube-core",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "selectedLicense": "Apache-2.0",
       "texts": [
         {
           "path": "upstream/kube-LICENSE.txt",
-          "source": "https://github.com/kube-rs/kube/blob/526f1f2cfa996ed0e92510feabb2d2327df5e49f/LICENSE"
+          "source": "https://github.com/kube-rs/kube/blob/24f900ab1dc4f0372bc6fa9ebf17f93590a23026/LICENSE"
         }
       ],
       "reason": "The published crate omits its license file; the repository LICENSE at the published commit is the project's Apache-2.0 text."
@@ -364,12 +370,12 @@
     {
       "ecosystem": "cargo",
       "name": "kube-runtime",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "selectedLicense": "Apache-2.0",
       "texts": [
         {
           "path": "upstream/kube-LICENSE.txt",
-          "source": "https://github.com/kube-rs/kube/blob/526f1f2cfa996ed0e92510feabb2d2327df5e49f/LICENSE"
+          "source": "https://github.com/kube-rs/kube/blob/24f900ab1dc4f0372bc6fa9ebf17f93590a23026/LICENSE"
         }
       ],
       "reason": "The published crate omits its license file; the repository LICENSE at the published commit is the project's Apache-2.0 text."
@@ -377,16 +383,16 @@
     {
       "ecosystem": "cargo",
       "name": "tauri-plugin",
-      "version": "2.7.1",
+      "version": "2.8.1",
       "selectedLicense": "Apache-2.0",
       "texts": [
         {
           "path": "upstream/tauri-LICENSE-APACHE-2.0.txt",
-          "source": "https://github.com/tauri-apps/tauri/blob/30da1fd6e17de6107ecc850c95dfb16b5729f2dd/LICENSE-APACHE-2.0"
+          "source": "https://github.com/tauri-apps/tauri/blob/e8a798648533627cda58889c09ec970a47e56dc8/LICENSE-APACHE-2.0"
         },
         {
           "path": "upstream/tauri-LICENSE-MIT.txt",
-          "source": "https://github.com/tauri-apps/tauri/blob/30da1fd6e17de6107ecc850c95dfb16b5729f2dd/LICENSE-MIT"
+          "source": "https://github.com/tauri-apps/tauri/blob/e8a798648533627cda58889c09ec970a47e56dc8/LICENSE-MIT"
         }
       ],
       "reason": "The published crate omits its license files; both repository texts are shipped even though Apache-2.0 is the recorded selection."
@@ -420,12 +426,12 @@
     {
       "ecosystem": "cargo",
       "name": "selectors",
-      "version": "0.38.0",
+      "version": "0.41.0",
       "selectedLicense": "MPL-2.0",
       "texts": [
         {
           "path": "upstream/stylo-README-license.txt",
-          "source": "https://github.com/servo/stylo/blob/572ecba2d1600e7c3d490586692a209faf703baa/README.md"
+          "source": "https://github.com/servo/stylo/blob/34d25f741765a0bdb894f8271852e633299352d8/README.md"
         },
         {
           "path": "canonical/MPL-2.0.txt",
@@ -460,23 +466,6 @@
         }
       ],
       "reason": "The published crate omits its license file; the repository LICENSE at the published commit is the project's MIT text."
-    },
-    {
-      "ecosystem": "cargo",
-      "name": "defmt-parser",
-      "version": "1.0.0",
-      "selectedLicense": "MIT",
-      "texts": [
-        {
-          "path": "upstream/defmt-LICENSE-MIT.txt",
-          "source": "https://github.com/knurling-rs/defmt/blob/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-MIT"
-        },
-        {
-          "path": "upstream/defmt-LICENSE-APACHE.txt",
-          "source": "https://github.com/knurling-rs/defmt/blob/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-APACHE"
-        }
-      ],
-      "reason": "The published crate omits its license files; both repository texts are shipped even though MIT is the recorded selection."
     },
     {
       "ecosystem": "cargo",
@@ -533,19 +522,19 @@
     {
       "ecosystem": "cargo",
       "name": "libappindicator-sys",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "selectedLicense": "Apache-2.0",
       "texts": [
         {
           "path": "upstream/libappindicator-rs-LICENSE-APACHE.txt",
-          "source": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-APACHE"
+          "source": "https://github.com/tauri-apps/libappindicator-rs/blob/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-APACHE"
         },
         {
           "path": "upstream/libappindicator-rs-LICENSE-MIT.txt",
-          "source": "https://github.com/tauri-apps/libappindicator-rs/blob/eafd1e3682a1247f595410266091e9684021cb6f/LICENSE-MIT"
+          "source": "https://github.com/tauri-apps/libappindicator-rs/blob/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-MIT"
         }
       ],
-      "reason": "The published crate omits its license files and declares no repository; its CHANGELOG names the tauri-apps/libappindicator-rs commit for 0.9.0, whose LICENSE files are shipped."
+      "reason": "The published crate omits its license files and declares no repository; its .cargo_vcs_info.json names the tauri-apps/libappindicator-rs commit for 0.10.0, whose LICENSE files are shipped."
     },
     {
       "ecosystem": "npm",
@@ -580,12 +569,12 @@
     {
       "ecosystem": "cargo",
       "name": "libsqlite3-sys",
-      "version": "0.38.2",
+      "version": "0.41.0",
       "file": "sqlite3/sqlite3.c",
-      "sha256": "0a409f1633283fa31a9126b11fbfd64a1991c5d30defad07e5745d4667f5e23d",
+      "sha256": "d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
       "textPath": "native/sqlite-public-domain.txt",
-      "source": "https://sqlite.org/src/info/d6e03d8c777cfa2d35e3b60d8ec3e0187f3e",
-      "reason": "The bundled SQLite 3.53.2 amalgamation is public domain and carries no license file; its own dedication is reproduced and the shipped amalgamation is digest-checked."
+      "source": "https://sqlite.org/src/info/c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985",
+      "reason": "The bundled SQLite 3.55.0 amalgamation is public domain and carries no license file; its own dedication is reproduced and the shipped amalgamation is digest-checked."
     }
   ]
 }

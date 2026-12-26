@@ -80,21 +80,21 @@ toggle button.
     </button>
     <p class="text-sm break-all text-surface-700-300" data-terminal-runtime>
       Instances: {terminalRuntime.instances} · Listeners: {terminalRuntime.listeners} · Observers:
-      {terminalRuntime.observers} · Frame: {terminalRuntime.framePending ? "pending" : "none"} · Deadline:
+      {terminalRuntime.observers} · Frame: {terminalRuntime.framePending ? "pending" : "none"} ·
+      Deadline:
       {terminalRuntime.deadlinePending ? "armed" : "none"}
     </p>
   </div>
 
   <p class="text-xs break-all text-surface-700-300" data-terminal-chunk>
-    Chunk: {terminalRuntime.chunkUrl === null
-      ? "not loaded"
-      : `loaded (${terminalRuntime.chunkUrl})`}
+    Chunk:
+    {terminalRuntime.chunkUrl === null ? "not loaded" : `loaded (${terminalRuntime.chunkUrl})`}
   </p>
 
   <p class="text-xs break-all text-surface-700-300" data-terminal-buffers>
-    Retained: {formatBytes(terminalRuntime.retainedBytes)} · Pending: {formatBytes(
-      terminalRuntime.pendingBytes,
-    )} · In flight: {formatBytes(terminalRuntime.inFlightBytes)} · Queue:
+    Retained: {formatBytes(terminalRuntime.retainedBytes)} · Pending:
+    {formatBytes(terminalRuntime.pendingBytes)} · In flight:
+    {formatBytes(terminalRuntime.inFlightBytes)} · Queue:
     {terminalRuntime.queueDepth}
   </p>
 
@@ -105,8 +105,7 @@ toggle button.
   {/if}
 
   {#if status === "ready" && feasibility.surface.surface !== null}
-    {@const Surface = feasibility.surface.surface}
-    <Surface
+    <feasibility.surface.surface
       readSnapshot={() => feasibility.readSnapshot()}
       revision={feasibility.revision}
       view={feasibility.view}

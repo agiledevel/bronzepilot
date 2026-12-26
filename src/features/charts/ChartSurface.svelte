@@ -127,8 +127,8 @@ admitted series with latest, minimum, and maximum values, never the full data.
     <p class="text-sm" role="status" data-chart-notice>{view.notice}</p>
   {/if}
   <p class="text-sm text-surface-700-300" data-chart-retained>
-    Admitted: {formatCount(view.retainedSeries)} series × {formatCount(view.retainedSamples)} aligned
-    samples
+    Admitted: {formatCount(view.retainedSeries)} series ×
+    {formatCount(view.retainedSamples)} aligned samples
   </p>
 
   {#if view.status === "empty"}

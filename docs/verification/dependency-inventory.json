@@ -2,14 +2,14 @@
   "schemaVersion": 2,
   "generatedFrom": "pnpm licenses list --json, cargo metadata --locked --format-version 1, and go list -m -json all; regenerate with pnpm inventory:generate",
   "sources": {
-    "node": "26.12.1",
+    "node": "26.13.1",
     "pnpm": "12.15.0",
-    "rustc": "1.99.1",
-    "go": "1.27.3",
+    "rustc": "1.100.1",
+    "go": "1.27.5",
     "lockfiles": {
-      "pnpmLock": "0ab7f895fd8c559cb8febdcfd9b05ae16cec4fbf025df44e187e83845b9f5e12",
-      "cargoLock": "9e3ae2f9e24b53dc17ec71a2076a635f5401f55310a95c8bc13d3974c97d1bea",
-      "goSum": "ba853de8a16da8b18324832289179411ae47031fa3283bb7d23a57276e6e5979"
+      "pnpmLock": "e29c80a4e7a861652e2f1fca2bae21453aee6ca75f4734c42a4353ec5e7bd3ed",
+      "cargoLock": "5a75bbc378999d3c4562566db4b2f00ab53b905c65d1999306db330dba6f36c5",
+      "goSum": "491ff5a447c75e1c1825d0d54cef3f6f44ba21790bc88335d301492a0c405602"
     }
   },
   "npm": [
@@ -22,25 +22,9 @@
       "hasNotice": false
     },
     {
-      "name": "@asamuzakjp/css-color",
-      "versions": [
-        "7.1.3"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@asamuzakjp/dom-selector",
-      "versions": [
-        "9.2.4"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "@axe-core/playwright",
       "versions": [
-        "4.13.0"
+        "4.14.1"
       ],
       "license": "MPL-2.0",
       "hasNotice": false
@@ -102,62 +86,6 @@
       "hasNotice": false
     },
     {
-      "name": "@bramus/specificity",
-      "versions": [
-        "2.4.3"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@csstools/color-helpers",
-      "versions": [
-        "6.1.2"
-      ],
-      "license": "MIT-0",
-      "hasNotice": false
-    },
-    {
-      "name": "@csstools/css-calc",
-      "versions": [
-        "3.4.3"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@csstools/css-color-parser",
-      "versions": [
-        "4.2.6"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@csstools/css-parser-algorithms",
-      "versions": [
-        "4.0.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@csstools/css-syntax-patches-for-csstree",
-      "versions": [
-        "1.1.15"
-      ],
-      "license": "MIT-0",
-      "hasNotice": false
-    },
-    {
-      "name": "@csstools/css-tokenizer",
-      "versions": [
-        "4.0.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "@esbuild/linux-x64",
       "versions": [
         "0.28.2"
@@ -200,7 +128,7 @@
     {
       "name": "@inquirer/ansi",
       "versions": [
-        "1.0.2"
+        "2.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -208,7 +136,7 @@
     {
       "name": "@inquirer/checkbox",
       "versions": [
-        "4.3.2"
+        "5.3.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -216,7 +144,7 @@
     {
       "name": "@inquirer/confirm",
       "versions": [
-        "5.1.21"
+        "6.4.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -224,7 +152,7 @@
     {
       "name": "@inquirer/core",
       "versions": [
-        "10.3.2"
+        "12.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -232,7 +160,7 @@
     {
       "name": "@inquirer/editor",
       "versions": [
-        "4.2.23"
+        "5.5.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -240,7 +168,7 @@
     {
       "name": "@inquirer/expand",
       "versions": [
-        "4.0.23"
+        "5.2.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -248,7 +176,7 @@
     {
       "name": "@inquirer/external-editor",
       "versions": [
-        "1.0.3"
+        "3.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -256,7 +184,7 @@
     {
       "name": "@inquirer/figures",
       "versions": [
-        "1.0.15"
+        "2.1.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -264,7 +192,7 @@
     {
       "name": "@inquirer/input",
       "versions": [
-        "4.3.1"
+        "5.2.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -272,7 +200,7 @@
     {
       "name": "@inquirer/number",
       "versions": [
-        "3.0.23"
+        "4.3.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -280,7 +208,7 @@
     {
       "name": "@inquirer/password",
       "versions": [
-        "4.0.23"
+        "5.3.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -288,7 +216,7 @@
     {
       "name": "@inquirer/prompts",
       "versions": [
-        "7.10.1"
+        "8.8.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -296,7 +224,7 @@
     {
       "name": "@inquirer/rawlist",
       "versions": [
-        "4.1.11"
+        "5.4.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -304,7 +232,7 @@
     {
       "name": "@inquirer/search",
       "versions": [
-        "3.2.2"
+        "4.4.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -312,7 +240,7 @@
     {
       "name": "@inquirer/select",
       "versions": [
-        "4.4.2"
+        "5.3.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -320,7 +248,7 @@
     {
       "name": "@inquirer/type",
       "versions": [
-        "3.0.10"
+        "4.3.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -328,18 +256,17 @@
     {
       "name": "@internationalized/date",
       "versions": [
-        "3.12.3",
         "3.12.4"
       ],
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
-      "name": "@isaacs/cliui",
+      "name": "@isaacs/nonrecursive-glob-match",
       "versions": [
-        "8.0.2"
+        "1.1.10"
       ],
-      "license": "ISC",
+      "license": "BlueOak-1.0.0",
       "hasNotice": false
     },
     {
@@ -433,7 +360,7 @@
     {
       "name": "@oxc-project/types",
       "versions": [
-        "0.153.0"
+        "0.164.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -441,7 +368,7 @@
     {
       "name": "@oxfmt/binding-linux-x64-gnu",
       "versions": [
-        "0.72.0"
+        "0.84.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -449,7 +376,7 @@
     {
       "name": "@oxlint-tsgolint/linux-x64",
       "versions": [
-        "7.0.2003"
+        "7.1.2000"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -457,15 +384,7 @@
     {
       "name": "@oxlint/binding-linux-x64-gnu",
       "versions": [
-        "1.87.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@pkgjs/parseargs",
-      "versions": [
-        "0.11.0"
+        "1.99.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -473,7 +392,7 @@
     {
       "name": "@playwright/test",
       "versions": [
-        "1.64.0"
+        "1.66.1"
       ],
       "license": "Apache-2.0",
       "hasNotice": true
@@ -489,7 +408,7 @@
     {
       "name": "@puppeteer/browsers",
       "versions": [
-        "3.2.4"
+        "3.3.3"
       ],
       "license": "Apache-2.0",
       "hasNotice": false
@@ -497,7 +416,7 @@
     {
       "name": "@rolldown/binding-linux-x64-gnu",
       "versions": [
-        "1.2.13"
+        "1.6.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -537,7 +456,7 @@
     {
       "name": "@skeletonlabs/skeleton",
       "versions": [
-        "5.0.1"
+        "5.0.7"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -545,7 +464,7 @@
     {
       "name": "@skeletonlabs/skeleton-common",
       "versions": [
-        "5.0.1"
+        "5.0.7"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -553,7 +472,7 @@
     {
       "name": "@skeletonlabs/skeleton-svelte",
       "versions": [
-        "5.0.1"
+        "5.0.7"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -569,7 +488,15 @@
     {
       "name": "@sveltejs/load-config",
       "versions": [
-        "0.2.3"
+        "0.2.4"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "@sveltejs/ts-content-mapper",
+      "versions": [
+        "0.2.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -577,7 +504,7 @@
     {
       "name": "@sveltejs/vite-plugin-svelte",
       "versions": [
-        "7.3.1"
+        "7.4.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -593,7 +520,7 @@
     {
       "name": "@tailwindcss/node",
       "versions": [
-        "4.3.3"
+        "4.3.5"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -601,7 +528,7 @@
     {
       "name": "@tailwindcss/oxide",
       "versions": [
-        "4.3.3"
+        "4.3.5"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -609,7 +536,15 @@
     {
       "name": "@tailwindcss/oxide-linux-x64-gnu",
       "versions": [
-        "4.3.3"
+        "4.3.5"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "@tailwindcss/oxide-wasm32-wasi",
+      "versions": [
+        "4.3.5"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -617,7 +552,7 @@
     {
       "name": "@tailwindcss/vite",
       "versions": [
-        "4.3.3"
+        "4.3.5"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -625,7 +560,7 @@
     {
       "name": "@tanstack/query-core",
       "versions": [
-        "5.104.1"
+        "5.108.9"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -633,7 +568,7 @@
     {
       "name": "@tanstack/svelte-query",
       "versions": [
-        "6.3.1"
+        "6.4.12"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -641,7 +576,7 @@
     {
       "name": "@tauri-apps/api",
       "versions": [
-        "2.12.1"
+        "2.13.0"
       ],
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
@@ -649,7 +584,7 @@
     {
       "name": "@tauri-apps/cli",
       "versions": [
-        "2.12.1"
+        "2.13.1"
       ],
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
@@ -657,17 +592,9 @@
     {
       "name": "@tauri-apps/cli-linux-x64-gnu",
       "versions": [
-        "2.12.1"
+        "2.13.1"
       ],
       "license": "Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@tauri-apps/plugin-log",
-      "versions": [
-        "2.10.0"
-      ],
-      "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
@@ -681,7 +608,7 @@
     {
       "name": "@testing-library/jest-dom",
       "versions": [
-        "7.0.1"
+        "8.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -705,7 +632,7 @@
     {
       "name": "@testing-library/user-event",
       "versions": [
-        "14.6.7"
+        "14.6.15"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -777,8 +704,8 @@
     {
       "name": "@types/node",
       "versions": [
-        "20.19.43",
-        "26.6.4"
+        "22.20.8",
+        "26.6.12"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -794,7 +721,15 @@
     {
       "name": "@types/sinonjs__fake-timers",
       "versions": [
-        "8.1.5"
+        "15.0.1"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "@types/split2",
+      "versions": [
+        "4.2.3"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -811,14 +746,6 @@
       "name": "@types/trusted-types",
       "versions": [
         "2.0.7"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@types/which",
-      "versions": [
-        "2.0.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -850,7 +777,7 @@
     {
       "name": "@typescript/typescript-linux-x64",
       "versions": [
-        "7.0.2"
+        "7.1.2"
       ],
       "license": "Apache-2.0",
       "hasNotice": true
@@ -858,7 +785,7 @@
     {
       "name": "@vitest/coverage-v8",
       "versions": [
-        "5.0.3"
+        "5.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -866,7 +793,7 @@
     {
       "name": "@vitest/istanbul-lib-coverage",
       "versions": [
-        "1.0.2"
+        "2.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -874,7 +801,7 @@
     {
       "name": "@vitest/istanbul-lib-report",
       "versions": [
-        "1.0.2"
+        "2.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -882,7 +809,7 @@
     {
       "name": "@vitest/mocker",
       "versions": [
-        "5.0.3"
+        "5.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -890,8 +817,7 @@
     {
       "name": "@vitest/pretty-format",
       "versions": [
-        "3.2.7",
-        "4.1.11"
+        "5.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -899,8 +825,7 @@
     {
       "name": "@vitest/snapshot",
       "versions": [
-        "3.2.7",
-        "4.1.11"
+        "5.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -908,7 +833,7 @@
     {
       "name": "@vitest/spy",
       "versions": [
-        "5.0.3"
+        "5.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -916,7 +841,15 @@
     {
       "name": "@vitest/utils",
       "versions": [
-        "4.1.11"
+        "5.1.2"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "@vscode/diff",
+      "versions": [
+        "0.0.2-145"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -924,7 +857,7 @@
     {
       "name": "@wdio/cli",
       "versions": [
-        "9.31.9"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -932,7 +865,15 @@
     {
       "name": "@wdio/config",
       "versions": [
-        "9.31.9"
+        "10.2.0"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "@wdio/display-server",
+      "versions": [
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -940,7 +881,7 @@
     {
       "name": "@wdio/dot-reporter",
       "versions": [
-        "9.31.2"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -948,7 +889,7 @@
     {
       "name": "@wdio/globals",
       "versions": [
-        "9.31.3"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -956,7 +897,7 @@
     {
       "name": "@wdio/local-runner",
       "versions": [
-        "9.31.9"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -964,7 +905,7 @@
     {
       "name": "@wdio/logger",
       "versions": [
-        "9.29.1"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -972,7 +913,7 @@
     {
       "name": "@wdio/mocha-framework",
       "versions": [
-        "9.31.9"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -980,7 +921,7 @@
     {
       "name": "@wdio/native-core",
       "versions": [
-        "1.3.0"
+        "2.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -988,7 +929,7 @@
     {
       "name": "@wdio/native-spy",
       "versions": [
-        "1.4.0"
+        "2.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -996,7 +937,7 @@
     {
       "name": "@wdio/native-types",
       "versions": [
-        "2.6.0"
+        "3.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1004,7 +945,7 @@
     {
       "name": "@wdio/native-utils",
       "versions": [
-        "2.8.0"
+        "3.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1012,7 +953,7 @@
     {
       "name": "@wdio/protocols",
       "versions": [
-        "9.31.5"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1020,7 +961,7 @@
     {
       "name": "@wdio/repl",
       "versions": [
-        "9.16.2"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1028,7 +969,7 @@
     {
       "name": "@wdio/reporter",
       "versions": [
-        "9.31.2"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1036,7 +977,23 @@
     {
       "name": "@wdio/runner",
       "versions": [
-        "9.31.9"
+        "10.2.0"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "@wdio/session",
+      "versions": [
+        "10.2.0"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "@wdio/snapshot",
+      "versions": [
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1044,7 +1001,7 @@
     {
       "name": "@wdio/spec-reporter",
       "versions": [
-        "9.31.2"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1052,7 +1009,7 @@
     {
       "name": "@wdio/tauri-plugin",
       "versions": [
-        "1.5.0"
+        "2.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1060,7 +1017,7 @@
     {
       "name": "@wdio/tauri-service",
       "versions": [
-        "1.5.0"
+        "2.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1068,7 +1025,7 @@
     {
       "name": "@wdio/types",
       "versions": [
-        "9.31.2"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1076,15 +1033,7 @@
     {
       "name": "@wdio/utils",
       "versions": [
-        "9.31.9"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@wdio/xvfb",
-      "versions": [
-        "9.31.2"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1108,7 +1057,7 @@
     {
       "name": "@zag-js/accordion",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1116,7 +1065,7 @@
     {
       "name": "@zag-js/anatomy",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1124,7 +1073,7 @@
     {
       "name": "@zag-js/aria-hidden",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1132,7 +1081,7 @@
     {
       "name": "@zag-js/auto-resize",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1140,7 +1089,7 @@
     {
       "name": "@zag-js/avatar",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1148,7 +1097,7 @@
     {
       "name": "@zag-js/carousel",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1156,7 +1105,7 @@
     {
       "name": "@zag-js/collapsible",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1164,7 +1113,7 @@
     {
       "name": "@zag-js/collection",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1172,7 +1121,7 @@
     {
       "name": "@zag-js/combobox",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1180,7 +1129,7 @@
     {
       "name": "@zag-js/core",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1188,7 +1137,7 @@
     {
       "name": "@zag-js/date-picker",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1196,7 +1145,7 @@
     {
       "name": "@zag-js/date-utils",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1204,7 +1153,7 @@
     {
       "name": "@zag-js/dialog",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1212,7 +1161,7 @@
     {
       "name": "@zag-js/dismissable",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1220,7 +1169,7 @@
     {
       "name": "@zag-js/dom-query",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1228,7 +1177,7 @@
     {
       "name": "@zag-js/file-upload",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1236,7 +1185,7 @@
     {
       "name": "@zag-js/file-utils",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1244,7 +1193,7 @@
     {
       "name": "@zag-js/floating-panel",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1252,7 +1201,7 @@
     {
       "name": "@zag-js/focus-trap",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1260,7 +1209,7 @@
     {
       "name": "@zag-js/focus-visible",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1268,7 +1217,7 @@
     {
       "name": "@zag-js/i18n-utils",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1276,7 +1225,7 @@
     {
       "name": "@zag-js/interact-outside",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1284,7 +1233,7 @@
     {
       "name": "@zag-js/listbox",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1292,7 +1241,7 @@
     {
       "name": "@zag-js/live-region",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1300,7 +1249,7 @@
     {
       "name": "@zag-js/marquee",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1308,7 +1257,7 @@
     {
       "name": "@zag-js/menu",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1316,7 +1265,7 @@
     {
       "name": "@zag-js/pagination",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1324,7 +1273,7 @@
     {
       "name": "@zag-js/popover",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1332,7 +1281,7 @@
     {
       "name": "@zag-js/popper",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1340,7 +1289,7 @@
     {
       "name": "@zag-js/progress",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1348,7 +1297,7 @@
     {
       "name": "@zag-js/qr-code",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1356,7 +1305,7 @@
     {
       "name": "@zag-js/radio-group",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1364,7 +1313,7 @@
     {
       "name": "@zag-js/rating-group",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1372,7 +1321,7 @@
     {
       "name": "@zag-js/rect-utils",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1380,7 +1329,7 @@
     {
       "name": "@zag-js/remove-scroll",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1388,7 +1337,7 @@
     {
       "name": "@zag-js/scroll-snap",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1396,7 +1345,7 @@
     {
       "name": "@zag-js/slider",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1404,15 +1353,7 @@
     {
       "name": "@zag-js/steps",
       "versions": [
-        "1.43.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "@zag-js/store",
-      "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1420,7 +1361,7 @@
     {
       "name": "@zag-js/svelte",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1428,7 +1369,7 @@
     {
       "name": "@zag-js/switch",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1436,7 +1377,7 @@
     {
       "name": "@zag-js/tabs",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1444,7 +1385,7 @@
     {
       "name": "@zag-js/tags-input",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1452,7 +1393,7 @@
     {
       "name": "@zag-js/toast",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1460,7 +1401,7 @@
     {
       "name": "@zag-js/toggle-group",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1468,7 +1409,7 @@
     {
       "name": "@zag-js/tooltip",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1476,7 +1417,7 @@
     {
       "name": "@zag-js/tree-view",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1484,7 +1425,7 @@
     {
       "name": "@zag-js/types",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1492,7 +1433,7 @@
     {
       "name": "@zag-js/utils",
       "versions": [
-        "1.43.0"
+        "1.49.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1524,15 +1465,7 @@
     {
       "name": "agent-base",
       "versions": [
-        "7.1.4"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "ansi-colors",
-      "versions": [
-        "4.1.3"
+        "9.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1559,15 +1492,7 @@
     {
       "name": "archiver",
       "versions": [
-        "7.0.1"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "archiver-utils",
-      "versions": [
-        "5.0.2"
+        "8.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1575,9 +1500,9 @@
     {
       "name": "argparse",
       "versions": [
-        "2.0.1"
+        "3.0.5"
       ],
-      "license": "Python-2.0",
+      "license": "PSF-2.0",
       "hasNotice": false
     },
     {
@@ -1601,7 +1526,7 @@
     {
       "name": "ast-v8-to-istanbul",
       "versions": [
-        "1.0.7"
+        "1.1.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1625,7 +1550,7 @@
     {
       "name": "axe-core",
       "versions": [
-        "4.13.0"
+        "4.14.1"
       ],
       "license": "MPL-2.0",
       "hasNotice": false
@@ -1649,7 +1574,7 @@
     {
       "name": "balanced-match",
       "versions": [
-        "1.0.2"
+        "4.0.4"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1703,9 +1628,17 @@
       "hasNotice": false
     },
     {
-      "name": "bidi-js",
+      "name": "bcp-47",
       "versions": [
-        "1.1.0"
+        "3.0.1"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "bcp-47-match",
+      "versions": [
+        "3.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1713,7 +1646,7 @@
     {
       "name": "bits-ui",
       "versions": [
-        "2.19.5"
+        "2.24.3"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1729,8 +1662,7 @@
     {
       "name": "brace-expansion",
       "versions": [
-        "1.1.21",
-        "2.1.7"
+        "5.1.6"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1761,14 +1693,6 @@
       "hasNotice": false
     },
     {
-      "name": "camelcase",
-      "versions": [
-        "6.3.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "chai",
       "versions": [
         "6.3.0"
@@ -1780,7 +1704,15 @@
       "name": "chalk",
       "versions": [
         "4.1.2",
-        "5.6.2"
+        "6.0.1"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "character-entities",
+      "versions": [
+        "2.0.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1812,7 +1744,9 @@
     {
       "name": "chokidar",
       "versions": [
-        "4.0.3"
+        "4.0.3",
+        "5.0.0",
+        "6.0.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1836,8 +1770,6 @@
     {
       "name": "cliui",
       "versions": [
-        "7.0.4",
-        "8.0.1",
         "9.0.1"
       ],
       "license": "ISC",
@@ -1878,7 +1810,7 @@
     {
       "name": "commander",
       "versions": [
-        "14.0.3",
+        "15.1.0",
         "9.5.0"
       ],
       "license": "MIT",
@@ -1887,15 +1819,7 @@
     {
       "name": "compress-commons",
       "versions": [
-        "6.0.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "concat-map",
-      "versions": [
-        "0.0.1"
+        "7.0.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1927,7 +1851,7 @@
     {
       "name": "crc32-stream",
       "versions": [
-        "6.0.0"
+        "7.0.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1935,7 +1859,7 @@
     {
       "name": "create-wdio",
       "versions": [
-        "9.31.6"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1943,7 +1867,7 @@
     {
       "name": "cross-spawn",
       "versions": [
-        "7.0.6"
+        "7.1.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -1965,14 +1889,6 @@
       "hasNotice": false
     },
     {
-      "name": "css-tree",
-      "versions": [
-        "3.2.1"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "css-value",
       "versions": [
         "0.0.1"
@@ -1983,7 +1899,7 @@
     {
       "name": "css-what",
       "versions": [
-        "6.2.2"
+        "8.1.0"
       ],
       "license": "BSD-2-Clause",
       "hasNotice": false
@@ -2023,8 +1939,8 @@
     {
       "name": "decamelize",
       "versions": [
-        "4.0.0",
-        "6.0.1"
+        "6.0.1",
+        "7.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2038,17 +1954,9 @@
       "hasNotice": false
     },
     {
-      "name": "deep-eql",
+      "name": "dedent-js",
       "versions": [
-        "5.0.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "deepmerge",
-      "versions": [
-        "4.3.1"
+        "1.0.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2088,7 +1996,7 @@
     {
       "name": "devalue",
       "versions": [
-        "5.9.4"
+        "6.0.4"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2096,8 +2004,7 @@
     {
       "name": "diff",
       "versions": [
-        "5.2.2",
-        "8.0.4"
+        "9.0.0"
       ],
       "license": "BSD-3-Clause",
       "hasNotice": false
@@ -2114,7 +2021,8 @@
     {
       "name": "dom-serializer",
       "versions": [
-        "2.0.0"
+        "2.0.0",
+        "3.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2122,7 +2030,8 @@
     {
       "name": "domelementtype",
       "versions": [
-        "2.3.0"
+        "2.3.0",
+        "3.0.0"
       ],
       "license": "BSD-2-Clause",
       "hasNotice": false
@@ -2130,7 +2039,8 @@
     {
       "name": "domhandler",
       "versions": [
-        "5.0.3"
+        "5.0.3",
+        "6.0.1"
       ],
       "license": "BSD-2-Clause",
       "hasNotice": false
@@ -2138,7 +2048,7 @@
     {
       "name": "dompurify",
       "versions": [
-        "3.4.17"
+        "3.5.0"
       ],
       "license": "(MPL-2.0 OR Apache-2.0)",
       "hasNotice": false
@@ -2146,7 +2056,7 @@
     {
       "name": "domutils",
       "versions": [
-        "3.2.2"
+        "4.1.2"
       ],
       "license": "BSD-2-Clause",
       "hasNotice": false
@@ -2154,17 +2064,9 @@
     {
       "name": "dotenv",
       "versions": [
-        "17.4.2"
+        "18.0.10"
       ],
       "license": "BSD-2-Clause",
-      "hasNotice": false
-    },
-    {
-      "name": "eastasianwidth",
-      "versions": [
-        "0.2.0"
-      ],
-      "license": "MIT",
       "hasNotice": false
     },
     {
@@ -2176,17 +2078,9 @@
       "hasNotice": false
     },
     {
-      "name": "edge-paths",
-      "versions": [
-        "3.0.5"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "edgedriver",
       "versions": [
-        "6.3.1"
+        "8.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2194,17 +2088,23 @@
     {
       "name": "ejs",
       "versions": [
-        "3.1.10"
+        "7.0.2"
       ],
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
+      "name": "electron-to-chromium",
+      "versions": [
+        "1.5.515"
+      ],
+      "license": "ISC",
+      "hasNotice": false
+    },
+    {
       "name": "emoji-regex",
       "versions": [
-        "10.6.0",
-        "8.0.0",
-        "9.2.2"
+        "10.6.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2229,19 +2129,10 @@
       "name": "entities",
       "versions": [
         "4.5.0",
-        "6.0.1",
         "7.0.1",
-        "8.1.0"
+        "9.0.0"
       ],
       "license": "BSD-2-Clause",
-      "hasNotice": false
-    },
-    {
-      "name": "error-ex",
-      "versions": [
-        "1.3.4"
-      ],
-      "license": "MIT",
       "hasNotice": false
     },
     {
@@ -2271,8 +2162,7 @@
     {
       "name": "escape-string-regexp",
       "versions": [
-        "2.0.0",
-        "4.0.0"
+        "2.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2288,7 +2178,7 @@
     {
       "name": "esrap",
       "versions": [
-        "2.4.0"
+        "2.4.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2328,7 +2218,7 @@
     {
       "name": "execa",
       "versions": [
-        "9.6.1"
+        "10.2.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2336,7 +2226,7 @@
     {
       "name": "exit-hook",
       "versions": [
-        "4.0.0"
+        "5.1.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2360,15 +2250,7 @@
     {
       "name": "expect-webdriverio",
       "versions": [
-        "6.1.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "fast-deep-equal",
-      "versions": [
-        "2.0.1"
+        "8.1.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2377,6 +2259,30 @@
       "name": "fast-fifo",
       "versions": [
         "1.3.2"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "fast-string-truncated-width",
+      "versions": [
+        "3.0.3"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "fast-string-width",
+      "versions": [
+        "3.0.2"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "fast-wrap-ansi",
+      "versions": [
+        "0.2.4"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2406,23 +2312,6 @@
       "hasNotice": false
     },
     {
-      "name": "filelist",
-      "versions": [
-        "1.0.6"
-      ],
-      "license": "Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "find-up",
-      "versions": [
-        "5.0.0",
-        "6.3.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "find-up-simple",
       "versions": [
         "1.0.1"
@@ -2431,33 +2320,9 @@
       "hasNotice": false
     },
     {
-      "name": "flat",
-      "versions": [
-        "5.0.2"
-      ],
-      "license": "BSD-3-Clause",
-      "hasNotice": false
-    },
-    {
-      "name": "foreground-child",
-      "versions": [
-        "3.3.1"
-      ],
-      "license": "ISC",
-      "hasNotice": false
-    },
-    {
-      "name": "fs.realpath",
-      "versions": [
-        "1.0.0"
-      ],
-      "license": "ISC",
-      "hasNotice": false
-    },
-    {
       "name": "geckodriver",
       "versions": [
-        "6.1.1"
+        "8.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2497,10 +2362,9 @@
     {
       "name": "glob",
       "versions": [
-        "10.5.0",
-        "8.1.0"
+        "14.0.9"
       ],
-      "license": "ISC",
+      "license": "BlueOak-1.0.0",
       "hasNotice": false
     },
     {
@@ -2528,18 +2392,10 @@
       "hasNotice": false
     },
     {
-      "name": "he",
-      "versions": [
-        "1.2.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "hosted-git-info",
       "versions": [
-        "7.0.2",
-        "8.1.0"
+        "10.1.1",
+        "9.0.3"
       ],
       "license": "ISC",
       "hasNotice": false
@@ -2569,17 +2425,9 @@
       "hasNotice": false
     },
     {
-      "name": "http-proxy-agent",
-      "versions": [
-        "7.0.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "https-proxy-agent",
       "versions": [
-        "7.0.6"
+        "9.1.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2610,6 +2458,14 @@
       "hasNotice": false
     },
     {
+      "name": "image-size",
+      "versions": [
+        "2.4.0"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
       "name": "immediate",
       "versions": [
         "3.0.6"
@@ -2634,11 +2490,11 @@
       "hasNotice": false
     },
     {
-      "name": "inflight",
+      "name": "index-to-position",
       "versions": [
-        "1.0.6"
+        "1.2.0"
       ],
-      "license": "ISC",
+      "license": "MIT",
       "hasNotice": false
     },
     {
@@ -2660,23 +2516,39 @@
     {
       "name": "inquirer",
       "versions": [
-        "12.11.1"
+        "14.3.2"
       ],
       "license": "MIT",
       "hasNotice": false
     },
     {
-      "name": "is-arrayish",
+      "name": "is-alphabetical",
       "versions": [
-        "0.2.1"
+        "2.0.1"
       ],
       "license": "MIT",
       "hasNotice": false
     },
     {
-      "name": "is-fullwidth-code-point",
+      "name": "is-alphanumerical",
       "versions": [
-        "3.0.0"
+        "2.0.1"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "is-decimal",
+      "versions": [
+        "2.0.1"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "is-path-inside",
+      "versions": [
+        "4.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2684,7 +2556,6 @@
     {
       "name": "is-plain-obj",
       "versions": [
-        "2.1.0",
         "4.1.0"
       ],
       "license": "MIT",
@@ -2709,7 +2580,6 @@
     {
       "name": "is-stream",
       "versions": [
-        "2.0.1",
         "4.0.1"
       ],
       "license": "MIT",
@@ -2738,30 +2608,6 @@
         "2.0.0"
       ],
       "license": "ISC",
-      "hasNotice": false
-    },
-    {
-      "name": "isexe",
-      "versions": [
-        "4.0.0"
-      ],
-      "license": "BlueOak-1.0.0",
-      "hasNotice": false
-    },
-    {
-      "name": "jackspeak",
-      "versions": [
-        "3.4.3"
-      ],
-      "license": "BlueOak-1.0.0",
-      "hasNotice": false
-    },
-    {
-      "name": "jake",
-      "versions": [
-        "10.9.4"
-      ],
-      "license": "Apache-2.0",
       "hasNotice": false
     },
     {
@@ -2823,7 +2669,7 @@
     {
       "name": "js-tokens",
       "versions": [
-        "10.0.0",
+        "10.0.3",
         "4.0.0"
       ],
       "license": "MIT",
@@ -2832,7 +2678,7 @@
     {
       "name": "js-yaml",
       "versions": [
-        "4.3.2"
+        "5.6.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2840,15 +2686,7 @@
     {
       "name": "jsdom",
       "versions": [
-        "30.1.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "json-parse-even-better-errors",
-      "versions": [
-        "3.0.2"
+        "31.3.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2878,6 +2716,22 @@
       "hasNotice": false
     },
     {
+      "name": "lefthook",
+      "versions": [
+        "2.3.3"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "lefthook-linux-x64",
+      "versions": [
+        "2.3.3"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
       "name": "lie",
       "versions": [
         "3.3.0"
@@ -2888,7 +2742,6 @@
     {
       "name": "lightningcss",
       "versions": [
-        "1.32.0",
         "1.33.0"
       ],
       "license": "MPL-2.0",
@@ -2897,18 +2750,9 @@
     {
       "name": "lightningcss-linux-x64-gnu",
       "versions": [
-        "1.32.0",
         "1.33.0"
       ],
       "license": "MPL-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "lines-and-columns",
-      "versions": [
-        "2.0.4"
-      ],
-      "license": "MIT",
       "hasNotice": false
     },
     {
@@ -2923,23 +2767,6 @@
       "name": "locate-character",
       "versions": [
         "3.0.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "locate-path",
-      "versions": [
-        "6.0.0",
-        "7.2.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "lodash",
-      "versions": [
-        "4.18.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -2977,22 +2804,6 @@
       "hasNotice": false
     },
     {
-      "name": "lodash.zip",
-      "versions": [
-        "4.2.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "log-symbols",
-      "versions": [
-        "4.1.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "loglevel",
       "versions": [
         "1.9.2"
@@ -3011,15 +2822,8 @@
     {
       "name": "lru-cache",
       "versions": [
-        "10.4.3"
-      ],
-      "license": "ISC",
-      "hasNotice": false
-    },
-    {
-      "name": "lru-cache",
-      "versions": [
-        "11.5.3"
+        "11.5.3",
+        "11.6.6"
       ],
       "license": "BlueOak-1.0.0",
       "hasNotice": false
@@ -3036,7 +2840,8 @@
       "name": "magic-string",
       "versions": [
         "0.30.21",
-        "1.4.3"
+        "1.4.3",
+        "1.5.3"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3058,14 +2863,6 @@
       "hasNotice": false
     },
     {
-      "name": "mdn-data",
-      "versions": [
-        "2.27.1"
-      ],
-      "license": "CC0-1.0",
-      "hasNotice": false
-    },
-    {
       "name": "min-indent",
       "versions": [
         "1.0.1"
@@ -3076,11 +2873,9 @@
     {
       "name": "minimatch",
       "versions": [
-        "3.1.5",
-        "5.1.9",
-        "9.0.9"
+        "11.0.20"
       ],
-      "license": "ISC",
+      "license": "BlueOak-1.0.0",
       "hasNotice": false
     },
     {
@@ -3102,7 +2897,7 @@
     {
       "name": "mocha",
       "versions": [
-        "10.8.2"
+        "12.0.3"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3110,8 +2905,8 @@
     {
       "name": "modern-tar",
       "versions": [
-        "0.7.7",
-        "0.8.5"
+        "0.8.5",
+        "0.8.7"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3119,7 +2914,7 @@
     {
       "name": "monaco-editor",
       "versions": [
-        "0.57.0"
+        "0.58.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3143,7 +2938,7 @@
     {
       "name": "mute-stream",
       "versions": [
-        "2.0.0"
+        "3.0.0"
       ],
       "license": "ISC",
       "hasNotice": false
@@ -3157,10 +2952,18 @@
       "hasNotice": false
     },
     {
+      "name": "non-error",
+      "versions": [
+        "0.1.0"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
       "name": "normalize-package-data",
       "versions": [
-        "6.0.2",
-        "7.0.1"
+        "8.0.0",
+        "9.0.0"
       ],
       "license": "BSD-2-Clause",
       "hasNotice": false
@@ -3200,23 +3003,15 @@
     {
       "name": "obug",
       "versions": [
-        "2.2.1"
+        "3.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
     },
     {
-      "name": "once",
-      "versions": [
-        "1.4.0"
-      ],
-      "license": "ISC",
-      "hasNotice": false
-    },
-    {
       "name": "oxfmt",
       "versions": [
-        "0.72.0"
+        "0.84.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3224,7 +3019,7 @@
     {
       "name": "oxlint",
       "versions": [
-        "1.87.0"
+        "1.99.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3232,35 +3027,9 @@
     {
       "name": "oxlint-tsgolint",
       "versions": [
-        "7.0.2003"
+        "7.1.2000"
       ],
       "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "p-limit",
-      "versions": [
-        "3.1.0",
-        "4.0.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "p-locate",
-      "versions": [
-        "5.0.0",
-        "6.0.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "package-json-from-dist",
-      "versions": [
-        "1.0.1"
-      ],
-      "license": "BlueOak-1.0.0",
       "hasNotice": false
     },
     {
@@ -3274,7 +3043,7 @@
     {
       "name": "parse-json",
       "versions": [
-        "7.1.1"
+        "8.3.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3290,8 +3059,7 @@
     {
       "name": "parse5",
       "versions": [
-        "7.3.0",
-        "8.0.1"
+        "8.1.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3307,16 +3075,7 @@
     {
       "name": "parse5-parser-stream",
       "versions": [
-        "7.1.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "path-exists",
-      "versions": [
-        "4.0.0",
-        "5.0.0"
+        "8.1.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3333,7 +3092,7 @@
     {
       "name": "path-scurry",
       "versions": [
-        "1.11.1"
+        "3.0.3"
       ],
       "license": "BlueOak-1.0.0",
       "hasNotice": false
@@ -3373,7 +3132,7 @@
     {
       "name": "playwright",
       "versions": [
-        "1.64.0"
+        "1.66.1"
       ],
       "license": "Apache-2.0",
       "hasNotice": true
@@ -3381,7 +3140,7 @@
     {
       "name": "playwright-core",
       "versions": [
-        "1.64.0"
+        "1.66.1"
       ],
       "license": "Apache-2.0",
       "hasNotice": true
@@ -3389,7 +3148,7 @@
     {
       "name": "postcss",
       "versions": [
-        "8.5.29"
+        "8.5.35"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3406,6 +3165,7 @@
     {
       "name": "pretty-ms",
       "versions": [
+        "10.0.0",
         "9.3.1"
       ],
       "license": "MIT",
@@ -3423,6 +3183,14 @@
       "name": "process-nextick-args",
       "versions": [
         "2.0.1"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "proxy-agent-negotiate",
+      "versions": [
+        "1.1.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3470,15 +3238,15 @@
       "hasNotice": false
     },
     {
-      "name": "read-pkg",
+      "name": "read-package-up",
       "versions": [
-        "8.1.0"
+        "12.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
     },
     {
-      "name": "read-pkg-up",
+      "name": "read-pkg",
       "versions": [
         "10.1.0"
       ],
@@ -3497,7 +3265,7 @@
     {
       "name": "readdir-glob",
       "versions": [
-        "1.1.3"
+        "3.0.1"
       ],
       "license": "Apache-2.0",
       "hasNotice": false
@@ -3505,15 +3273,8 @@
     {
       "name": "readdirp",
       "versions": [
-        "4.1.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "recursive-readdir",
-      "versions": [
-        "2.2.3"
+        "4.1.2",
+        "5.1.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3522,30 +3283,6 @@
       "name": "redent",
       "versions": [
         "3.0.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "require-directory",
-      "versions": [
-        "2.1.1"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "require-from-string",
-      "versions": [
-        "2.0.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "resq",
-      "versions": [
-        "1.11.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3569,7 +3306,7 @@
     {
       "name": "rolldown",
       "versions": [
-        "1.2.13"
+        "1.6.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3591,14 +3328,6 @@
       "hasNotice": false
     },
     {
-      "name": "rxjs",
-      "versions": [
-        "7.8.2"
-      ],
-      "license": "Apache-2.0",
-      "hasNotice": false
-    },
-    {
       "name": "sade",
       "versions": [
         "1.8.1"
@@ -3609,7 +3338,7 @@
     {
       "name": "safaridriver",
       "versions": [
-        "1.0.1"
+        "3.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3648,9 +3377,17 @@
       "hasNotice": false
     },
     {
+      "name": "scule",
+      "versions": [
+        "1.3.0"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
       "name": "semver",
       "versions": [
-        "7.8.5"
+        "7.8.6"
       ],
       "license": "ISC",
       "hasNotice": false
@@ -3658,7 +3395,7 @@
     {
       "name": "serialize-error",
       "versions": [
-        "12.0.0"
+        "13.1.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3666,7 +3403,7 @@
     {
       "name": "serialize-javascript",
       "versions": [
-        "7.1.3"
+        "7.1.6"
       ],
       "license": "BSD-3-Clause",
       "hasNotice": false
@@ -3714,7 +3451,7 @@
     {
       "name": "smol-toml",
       "versions": [
-        "1.9.0"
+        "1.9.1"
       ],
       "license": "BSD-3-Clause",
       "hasNotice": false
@@ -3722,7 +3459,8 @@
     {
       "name": "source-map-js",
       "versions": [
-        "1.2.2"
+        "1.2.2",
+        "1.3.0"
       ],
       "license": "BSD-3-Clause",
       "hasNotice": false
@@ -3810,8 +3548,6 @@
     {
       "name": "string-width",
       "versions": [
-        "4.2.3",
-        "5.1.2",
         "7.2.0",
         "8.3.0"
       ],
@@ -3830,7 +3566,6 @@
     {
       "name": "strip-ansi",
       "versions": [
-        "6.0.1",
         "7.2.0"
       ],
       "license": "MIT",
@@ -3855,7 +3590,7 @@
     {
       "name": "strip-json-comments",
       "versions": [
-        "3.1.1"
+        "5.1.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3880,7 +3615,7 @@
     {
       "name": "svelte",
       "versions": [
-        "5.57.2"
+        "5.63.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3888,7 +3623,7 @@
     {
       "name": "svelte-check",
       "versions": [
-        "4.7.6"
+        "4.8.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3896,7 +3631,15 @@
     {
       "name": "svelte-toolbelt",
       "versions": [
-        "0.10.6"
+        "0.10.7"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "svelte2tsx",
+      "versions": [
+        "0.7.68"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3904,7 +3647,15 @@
     {
       "name": "tabbable",
       "versions": [
-        "6.5.0"
+        "6.5.3"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "tagged-tag",
+      "versions": [
+        "1.0.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3912,7 +3663,7 @@
     {
       "name": "tailwindcss",
       "versions": [
-        "4.3.3"
+        "4.3.5"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3952,7 +3703,7 @@
     {
       "name": "tinybench",
       "versions": [
-        "6.2.1"
+        "6.2.6"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -3984,7 +3735,6 @@
     {
       "name": "tinyrainbow",
       "versions": [
-        "2.0.0",
         "3.2.0"
       ],
       "license": "MIT",
@@ -4009,7 +3759,7 @@
     {
       "name": "tough-cookie",
       "versions": [
-        "6.0.2"
+        "6.1.1"
       ],
       "license": "BSD-3-Clause",
       "hasNotice": false
@@ -4025,7 +3775,8 @@
     {
       "name": "tslib",
       "versions": [
-        "2.8.1"
+        "2.8.1",
+        "2.9.1"
       ],
       "license": "0BSD",
       "hasNotice": false
@@ -4041,9 +3792,9 @@
     {
       "name": "type-fest",
       "versions": [
-        "3.13.1",
         "4.26.0",
-        "4.41.0"
+        "4.41.0",
+        "5.10.0"
       ],
       "license": "(MIT OR CC0-1.0)",
       "hasNotice": false
@@ -4052,7 +3803,7 @@
       "name": "typescript",
       "versions": [
         "6.0.3",
-        "7.0.2"
+        "7.1.2"
       ],
       "license": "Apache-2.0",
       "hasNotice": true
@@ -4060,9 +3811,9 @@
     {
       "name": "undici",
       "versions": [
-        "6.29.1",
         "7.30.1",
-        "8.12.2"
+        "8.12.2",
+        "8.14.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4079,7 +3830,8 @@
     {
       "name": "unicorn-magic",
       "versions": [
-        "0.3.0"
+        "0.3.0",
+        "0.4.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4135,7 +3887,7 @@
     {
       "name": "vite",
       "versions": [
-        "8.3.4"
+        "8.4.6"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4151,7 +3903,15 @@
     {
       "name": "vitest",
       "versions": [
-        "5.0.3"
+        "5.1.2"
+      ],
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "vscode-jsonrpc",
+      "versions": [
+        "8.2.1"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4183,7 +3943,7 @@
     {
       "name": "webdriver",
       "versions": [
-        "9.31.9"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4191,7 +3951,7 @@
     {
       "name": "webdriverio",
       "versions": [
-        "9.31.9"
+        "10.2.0"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4224,7 +3984,7 @@
     {
       "name": "whatwg-url",
       "versions": [
-        "17.2.0"
+        "17.3.2"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4232,10 +3992,17 @@
     {
       "name": "which",
       "versions": [
-        "2.0.2",
-        "6.0.1"
+        "2.0.2"
       ],
       "license": "ISC",
+      "hasNotice": false
+    },
+    {
+      "name": "which-command",
+      "versions": [
+        "0.1.0"
+      ],
+      "license": "MIT",
       "hasNotice": false
     },
     {
@@ -4249,7 +4016,7 @@
     {
       "name": "workerpool",
       "versions": [
-        "6.5.1"
+        "10.0.3"
       ],
       "license": "Apache-2.0",
       "hasNotice": false
@@ -4257,26 +4024,15 @@
     {
       "name": "wrap-ansi",
       "versions": [
-        "6.2.0",
-        "7.0.0",
-        "8.1.0",
         "9.0.2"
       ],
       "license": "MIT",
       "hasNotice": false
     },
     {
-      "name": "wrappy",
-      "versions": [
-        "1.0.2"
-      ],
-      "license": "ISC",
-      "hasNotice": false
-    },
-    {
       "name": "ws",
       "versions": [
-        "8.22.0"
+        "8.23.4"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4316,8 +4072,6 @@
     {
       "name": "yargs",
       "versions": [
-        "16.2.2",
-        "17.7.3",
         "18.2.0"
       ],
       "license": "MIT",
@@ -4326,19 +4080,9 @@
     {
       "name": "yargs-parser",
       "versions": [
-        "20.2.9",
-        "21.1.1",
         "22.0.0"
       ],
       "license": "ISC",
-      "hasNotice": false
-    },
-    {
-      "name": "yargs-unparser",
-      "versions": [
-        "2.0.0"
-      ],
-      "license": "MIT",
       "hasNotice": false
     },
     {
@@ -4350,26 +4094,9 @@
       "hasNotice": false
     },
     {
-      "name": "yocto-queue",
-      "versions": [
-        "0.1.0",
-        "1.2.2"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
       "name": "yoctocolors",
       "versions": [
         "2.2.0"
-      ],
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "yoctocolors-cjs",
-      "versions": [
-        "2.1.3"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4385,7 +4112,7 @@
     {
       "name": "zip-stream",
       "versions": [
-        "6.0.1"
+        "7.0.5"
       ],
       "license": "MIT",
       "hasNotice": false
@@ -4412,7 +4139,7 @@
     },
     {
       "name": "ahash",
-      "version": "0.8.12",
+      "version": "0.8.17",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -4436,32 +4163,38 @@
     },
     {
       "name": "allocator-api2",
-      "version": "0.2.21",
+      "version": "0.2.22",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "android_system_properties",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "annotate-snippets",
-      "version": "0.12.16",
+      "version": "0.12.18",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "anstyle",
-      "version": "1.0.14",
+      "version": "1.0.15",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "anyhow",
-      "version": "1.0.104",
+      "version": "1.0.105",
       "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "ar_archive_writer",
+      "version": "0.5.5",
+      "license": "Apache-2.0 WITH LLVM-exception",
       "hasNotice": false
     },
     {
@@ -4502,19 +4235,19 @@
     },
     {
       "name": "async-io",
-      "version": "2.6.0",
+      "version": "2.7.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "async-lock",
-      "version": "3.4.2",
+      "version": "3.5.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "async-process",
-      "version": "2.5.0",
+      "version": "2.6.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -4526,7 +4259,7 @@
     },
     {
       "name": "async-signal",
-      "version": "0.2.14",
+      "version": "0.2.15",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -4544,7 +4277,7 @@
     },
     {
       "name": "async-task",
-      "version": "4.7.1",
+      "version": "4.8.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -4556,13 +4289,13 @@
     },
     {
       "name": "atk",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "atk-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
@@ -4574,13 +4307,13 @@
     },
     {
       "name": "autocfg",
-      "version": "1.5.1",
+      "version": "1.5.2",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "backon",
-      "version": "1.6.0",
+      "version": "1.7.1",
       "license": "Apache-2.0",
       "hasNotice": false
     },
@@ -4604,13 +4337,13 @@
     },
     {
       "name": "bit-set",
-      "version": "0.8.0",
+      "version": "0.11.1",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "bit-vec",
-      "version": "0.8.0",
+      "version": "0.10.2",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -4618,12 +4351,6 @@
       "name": "bit-vec",
       "version": "0.9.1",
       "license": "Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "bitflags",
-      "version": "1.3.2",
-      "license": "MIT/Apache-2.0",
       "hasNotice": false
     },
     {
@@ -4640,7 +4367,7 @@
     },
     {
       "name": "block-buffer",
-      "version": "0.12.1",
+      "version": "0.12.3",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -4664,55 +4391,43 @@
     },
     {
       "name": "brotli",
-      "version": "9.0.0",
+      "version": "9.1.6",
       "license": "BSD-3-Clause AND MIT",
       "hasNotice": false
     },
     {
       "name": "brotli-decompressor",
-      "version": "6.0.1",
+      "version": "6.4.2",
       "license": "BSD-3-Clause/MIT",
       "hasNotice": false
     },
     {
-      "name": "bs58",
-      "version": "0.5.1",
-      "license": "MIT/Apache-2.0",
-      "hasNotice": false
-    },
-    {
       "name": "bumpalo",
-      "version": "3.20.3",
+      "version": "3.20.4",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
-      "name": "bytemuck",
-      "version": "1.25.2",
-      "license": "Zlib OR Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
       "name": "byteorder",
-      "version": "1.5.0",
+      "version": "1.5.1",
       "license": "Unlicense OR MIT",
       "hasNotice": false
     },
     {
       "name": "bytes",
-      "version": "1.12.1",
+      "version": "1.12.2",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "cairo-rs",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "cairo-sys-rs",
-      "version": "0.18.2",
+      "version": "0.22.9",
       "license": "MIT",
       "hasNotice": false
     },
@@ -4724,13 +4439,13 @@
     },
     {
       "name": "cargo-platform",
-      "version": "0.1.9",
+      "version": "0.3.5",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "cargo_metadata",
-      "version": "0.19.2",
+      "version": "0.23.1",
       "license": "MIT",
       "hasNotice": false
     },
@@ -4748,7 +4463,7 @@
     },
     {
       "name": "cc",
-      "version": "1.6.0",
+      "version": "1.16.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -4766,7 +4481,7 @@
     },
     {
       "name": "cfg-expr",
-      "version": "0.15.8",
+      "version": "0.20.11",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -4795,12 +4510,6 @@
       "hasNotice": false
     },
     {
-      "name": "chrono",
-      "version": "0.4.45",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
       "name": "cipher",
       "version": "0.4.4",
       "license": "MIT OR Apache-2.0",
@@ -4808,7 +4517,7 @@
     },
     {
       "name": "cipher",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -4820,7 +4529,7 @@
     },
     {
       "name": "combine",
-      "version": "4.6.8",
+      "version": "4.6.10",
       "license": "MIT",
       "hasNotice": false
     },
@@ -4831,8 +4540,14 @@
       "hasNotice": false
     },
     {
+      "name": "const-oid",
+      "version": "0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
       "name": "cookie",
-      "version": "0.18.2",
+      "version": "0.18.4",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -4880,13 +4595,13 @@
     },
     {
       "name": "cpufeatures",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "crc32fast",
-      "version": "1.5.2",
+      "version": "1.5.6",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -4916,7 +4631,7 @@
     },
     {
       "name": "cssparser",
-      "version": "0.37.0",
+      "version": "0.38.0",
       "license": "MPL-2.0",
       "hasNotice": false
     },
@@ -4928,13 +4643,13 @@
     },
     {
       "name": "ctor",
-      "version": "1.0.13",
+      "version": "1.0.15",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "ctutils",
-      "version": "0.4.4",
+      "version": "0.4.9",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -4970,25 +4685,7 @@
     },
     {
       "name": "dbus-secret-service",
-      "version": "4.1.0",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "defmt",
-      "version": "1.1.1",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "defmt-macros",
-      "version": "1.1.1",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "defmt-parser",
-      "version": "1.0.0",
+      "version": "4.2.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5000,7 +4697,7 @@
     },
     {
       "name": "deranged",
-      "version": "0.5.8",
+      "version": "0.5.9",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5019,6 +4716,12 @@
     {
       "name": "digest",
       "version": "0.10.7",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "digest",
+      "version": "0.11.3",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5060,7 +4763,7 @@
     },
     {
       "name": "dom_query",
-      "version": "0.28.0",
+      "version": "0.30.1",
       "license": "MIT",
       "hasNotice": false
     },
@@ -5096,7 +4799,7 @@
     },
     {
       "name": "educe",
-      "version": "0.6.0",
+      "version": "0.8.2",
       "license": "MIT",
       "hasNotice": false
     },
@@ -5120,7 +4823,7 @@
     },
     {
       "name": "encoding_rs",
-      "version": "0.8.42",
+      "version": "0.8.44",
       "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
       "hasNotice": false
     },
@@ -5162,19 +4865,19 @@
     },
     {
       "name": "equivalent",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "erased-serde",
-      "version": "0.4.10",
+      "version": "0.4.12",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "errno",
-      "version": "0.3.14",
+      "version": "0.3.15",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5216,25 +4919,25 @@
     },
     {
       "name": "field-offset",
-      "version": "0.3.6",
+      "version": "0.3.7",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "find-msvc-tools",
-      "version": "0.1.14",
+      "version": "0.1.18",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "fixedbitset",
-      "version": "0.5.7",
+      "version": "0.5.9",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "flate2",
-      "version": "1.1.10",
+      "version": "1.1.11",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5276,7 +4979,7 @@
     },
     {
       "name": "form_urlencoded",
-      "version": "1.2.2",
+      "version": "1.2.3",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5312,7 +5015,7 @@
     },
     {
       "name": "futures-lite",
-      "version": "2.6.1",
+      "version": "2.7.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -5342,43 +5045,43 @@
     },
     {
       "name": "gdk",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gdk-pixbuf",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gdk-pixbuf-sys",
-      "version": "0.18.0",
+      "version": "0.22.9",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gdk-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gdkwayland-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gdkx11",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gdkx11-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
@@ -5402,37 +5105,37 @@
     },
     {
       "name": "getrandom",
-      "version": "0.4.3",
+      "version": "0.4.4",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "gio",
-      "version": "0.18.4",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gio-sys",
-      "version": "0.18.1",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "glib",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "glib-macros",
-      "version": "0.18.5",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "glib-sys",
-      "version": "0.18.1",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
@@ -5444,43 +5147,43 @@
     },
     {
       "name": "gloo-timers",
-      "version": "0.3.0",
+      "version": "0.4.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "gobject-sys",
-      "version": "0.18.0",
+      "version": "0.22.9",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "granit-parser",
-      "version": "0.0.7",
+      "version": "2.2.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "granit-parser",
-      "version": "1.3.0",
+      "version": "3.1.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "gtk",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gtk-sys",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "gtk3-macros",
-      "version": "0.18.2",
+      "version": "0.19.0",
       "license": "MIT",
       "hasNotice": false
     },
@@ -5504,13 +5207,7 @@
     },
     {
       "name": "hashbrown",
-      "version": "0.17.1",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "heck",
-      "version": "0.4.1",
+      "version": "0.17.2",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5552,13 +5249,13 @@
     },
     {
       "name": "html5ever",
-      "version": "0.39.0",
+      "version": "0.40.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "http",
-      "version": "1.5.0",
+      "version": "1.6.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5582,19 +5279,19 @@
     },
     {
       "name": "hybrid-array",
-      "version": "0.4.15",
+      "version": "0.4.16",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "hyper",
-      "version": "1.12.0",
+      "version": "1.13.1",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "hyper-rustls",
-      "version": "0.27.10",
+      "version": "0.27.11",
       "license": "Apache-2.0 OR ISC OR MIT",
       "hasNotice": false
     },
@@ -5606,67 +5303,55 @@
     },
     {
       "name": "hyper-util",
-      "version": "0.1.21",
+      "version": "0.1.22",
       "license": "MIT",
       "hasNotice": false
     },
     {
-      "name": "iana-time-zone",
-      "version": "0.1.65",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "iana-time-zone-haiku",
-      "version": "0.1.2",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
       "name": "ico",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "icu_collections",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "icu_locale_core",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "icu_normalizer",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "icu_normalizer_data",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "icu_properties",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "icu_properties_data",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "icu_provider",
-      "version": "2.3.1",
+      "version": "2.4.0",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
@@ -5696,7 +5381,7 @@
     },
     {
       "name": "indexmap",
-      "version": "2.14.2",
+      "version": "2.15.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -5714,67 +5399,55 @@
     },
     {
       "name": "inout",
-      "version": "0.2.2",
+      "version": "0.2.6",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "ipnet",
-      "version": "2.12.2",
+      "version": "2.12.3",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "itertools",
-      "version": "0.14.0",
+      "version": "0.15.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "itoa",
-      "version": "1.0.18",
+      "version": "1.0.19",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "javascriptcore-rs",
-      "version": "1.1.2",
+      "version": "2.1.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "javascriptcore-rs-sys",
-      "version": "1.1.1",
+      "version": "2.1.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "jiff",
-      "version": "0.2.38",
+      "version": "0.2.46",
       "license": "Unlicense OR MIT",
       "hasNotice": false
     },
     {
       "name": "jiff-core",
-      "version": "0.1.1",
+      "version": "0.1.8",
       "license": "Unlicense OR MIT",
       "hasNotice": false
     },
     {
       "name": "jiff-static",
-      "version": "0.2.38",
-      "license": "Unlicense OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "jiff-tzdb",
-      "version": "0.1.9",
-      "license": "Unlicense OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "jiff-tzdb-platform",
-      "version": "0.1.3",
+      "version": "0.2.46",
       "license": "Unlicense OR MIT",
       "hasNotice": false
     },
@@ -5786,13 +5459,13 @@
     },
     {
       "name": "jni",
-      "version": "0.22.4",
+      "version": "0.22.5",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "jni-macros",
-      "version": "0.22.4",
+      "version": "0.22.5",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5816,7 +5489,7 @@
     },
     {
       "name": "js-sys",
-      "version": "0.3.106",
+      "version": "0.3.108",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5827,8 +5500,14 @@
       "hasNotice": false
     },
     {
+      "name": "json-patch",
+      "version": "5.0.0",
+      "license": "MIT/Apache-2.0",
+      "hasNotice": false
+    },
+    {
       "name": "jsonpath-rust",
-      "version": "1.0.11",
+      "version": "1.0.13",
       "license": "MIT",
       "hasNotice": false
     },
@@ -5839,8 +5518,14 @@
       "hasNotice": false
     },
     {
+      "name": "jsonptr",
+      "version": "0.8.2",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
       "name": "k8s-openapi",
-      "version": "0.28.0",
+      "version": "0.29.0",
       "license": "Apache-2.0",
       "hasNotice": false
     },
@@ -5858,25 +5543,25 @@
     },
     {
       "name": "kube",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "kube-client",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "kube-core",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "kube-runtime",
-      "version": "4.2.0",
+      "version": "5.3.0",
       "license": "Apache-2.0",
       "hasNotice": false
     },
@@ -5888,19 +5573,19 @@
     },
     {
       "name": "libappindicator",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "libappindicator-sys",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "libc",
-      "version": "0.2.190",
+      "version": "0.2.192",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5912,7 +5597,7 @@
     },
     {
       "name": "libloading",
-      "version": "0.7.4",
+      "version": "0.9.1",
       "license": "ISC",
       "hasNotice": false
     },
@@ -5924,8 +5609,14 @@
     },
     {
       "name": "libsqlite3-sys",
-      "version": "0.38.2",
+      "version": "0.41.0",
       "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "link-section",
+      "version": "0.19.5",
+      "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
@@ -5947,20 +5638,26 @@
       "hasNotice": false
     },
     {
+      "name": "lock_api",
+      "version": "0.5.0",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
       "name": "log",
-      "version": "0.4.34",
+      "version": "0.4.35",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "markup5ever",
-      "version": "0.39.0",
+      "version": "0.40.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "memchr",
-      "version": "2.8.3",
+      "version": "2.8.4",
       "license": "Unlicense OR MIT",
       "hasNotice": false
     },
@@ -5972,7 +5669,7 @@
     },
     {
       "name": "mime",
-      "version": "0.3.17",
+      "version": "0.3.18",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -5996,13 +5693,13 @@
     },
     {
       "name": "mio",
-      "version": "1.2.4",
+      "version": "1.2.6",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "muda",
-      "version": "0.20.0",
+      "version": "0.22.3",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -6211,6 +5908,12 @@
       "hasNotice": false
     },
     {
+      "name": "objc2-uniform-type-identifiers",
+      "version": "0.3.2",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
       "name": "objc2-user-notifications",
       "version": "0.3.2",
       "license": "Zlib OR Apache-2.0 OR MIT",
@@ -6220,6 +5923,12 @@
       "name": "objc2-web-kit",
       "version": "0.3.2",
       "license": "Zlib OR Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "object",
+      "version": "0.39.1",
+      "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
@@ -6236,7 +5945,7 @@
     },
     {
       "name": "openssl-probe",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6254,19 +5963,19 @@
     },
     {
       "name": "ordered-stream",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "pango",
-      "version": "0.18.3",
+      "version": "0.22.9",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "pango-sys",
-      "version": "0.18.0",
+      "version": "0.22.11",
       "license": "MIT",
       "hasNotice": false
     },
@@ -6283,6 +5992,18 @@
       "hasNotice": false
     },
     {
+      "name": "parking_lot",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "parking_lot_core",
+      "version": "0.10.0",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
       "name": "parking_lot_core",
       "version": "0.9.12",
       "license": "MIT OR Apache-2.0",
@@ -6290,13 +6011,7 @@
     },
     {
       "name": "pem",
-      "version": "3.0.6",
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "pem",
-      "version": "4.0.0",
+      "version": "4.0.1",
       "license": "MIT",
       "hasNotice": false
     },
@@ -6308,25 +6023,31 @@
     },
     {
       "name": "pest",
-      "version": "2.9.3",
+      "version": "2.9.7",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "pest_derive",
-      "version": "2.9.3",
+      "version": "2.9.7",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "pest_generator",
-      "version": "2.9.3",
+      "version": "2.9.7",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "pest_meta",
-      "version": "2.9.3",
+      "version": "2.9.7",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "pest_stack_guard",
+      "version": "1.0.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6338,49 +6059,49 @@
     },
     {
       "name": "phf",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "phf_codegen",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "phf_generator",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "phf_macros",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "phf_shared",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "pin-project",
-      "version": "1.1.13",
+      "version": "1.2.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "pin-project-internal",
-      "version": "1.1.13",
+      "version": "1.2.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "pin-project-lite",
-      "version": "0.2.17",
+      "version": "0.2.19",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -6398,14 +6119,8 @@
     },
     {
       "name": "plist",
-      "version": "1.10.1",
+      "version": "1.11.0",
       "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "png",
-      "version": "0.17.16",
-      "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
@@ -6416,7 +6131,7 @@
     },
     {
       "name": "polling",
-      "version": "3.11.0",
+      "version": "3.12.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -6464,19 +6179,7 @@
     },
     {
       "name": "prettyplease",
-      "version": "0.2.37",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "proc-macro-crate",
-      "version": "1.3.1",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "proc-macro-crate",
-      "version": "2.0.2",
+      "version": "0.3.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6487,50 +6190,38 @@
       "hasNotice": false
     },
     {
-      "name": "proc-macro-error",
-      "version": "1.0.4",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "proc-macro-error-attr",
-      "version": "1.0.4",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
       "name": "proc-macro2",
-      "version": "1.0.107",
+      "version": "1.0.108",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "prost",
-      "version": "0.14.4",
+      "version": "0.14.6",
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "prost-build",
-      "version": "0.14.4",
+      "version": "0.14.6",
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "prost-derive",
-      "version": "0.14.4",
+      "version": "0.14.6",
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "prost-types",
-      "version": "0.14.4",
+      "version": "0.14.6",
       "license": "Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "psm",
-      "version": "0.1.24",
+      "version": "0.1.32",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6554,7 +6245,7 @@
     },
     {
       "name": "r-efi",
-      "version": "6.0.0",
+      "version": "7.2.0",
       "license": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
       "hasNotice": false
     },
@@ -6590,7 +6281,7 @@
     },
     {
       "name": "rcgen",
-      "version": "0.14.10",
+      "version": "0.14.12",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6601,38 +6292,32 @@
       "hasNotice": false
     },
     {
+      "name": "redox_syscall",
+      "version": "0.9.5",
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
       "name": "redox_users",
       "version": "0.5.3",
       "license": "MIT",
       "hasNotice": false
     },
     {
-      "name": "ref-cast",
-      "version": "1.0.27",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "ref-cast-impl",
-      "version": "1.0.27",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
       "name": "regex",
-      "version": "1.13.1",
+      "version": "1.13.2",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "regex-automata",
-      "version": "0.4.18",
+      "version": "0.4.19",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "regex-syntax",
-      "version": "0.8.11",
+      "version": "0.8.12",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6644,7 +6329,7 @@
     },
     {
       "name": "rfd",
-      "version": "0.16.0",
+      "version": "0.18.0",
       "license": "MIT",
       "hasNotice": false
     },
@@ -6656,13 +6341,13 @@
     },
     {
       "name": "rusqlite",
-      "version": "0.40.2",
+      "version": "0.44.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "rustc-hash",
-      "version": "2.1.3",
+      "version": "2.1.5",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -6680,25 +6365,25 @@
     },
     {
       "name": "rustix",
-      "version": "1.1.5",
+      "version": "1.1.7",
       "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "rustls",
-      "version": "0.23.46",
+      "version": "0.23.49",
       "license": "Apache-2.0 OR ISC OR MIT",
       "hasNotice": false
     },
     {
       "name": "rustls-native-certs",
-      "version": "0.8.4",
+      "version": "0.8.5",
       "license": "Apache-2.0 OR ISC OR MIT",
       "hasNotice": false
     },
     {
       "name": "rustls-pki-types",
-      "version": "1.15.1",
+      "version": "1.16.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6716,7 +6401,7 @@
     },
     {
       "name": "rustls-webpki",
-      "version": "0.103.16",
+      "version": "0.103.17",
       "license": "ISC",
       "hasNotice": false
     },
@@ -6734,25 +6419,13 @@
     },
     {
       "name": "schannel",
-      "version": "0.1.29",
+      "version": "0.1.31",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "schemars",
       "version": "0.8.22",
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "schemars",
-      "version": "0.9.0",
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "schemars",
-      "version": "1.2.2",
       "license": "MIT",
       "hasNotice": false
     },
@@ -6800,7 +6473,7 @@
     },
     {
       "name": "selectors",
-      "version": "0.38.0",
+      "version": "0.41.0",
       "license": "MPL-2.0",
       "hasNotice": false
     },
@@ -6812,19 +6485,19 @@
     },
     {
       "name": "serde",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "serde-saphyr",
-      "version": "0.0.29",
+      "version": "2.2.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "serde-saphyr",
-      "version": "1.3.0",
+      "version": "3.1.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6842,13 +6515,13 @@
     },
     {
       "name": "serde_core",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "serde_derive",
-      "version": "1.0.229",
+      "version": "1.0.230",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6860,7 +6533,7 @@
     },
     {
       "name": "serde_json",
-      "version": "1.0.151",
+      "version": "1.0.157",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6872,25 +6545,19 @@
     },
     {
       "name": "serde_spanned",
-      "version": "0.6.9",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "serde_spanned",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "serde_with",
-      "version": "3.24.0",
+      "version": "3.25.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "serde_with_macros",
-      "version": "3.24.0",
+      "version": "3.25.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6908,7 +6575,7 @@
     },
     {
       "name": "servo_arc",
-      "version": "0.4.3",
+      "version": "0.5.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6925,6 +6592,12 @@
       "hasNotice": false
     },
     {
+      "name": "sha2",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
       "name": "shlex",
       "version": "2.0.1",
       "license": "MIT OR Apache-2.0",
@@ -6932,7 +6605,7 @@
     },
     {
       "name": "signal-hook-registry",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6944,7 +6617,7 @@
     },
     {
       "name": "simd_cesu8",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -6956,7 +6629,7 @@
     },
     {
       "name": "siphasher",
-      "version": "1.0.4",
+      "version": "1.0.6",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -6968,31 +6641,25 @@
     },
     {
       "name": "smallvec",
-      "version": "1.15.2",
+      "version": "1.16.7",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "socket2",
-      "version": "0.6.5",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "softbuffer",
-      "version": "0.4.8",
+      "version": "0.6.7",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "soup3",
-      "version": "0.5.0",
+      "version": "0.9.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "soup3-sys",
-      "version": "0.5.0",
+      "version": "0.9.0",
       "license": "MIT",
       "hasNotice": false
     },
@@ -7015,14 +6682,20 @@
       "hasNotice": false
     },
     {
+      "name": "static_vcruntime",
+      "version": "3.0.0",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "hasNotice": false
+    },
+    {
       "name": "string_cache",
-      "version": "0.9.0",
+      "version": "0.11.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "string_cache_codegen",
-      "version": "0.6.1",
+      "version": "0.11.2",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7040,13 +6713,7 @@
     },
     {
       "name": "swift-rs",
-      "version": "1.0.8",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "syn",
-      "version": "1.0.109",
+      "version": "1.0.9",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7058,13 +6725,13 @@
     },
     {
       "name": "syn",
-      "version": "3.0.6",
+      "version": "3.0.10",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "sync_wrapper",
-      "version": "1.0.2",
+      "version": "1.0.3",
       "license": "Apache-2.0",
       "hasNotice": false
     },
@@ -7082,13 +6749,19 @@
     },
     {
       "name": "system-deps",
-      "version": "6.2.2",
+      "version": "7.0.8",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "system-deps",
+      "version": "9.0.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "tao",
-      "version": "0.37.1",
+      "version": "0.38.0",
       "license": "Apache-2.0",
       "hasNotice": false
     },
@@ -7100,73 +6773,73 @@
     },
     {
       "name": "target-lexicon",
-      "version": "0.12.16",
+      "version": "0.13.5",
       "license": "Apache-2.0 WITH LLVM-exception",
       "hasNotice": false
     },
     {
       "name": "tauri",
-      "version": "2.12.1",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "tauri-build",
-      "version": "2.7.1",
-      "license": "Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "tauri-codegen",
-      "version": "2.7.1",
-      "license": "Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "tauri-macros",
-      "version": "2.7.1",
-      "license": "Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "tauri-plugin",
-      "version": "2.7.1",
-      "license": "Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "tauri-plugin-dialog",
       "version": "2.8.1",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
+      "name": "tauri-codegen",
+      "version": "2.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "tauri-macros",
+      "version": "2.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "tauri-plugin",
+      "version": "2.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "tauri-plugin-dialog",
+      "version": "2.9.0",
+      "license": "Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
       "name": "tauri-plugin-fs",
-      "version": "2.6.0",
+      "version": "2.8.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "tauri-runtime",
-      "version": "2.12.1",
+      "version": "2.13.1",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "tauri-runtime-wry",
-      "version": "2.12.1",
+      "version": "2.14.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "tauri-utils",
-      "version": "2.10.1",
+      "version": "2.11.1",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "tauri-winres",
-      "version": "0.3.6",
+      "version": "0.3.7",
       "license": "MIT",
       "hasNotice": false
     },
@@ -7196,7 +6869,7 @@
     },
     {
       "name": "thiserror",
-      "version": "2.0.21",
+      "version": "2.0.24",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7208,7 +6881,7 @@
     },
     {
       "name": "thiserror-impl",
-      "version": "2.0.21",
+      "version": "2.0.24",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7232,19 +6905,13 @@
     },
     {
       "name": "tinystr",
-      "version": "0.8.4",
+      "version": "0.8.5",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
-      "name": "tinyvec",
-      "version": "1.13.3",
-      "license": "Zlib OR Apache-2.0 OR MIT",
-      "hasNotice": false
-    },
-    {
       "name": "tokio",
-      "version": "1.53.3",
+      "version": "1.55.0",
       "license": "MIT",
       "hasNotice": false
     },
@@ -7262,61 +6929,37 @@
     },
     {
       "name": "tokio-util",
-      "version": "0.7.19",
+      "version": "0.7.20",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "toml",
-      "version": "0.8.2",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "toml",
-      "version": "1.1.7+spec-1.1.0",
+      "version": "1.2.3+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "toml_datetime",
-      "version": "0.6.3",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "toml_datetime",
-      "version": "1.1.2+spec-1.1.0",
+      "version": "1.1.3+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "toml_edit",
-      "version": "0.19.15",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "toml_edit",
-      "version": "0.20.2",
-      "license": "MIT OR Apache-2.0",
-      "hasNotice": false
-    },
-    {
-      "name": "toml_edit",
-      "version": "0.25.16+spec-1.1.0",
+      "version": "0.25.22+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "toml_parser",
-      "version": "1.1.4+spec-1.1.0",
+      "version": "1.1.7+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "toml_writer",
-      "version": "1.1.3+spec-1.1.0",
+      "version": "1.2.0+spec-1.1.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7329,6 +6972,12 @@
     {
       "name": "tower-http",
       "version": "0.6.11",
+      "license": "MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "tower-http",
+      "version": "0.7.1",
       "license": "MIT",
       "hasNotice": false
     },
@@ -7346,25 +6995,25 @@
     },
     {
       "name": "tracing",
-      "version": "0.1.44",
+      "version": "0.1.45",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "tracing-attributes",
-      "version": "0.1.31",
+      "version": "0.1.32",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "tracing-core",
-      "version": "0.1.36",
+      "version": "0.1.37",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "tray-icon",
-      "version": "0.25.1",
+      "version": "0.27.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7400,7 +7049,7 @@
     },
     {
       "name": "ucd-trie",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7412,19 +7061,19 @@
     },
     {
       "name": "unicode-ident",
-      "version": "1.0.26",
+      "version": "1.0.27",
       "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "unicode-segmentation",
-      "version": "1.13.3",
+      "version": "1.14.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "unicode-width",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7442,7 +7091,7 @@
     },
     {
       "name": "url",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7454,13 +7103,19 @@
     },
     {
       "name": "utf8_iter",
-      "version": "1.0.4",
+      "version": "1.1.0",
+      "license": "Apache-2.0 OR MIT",
+      "hasNotice": false
+    },
+    {
+      "name": "utf_types",
+      "version": "1.0.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "uuid",
-      "version": "1.27.0",
+      "version": "1.30.0",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -7472,7 +7127,7 @@
     },
     {
       "name": "version-compare",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "license": "MIT",
       "hasNotice": false
     },
@@ -7496,7 +7151,7 @@
     },
     {
       "name": "walkdir",
-      "version": "2.5.0",
+      "version": "2.5.1",
       "license": "Unlicense/MIT",
       "hasNotice": false
     },
@@ -7520,31 +7175,31 @@
     },
     {
       "name": "wasm-bindgen",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "wasm-bindgen-futures",
-      "version": "0.4.79",
+      "version": "0.4.81",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "wasm-bindgen-macro",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "wasm-bindgen-macro-support",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "wasm-bindgen-shared",
-      "version": "0.2.129",
+      "version": "0.2.131",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7556,7 +7211,7 @@
     },
     {
       "name": "web-sys",
-      "version": "0.3.106",
+      "version": "0.3.108",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7568,25 +7223,25 @@
     },
     {
       "name": "web_atoms",
-      "version": "0.2.6",
+      "version": "0.3.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
     {
       "name": "webkit2gtk",
-      "version": "2.0.2",
+      "version": "3.1.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "webkit2gtk-sys",
-      "version": "2.0.2",
+      "version": "3.1.0",
       "license": "MIT",
       "hasNotice": false
     },
     {
       "name": "webpki-root-certs",
-      "version": "1.0.10",
+      "version": "1.0.12",
       "license": "CDLA-Permissive-2.0",
       "hasNotice": false
     },
@@ -7676,6 +7331,18 @@
     },
     {
       "name": "windows-link",
+      "version": "0.100.0",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "windows-link",
+      "version": "0.101.0",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "windows-link",
       "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
@@ -7695,6 +7362,12 @@
     {
       "name": "windows-strings",
       "version": "0.5.1",
+      "license": "MIT OR Apache-2.0",
+      "hasNotice": false
+    },
+    {
+      "name": "windows-sys",
+      "version": "0.101.0",
       "license": "MIT OR Apache-2.0",
       "hasNotice": false
     },
@@ -7898,13 +7571,7 @@
     },
     {
       "name": "winnow",
-      "version": "0.5.40",
-      "license": "MIT",
-      "hasNotice": false
-    },
-    {
-      "name": "winnow",
-      "version": "1.0.4",
+      "version": "1.0.5",
       "license": "MIT",
       "hasNotice": false
     },
@@ -7928,7 +7595,7 @@
     },
     {
       "name": "wry",
-      "version": "0.57.0",
+      "version": "0.58.2",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -7964,7 +7631,7 @@
     },
     {
       "name": "yoke",
-      "version": "0.8.3",
+      "version": "0.8.4",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
@@ -7994,13 +7661,13 @@
     },
     {
       "name": "zerocopy",
-      "version": "0.8.62",
+      "version": "0.8.66",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "hasNotice": false
     },
     {
       "name": "zerocopy-derive",
-      "version": "0.8.62",
+      "version": "0.8.66",
       "license": "BSD-2-Clause OR Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -8018,7 +7685,7 @@
     },
     {
       "name": "zeroize",
-      "version": "1.9.1",
+      "version": "1.9.2",
       "license": "Apache-2.0 OR MIT",
       "hasNotice": false
     },
@@ -8036,19 +7703,19 @@
     },
     {
       "name": "zerovec",
-      "version": "0.11.8",
+      "version": "0.11.9",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "zerovec-derive",
-      "version": "0.11.6",
+      "version": "0.11.7",
       "license": "Unicode-3.0",
       "hasNotice": false
     },
     {
       "name": "zlib-rs",
-      "version": "0.6.8",
+      "version": "0.6.10",
       "license": "Zlib",
       "hasNotice": false
     },
@@ -8080,16 +7747,7 @@
   "go": [
     {
       "path": "cel.dev/expr",
-      "version": "v0.25.2",
-      "indirect": true,
-      "linked": false,
-      "license": "unobserved",
-      "licenseFiles": [],
-      "hasNotice": false
-    },
-    {
-      "path": "cloud.google.com/go/auth",
-      "version": "v0.18.2",
+      "version": "v0.25.3",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -8098,7 +7756,7 @@
     },
     {
       "path": "cloud.google.com/go/compute/metadata",
-      "version": "v0.9.0",
+      "version": "v0.10.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -8107,7 +7765,7 @@
     },
     {
       "path": "github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp",
-      "version": "v1.33.0",
+      "version": "v1.38.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -8316,7 +7974,7 @@
     },
     {
       "path": "github.com/envoyproxy/go-control-plane/envoy",
-      "version": "v1.37.0",
+      "version": "v1.40.1-0.20261014170222-9c4befd3c419",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -8390,7 +8048,7 @@
     },
     {
       "path": "github.com/go-jose/go-jose/v4",
-      "version": "v4.1.4",
+      "version": "v4.1.5",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -8686,35 +8344,8 @@
       "hasNotice": false
     },
     {
-      "path": "github.com/google/s2a-go",
-      "version": "v0.1.9",
-      "indirect": true,
-      "linked": false,
-      "license": "unobserved",
-      "licenseFiles": [],
-      "hasNotice": false
-    },
-    {
       "path": "github.com/google/uuid",
       "version": "v1.6.0",
-      "indirect": true,
-      "linked": false,
-      "license": "unobserved",
-      "licenseFiles": [],
-      "hasNotice": false
-    },
-    {
-      "path": "github.com/googleapis/enterprise-certificate-proxy",
-      "version": "v0.3.11",
-      "indirect": true,
-      "linked": false,
-      "license": "unobserved",
-      "licenseFiles": [],
-      "hasNotice": false
-    },
-    {
-      "path": "github.com/googleapis/gax-go/v2",
-      "version": "v2.17.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9062,7 +8693,7 @@
     },
     {
       "path": "github.com/spiffe/go-spiffe/v2",
-      "version": "v2.7.0",
+      "version": "v2.8.2",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9116,7 +8747,7 @@
     },
     {
       "path": "go.opentelemetry.io/contrib/detectors/gcp",
-      "version": "v1.44.0",
+      "version": "v1.46.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9143,7 +8774,7 @@
     },
     {
       "path": "go.opentelemetry.io/otel",
-      "version": "v1.45.0",
+      "version": "v1.47.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9160,8 +8791,17 @@
       "hasNotice": false
     },
     {
+      "path": "go.opentelemetry.io/otel/log",
+      "version": "v1.47.0",
+      "indirect": true,
+      "linked": false,
+      "license": "unobserved",
+      "licenseFiles": [],
+      "hasNotice": false
+    },
+    {
       "path": "go.opentelemetry.io/otel/metric",
-      "version": "v1.45.0",
+      "version": "v1.47.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9170,7 +8810,7 @@
     },
     {
       "path": "go.opentelemetry.io/otel/sdk",
-      "version": "v1.45.0",
+      "version": "v1.47.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9179,7 +8819,7 @@
     },
     {
       "path": "go.opentelemetry.io/otel/sdk/metric",
-      "version": "v1.44.0",
+      "version": "v1.47.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9188,7 +8828,7 @@
     },
     {
       "path": "go.opentelemetry.io/otel/trace",
-      "version": "v1.45.0",
+      "version": "v1.47.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9248,7 +8888,7 @@
     },
     {
       "path": "golang.org/x/crypto",
-      "version": "v0.58.0",
+      "version": "v0.62.0",
       "indirect": true,
       "linked": true,
       "license": "BSD-3-Clause",
@@ -9268,7 +8908,7 @@
     },
     {
       "path": "golang.org/x/mod",
-      "version": "v0.41.0",
+      "version": "v0.43.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9277,7 +8917,7 @@
     },
     {
       "path": "golang.org/x/net",
-      "version": "v0.62.0",
+      "version": "v0.65.0",
       "indirect": true,
       "linked": true,
       "license": "BSD-3-Clause",
@@ -9288,7 +8928,7 @@
     },
     {
       "path": "golang.org/x/oauth2",
-      "version": "v0.36.0",
+      "version": "v0.37.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9297,7 +8937,7 @@
     },
     {
       "path": "golang.org/x/sync",
-      "version": "v0.24.0",
+      "version": "v0.25.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9306,7 +8946,7 @@
     },
     {
       "path": "golang.org/x/sys",
-      "version": "v0.49.0",
+      "version": "v0.51.0",
       "indirect": true,
       "linked": true,
       "license": "BSD-3-Clause",
@@ -9317,7 +8957,7 @@
     },
     {
       "path": "golang.org/x/term",
-      "version": "v0.47.0",
+      "version": "v0.49.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9326,7 +8966,7 @@
     },
     {
       "path": "golang.org/x/text",
-      "version": "v0.43.0",
+      "version": "v0.45.0",
       "indirect": true,
       "linked": true,
       "license": "BSD-3-Clause",
@@ -9348,7 +8988,7 @@
     },
     {
       "path": "golang.org/x/tools",
-      "version": "v0.51.0",
+      "version": "v0.53.0",
       "indirect": true,
       "linked": false,
       "license": "unobserved",
@@ -9366,7 +9006,7 @@
     },
     {
       "path": "google.golang.org/genproto/googleapis/api",
-      "version": "v0.0.0-20260810153831-ec0a7760b754",
+      "version": "v0.0.0-20260921155816-b14227669459",
       "indirect": true,
       "linked": true,
       "license": "Apache-2.0",
@@ -9377,7 +9017,7 @@
     },
     {
       "path": "google.golang.org/genproto/googleapis/rpc",
-      "version": "v0.0.0-20260810153831-ec0a7760b754",
+      "version": "v0.0.0-20260921155816-b14227669459",
       "indirect": true,
       "linked": true,
       "license": "Apache-2.0",
@@ -9388,7 +9028,7 @@
     },
     {
       "path": "google.golang.org/grpc",
-      "version": "v1.83.2",
+      "version": "v1.86.0",
       "indirect": false,
       "linked": true,
       "license": "Apache-2.0",

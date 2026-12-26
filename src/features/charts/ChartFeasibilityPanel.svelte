@@ -89,9 +89,8 @@ after a close, focus returns to the same toggle button.
   </p>
 
   <p class="text-xs break-all text-surface-700-300" data-chart-buffers>
-    Rendered: {formatBytes(chartRuntime.retainedBytes)} · Scheduled: {formatBytes(
-      chartRuntime.pendingBytes,
-    )} · Queue: {chartRuntime.queueDepth}
+    Rendered: {formatBytes(chartRuntime.retainedBytes)} · Scheduled:
+    {formatBytes(chartRuntime.pendingBytes)} · Queue: {chartRuntime.queueDepth}
   </p>
 
   {#if status === "loading"}
@@ -101,8 +100,7 @@ after a close, focus returns to the same toggle button.
   {/if}
 
   {#if status === "ready" && feasibility.surface.surface !== null}
-    {@const Surface = feasibility.surface.surface}
-    <Surface
+    <feasibility.surface.surface
       readSnapshot={() => feasibility.readSnapshot()}
       revision={feasibility.revision}
       view={feasibility.view}
