@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -14,8 +15,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
-import { fixtureEnvironment } from "./lib/ci-desktop-scope-fixture";
+import { describe, expect, it, vi } from "vitest";
+import { fixtureEnvironment, scope } from "./lib/ci-desktop-scope-fixture";
 
 const fixtureModule = fileURLToPath(new URL("./lib/ci-desktop-scope-fixture.ts", import.meta.url));
 const gitNames = execFileSync("git", ["rev-parse", "--local-env-vars"], {
@@ -60,6 +61,8 @@ function createCase(): Case {
       GIT_COMMITTER_NAME: "Fixture",
       GIT_COMMITTER_EMAIL: "fixture@example.invalid",
       TMPDIR: temp,
+      TMP: temp,
+      TEMP: temp,
     };
     const git = (cwd: string, ...args: string[]): string =>
       execFileSync("git", args, {
@@ -160,6 +163,7 @@ function hookCase(
   result: string;
   status: number;
   remaining: string[];
+  traceCreated: boolean;
 } {
   const c = createCase();
   try {
@@ -167,10 +171,12 @@ function hookCase(
     const driver = join(c.root, "driver.mjs");
     const marker = join(c.root, "marker");
     const result = join(c.root, "result");
+    const trace = join(c.root, "git-trace");
     const moduleUrl = pathToFileURL(fixtureModule).href;
     writeFileSync(
       driver,
-      `import { scope } from ${JSON.stringify(moduleUrl)};\nimport { writeFileSync } from 'node:fs';\ntry { const value = await scope(${JSON.stringify(scenario)}); writeFileSync(${JSON.stringify(result)}, JSON.stringify(value)); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }\n`,
+      `import { scope } from ${JSON.stringify(moduleUrl)};\nimport { writeFileSync } from 'node:fs';\nprocess.env.GIT_TRACE = ${JSON.stringify(trace)};
+try { const value = await scope(${JSON.stringify(scenario)}); writeFileSync(${JSON.stringify(result)}, JSON.stringify(value)); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }\n`,
     );
     const common = resolve(c.main, c.git(c.main, "rev-parse", "--git-common-dir"));
     const hook = join(common, "hooks", "pre-push");
@@ -209,6 +215,7 @@ function hookCase(
       result: existsSync(result) ? readFileSync(result, "utf8") : "missing",
       status,
       remaining: readdirSync(c.temp),
+      traceCreated: existsSync(trace),
     };
   } finally {
     rmSync(c.root, { recursive: true, force: true });
@@ -232,14 +239,17 @@ function parseResult(text: string): { output: string; log: string; requests: num
   return { output: value.output, log: value.log, requests: value.requests };
 }
 
-function stopOwnedChild(pidFile: string): void {
-  if (!existsSync(pidFile)) return;
-  const pid = Number(readFileSync(pidFile, "utf8").trim());
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error("Invalid fixture child PID");
+async function stopOwnedChild(child: ReturnType<typeof spawn>): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.connected) child.send("stop");
   try {
-    process.kill(pid, "SIGKILL");
+    await once(child, "exit", { signal: AbortSignal.timeout(2000) });
   } catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
+    if (!(error instanceof Error) || error.name !== "AbortError") throw error;
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await once(child, "exit", { signal: AbortSignal.timeout(2000) });
+    }
   }
 }
 
@@ -259,110 +269,140 @@ describe("CI scope fixture isolation", () => {
     expect(() => fixtureEnvironment({}, ["GIT_DIR", "invalid name"])).toThrow(
       /git.*(?:local|environment|discover)/i,
     );
+    expect(() => fixtureEnvironment({}, ["GIT_DIR"])).toThrow(
+      /git.*(?:local|environment|discover)/i,
+    );
     expect(() => fixtureEnvironment({}, ["GIT_WORK_TREE"])).toThrow(
       /git.*(?:local|environment|discover)/i,
     );
   });
 
-  for (const output of ["", "invalid name\n"]) {
-    it(`stops before init on invalid discovery ${JSON.stringify(output)}`, () => {
-      const root = mkdtempSync(join(tmpdir(), "scope-discovery-"));
+  for (const output of ["", "invalid name\n", "GIT_DIR\n"]) {
+    it(`fails closed before init on incomplete discovery ${JSON.stringify(output)}`, async () => {
+      const c = createCase();
       try {
-        const bin = join(root, "bin");
-        const temp = join(root, "temp");
-        const marker = join(root, "init");
-        const result = join(root, "result");
-        const driver = join(root, "driver.mjs");
-        mkdirSync(bin);
-        mkdirSync(temp);
-        const git = join(bin, "git");
-        writeFileSync(
-          git,
-          `#!/bin/sh\nif [ "$1" = init ]; then : > "${marker}"; fi\nprintf %s ${JSON.stringify(output)}\n`,
-        );
-        chmodSync(git, 0o755);
-        writeFileSync(
-          driver,
-          `import { scope } from ${JSON.stringify(pathToFileURL(fixtureModule).href)}; import { writeFileSync } from 'node:fs'; try { await scope(); writeFileSync(${JSON.stringify(result)}, 'success'); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }`,
-        );
-        let status = 0;
+        const before = snapshot(c);
+        vi.stubEnv("TMPDIR", c.temp);
+        vi.stubEnv("TMP", c.temp);
+        vi.stubEnv("TEMP", c.temp);
+        vi.stubEnv("GIT_DIR", c.git(c.linked, "rev-parse", "--absolute-git-dir"));
+        vi.stubEnv("GIT_OBJECT_DIRECTORY", join(c.main, ".git", "objects"));
+        let calls = 0;
+        let failure = "";
         try {
-          execFileSync(process.execPath, [driver], {
-            cwd: root,
-            env: { PATH: bin, HOME: root, TMPDIR: temp },
-            timeout: 10_000,
-            maxBuffer: 1024 * 1024,
-          });
+          await scope(
+            {},
+            {
+              runner: {
+                async runGit(request) {
+                  calls += 1;
+                  if (request.args.join(" ") !== "rev-parse --local-env-vars")
+                    throw new Error("Unexpected Git mutation");
+                  return output;
+                },
+              },
+            },
+          );
         } catch (error) {
-          if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number")
-            throw error;
-          status = error.status;
+          failure = String(error);
         }
-        expect(status).not.toBe(0);
-        expect(readFileSync(result, "utf8")).toMatch(/git.*(?:local|environment|discover)/i);
-        expect(existsSync(marker)).toBe(false);
-        expect(readdirSync(temp)).toEqual([]);
+        const after = snapshot(c);
+        expect(after).toBe(before);
+        expect(readdirSync(c.temp)).toEqual([]);
+        expect(calls).toBe(1);
+        expect(failure).toMatch(/git.*(?:local|environment|discover)/i);
       } finally {
-        rmSync(root, { recursive: true, force: true });
+        vi.unstubAllEnvs();
+        rmSync(c.root, { recursive: true, force: true });
       }
     });
   }
 
-  it("reaps a timed-out Git child and removes its private directory", () => {
-    const root = mkdtempSync(join(tmpdir(), "scope-timeout-"));
+  it("awaits owned descendants and preserves snapshots after an outer deadline", async () => {
+    const c = createCase();
+    const controller = new AbortController();
+    let owned: ReturnType<typeof spawn> | undefined;
+    let descendantClosed = false;
+    let closed = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    let failure = "";
     try {
-      const bin = join(root, "bin");
-      const temp = join(root, "temp");
-      const pidFile = join(root, "pid");
-      const result = join(root, "result");
-      const driver = join(root, "driver.mjs");
-      mkdirSync(bin);
-      mkdirSync(temp);
-      const realGit = execFileSync("which", ["git"], {
-        env: { PATH: process.env.PATH },
-        encoding: "utf8",
-        timeout: 5000,
-      }).trim();
-      const git = join(bin, "git");
-      writeFileSync(
-        git,
-        `#!/bin/sh\nif [ "$1" = init ]; then echo $$ > "${pidFile}"; exec "${process.execPath}" -e 'setInterval(() => {}, 1000)'; fi\nexec "${realGit}" "$@"\n`,
-      );
-      chmodSync(git, 0o755);
-      writeFileSync(
-        driver,
-        `import { scope } from ${JSON.stringify(pathToFileURL(fixtureModule).href)}; import { writeFileSync } from 'node:fs'; try { await scope(); writeFileSync(${JSON.stringify(result)}, 'success'); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }`,
-      );
-      let status = 0;
+      const before = snapshot(c);
+      vi.stubEnv("TMPDIR", c.temp);
+      vi.stubEnv("TMP", c.temp);
+      vi.stubEnv("TEMP", c.temp);
+      vi.stubEnv("GIT_DIR", c.git(c.linked, "rev-parse", "--absolute-git-dir"));
+      vi.stubEnv("GIT_OBJECT_DIRECTORY", join(c.main, ".git", "objects"));
       try {
-        execFileSync(process.execPath, [driver], {
-          cwd: root,
-          env: {
-            PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
-            HOME: root,
-            TMPDIR: temp,
-            GIT_CONFIG_NOSYSTEM: "1",
-            GIT_CONFIG_GLOBAL: join(root, "config"),
-            GIT_TEMPLATE_DIR: root,
-          },
-          timeout: 15_000,
-          maxBuffer: 1024 * 1024,
-        });
+        await Promise.race([
+          scope(
+            {},
+            {
+              signal: controller.signal,
+              runner: {
+                async runGit(request) {
+                  if (closed) throw new Error("Fixture runner is closed");
+                  if (request.args.join(" ") === "rev-parse --local-env-vars")
+                    return gitNames.join("\n") + "\n";
+                  if (request.args[0] !== "init") throw new Error("Unexpected Git operation");
+                  expect(request.timeoutMs).toBeLessThanOrEqual(5000);
+                  const script = `const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>process.exit(0))"],{stdio:['pipe','ignore','ignore']}); let stopping=false; process.send('ready'); process.on('message',()=>{ if(stopping)return; stopping=true; child.once('exit',()=>{process.send('descendant-closed'); process.disconnect();}); child.kill(); });`;
+                  const child = spawn(process.execPath, ["-e", script], {
+                    cwd: request.cwd,
+                    env: request.env,
+                    stdio: ["ignore", "ignore", "ignore", "ipc"],
+                  });
+                  owned = child;
+                  child.on("message", (message) => {
+                    if (message === "ready") deadline = setTimeout(() => controller.abort(), 50);
+                    if (message === "descendant-closed") descendantClosed = true;
+                  });
+                  request.signal.addEventListener(
+                    "abort",
+                    () => {
+                      if (child.connected) child.send("stop");
+                    },
+                    { once: true },
+                  );
+                  if (request.signal.aborted && child.connected) child.send("stop");
+                  await once(child, "exit");
+                  settled = true;
+                  throw new Error("Git cancelled after owned child cleanup");
+                },
+              },
+            },
+          ),
+          new Promise<never>((_resolve, reject) => {
+            watchdog = setTimeout(() => {
+              controller.abort();
+              reject(new Error("Outer deadline expired"));
+            }, 10_000);
+          }),
+        ]);
       } catch (error) {
-        if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number")
-          throw error;
-        status = error.status;
+        failure = String(error);
       }
-      expect(status).not.toBe(0);
-      expect(readFileSync(result, "utf8")).toMatch(/(?:timed? ?out|ETIMEDOUT)/i);
-      expect(existsSync(pidFile)).toBe(true);
-      const pid = Number(readFileSync(pidFile, "utf8").trim());
-      expect(Number.isInteger(pid) && pid > 0).toBe(true);
-      expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
-      expect(readdirSync(temp)).toEqual([]);
+      if (watchdog !== undefined) clearTimeout(watchdog);
+      closed = true;
+      const settledAtReturn = settled;
+      const descendantClosedAtReturn = descendantClosed;
+      if (owned !== undefined) await stopOwnedChild(owned);
+      const after = snapshot(c);
+      expect(after).toBe(before);
+      expect(readdirSync(c.temp)).toEqual([]);
+      expect(descendantClosedAtReturn).toBe(true);
+      expect(settledAtReturn).toBe(true);
+      expect(failure).toMatch(/cancel|abort|timeout/i);
     } finally {
-      stopOwnedChild(join(root, "pid"));
-      rmSync(root, { recursive: true, force: true });
+      if (deadline !== undefined) clearTimeout(deadline);
+      if (watchdog !== undefined) clearTimeout(watchdog);
+      closed = true;
+      controller.abort();
+      if (owned !== undefined) await stopOwnedChild(owned);
+      vi.unstubAllEnvs();
+      rmSync(c.root, { recursive: true, force: true });
     }
   }, 30_000);
 
@@ -376,6 +416,7 @@ describe("CI scope fixture isolation", () => {
       expect(run.after).toBe(run.before);
       expect(run.marker).toBe(run.expectedMarker);
       expect(run.remaining).toEqual([]);
+      expect(run.traceCreated).toBe(false);
       expect(run.status).toBe(0);
       const result = parseResult(run.result);
       expect(result.output).toContain(`rust=${String(rust)}`);
@@ -390,6 +431,7 @@ describe("CI scope fixture isolation", () => {
     expect(run.after).toBe(run.before);
     expect(run.marker).toBe(run.expectedMarker);
     expect(run.remaining).toEqual([]);
+    expect(run.traceCreated).toBe(false);
     expect(run.status).toBe(0);
     const result = parseResult(run.result);
     expect(result.output).toContain("rust=false");
@@ -402,6 +444,7 @@ describe("CI scope fixture isolation", () => {
     expect(run.after).toBe(run.before);
     expect(run.marker).toBe(run.expectedMarker);
     expect(run.remaining).toEqual([]);
+    expect(run.traceCreated).toBe(false);
     expect(run.status).not.toBe(0);
     expect(run.result).toMatch(/ENOTDIR|not a directory/i);
   }, 60_000);

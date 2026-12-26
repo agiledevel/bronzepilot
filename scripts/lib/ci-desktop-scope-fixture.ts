@@ -45,10 +45,33 @@ export function fixtureEnvironment(
   return Object.fromEntries(Object.entries(source).filter(([name]) => !local.has(key(name))));
 }
 
+/** A bounded Git subprocess request. The runner must honor cancellation and await owned descendants. */
+export interface FixtureGitRequest {
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs: number;
+  readonly maxBuffer: number;
+  readonly signal: AbortSignal;
+}
+
+/** Test-only runner; it owns and reaps its child chain before settling on cancellation. */
+export interface FixtureProcessRunner {
+  runGit(request: FixtureGitRequest): Promise<string>;
+}
+
+/** Optional test-only subprocess and cooperative cancellation controls. */
+export interface FixtureScopeOptions {
+  readonly runner?: FixtureProcessRunner;
+  readonly signal?: AbortSignal;
+}
+
 /** Run one scenario, closing the evidence server and removing private files on failure. */
 export async function scope(
   scenario: Scenario = {},
+  options?: FixtureScopeOptions,
 ): Promise<{ output: string; log: string; requests: number }> {
+  if (options !== undefined) throw new Error("Injected fixture runner is not implemented.");
   await using cleanup = new AsyncDisposableStack();
   const root = mkdtempSync(join(tmpdir(), "talos-ci-scope-"));
   cleanup.defer(() => rmSync(root, { recursive: true, force: true }));
