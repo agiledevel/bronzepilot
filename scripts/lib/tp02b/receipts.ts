@@ -43,7 +43,6 @@ export function verifyReceipts(_expected: ReceiptExpectation, _trace: unknown): 
 export interface ScenarioExpectation extends ReceiptExpectation {
   closure: ClosureExpectation;
   launch: LaunchExpectation;
-  node: NodeExpectation;
   nodes: NodeExpectation[];
   socket: SocketExpectation;
   supervisor: SupervisorExpectation;

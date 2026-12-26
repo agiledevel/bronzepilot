@@ -48,14 +48,18 @@ describe("D8 integrated synthetic outcome", () => {
     [
       "changed node identity across ownership",
       ({ trace }) => {
-        trace.node.trace.identity.launcher = "different-launcher";
+        const node = trace.nodes[0];
+        if (!node) throw new Error("synthetic cp1 invariant");
+        node.trace.identity.launcher = "different-launcher";
       },
     ],
     [
       "stale node receipt",
       ({ trace }) => {
-        const event = trace.node.trace.events[10];
-        if (event) event.boot = "boot-1";
+        const node = trace.nodes[0];
+        if (!node) throw new Error("synthetic cp1 invariant");
+        const event = node.trace.events[10];
+        if (event) event.boot = node.expected.boot;
       },
     ],
     [
@@ -523,9 +527,11 @@ describe("D8 independently bound embedded module expectations", () => {
   });
   it("rejects coordinated replacement of node launcher identity", () => {
     const { expected, trace } = syntheticScenario();
-    trace.node.expected.launcher = "replacement";
-    trace.node.trace.identity.launcher = "replacement";
-    const rebind = trace.node.trace.events[9];
+    const node = trace.nodes[0];
+    if (!node) throw new Error("synthetic cp1 invariant");
+    node.expected.launcher = "replacement";
+    node.trace.identity.launcher = "replacement";
+    const rebind = node.trace.events[9];
     if (!rebind) throw new Error("synthetic rebind invariant");
     rebind.launcher = "replacement";
     expect(verifyScenario(expected, trace)).toMatchObject({
@@ -637,3 +643,30 @@ describe("D8 per-record evidence binding", () => {
     },
   );
 });
+
+it.each([0, 1, 2, 3])(
+  "refuses a durable receipt bound to a different post-reboot incarnation for node %i",
+  (index) => {
+    const { expected, trace } = syntheticScenario();
+    const node = trace.nodes[index];
+    if (!node) throw new Error("synthetic node invariant");
+    const replacementProof = `${node.expected.node}:boot-2-other`;
+    expected.nodeProofs[index] = replacementProof;
+    trace.receipt.nodeProofs[index] = replacementProof;
+    trace.receipt.binding.nodeProofs[index] = replacementProof;
+    for (const record of trace.receipt.records) {
+      record.nodeProofs[index] = replacementProof;
+      record.binding.nodeProofs[index] = replacementProof;
+    }
+    hashSyntheticJournal(trace.receipt.records);
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "proof",
+      reason: "node-proof-boot-mismatch",
+      success: false,
+    });
+  },
+);

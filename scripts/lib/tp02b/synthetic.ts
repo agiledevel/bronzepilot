@@ -849,7 +849,6 @@ export function syntheticScenario() {
   const { expected: receiptExpected, trace: receipt } = syntheticReceipts();
   const closure = syntheticClosure();
   const launch = syntheticLaunch();
-  const node = syntheticNode();
   const nodes = syntheticNodes();
   const socket = syntheticSocket();
   const supervisor = syntheticSupervisor();
@@ -857,7 +856,6 @@ export function syntheticScenario() {
     ...receiptExpected,
     closure: structuredClone(closure.expected),
     launch: structuredClone(launch.expected),
-    node: structuredClone(node.expected),
     nodes: nodes.map((item) => structuredClone(item.expected)),
     socket: structuredClone(socket.expected),
     supervisor: structuredClone(supervisor.expected),
@@ -897,7 +895,6 @@ export function syntheticScenario() {
     receipt,
     closure,
     launch,
-    node,
     nodes,
     socket,
     supervisor,
