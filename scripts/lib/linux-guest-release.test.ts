@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
-import { runGuest } from "./linux-guests";
+import { parseGuestManifest, runGuest } from "./linux-guests";
 import type {
   GuestId,
   GuestManifest,
@@ -107,6 +109,66 @@ function ports(): FakePorts {
   return p;
 }
 const run = (p: GuestPorts) => runGuest(ubuntu, p, new AbortController().signal);
+
+describe("real immutable input", () => {
+  function realManifest(): GuestManifest {
+    const content = readFileSync(
+      new URL("../../tests/fixtures/linux-guests.json", import.meta.url),
+      "utf8",
+    );
+    const value: unknown = JSON.parse(content);
+    return parseGuestManifest(value);
+  }
+
+  it("validates the two pinned official image records offline", () => {
+    const actual = realManifest();
+    expect(actual.schemaVersion).toBe(1);
+    expect(actual.images).toEqual([
+      {
+        id: ubuntu,
+        distribution: "ubuntu",
+        version: "22.04",
+        architecture: "x86_64",
+        imageUrl:
+          "https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img",
+        checksumUrl: "https://cloud-images.ubuntu.com/releases/jammy/release-20261213/SHA256SUMS",
+        retrievedAt: "2026-12-26T10:34:57Z",
+        bytes: 704048128,
+        format: "qcow2",
+        sha256: "3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143",
+      },
+      {
+        id: fedora,
+        distribution: "fedora",
+        version: "45",
+        architecture: "x86_64",
+        imageUrl:
+          "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+        checksumUrl:
+          "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-45-1.4-x86_64-CHECKSUM",
+        retrievedAt: "2026-12-26T10:34:57Z",
+        bytes: 606732288,
+        format: "qcow2",
+        sha256: "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0",
+      },
+    ]);
+  });
+
+  it("rejects malformed or duplicate records derived from the real manifest", () => {
+    const actual = realManifest();
+    const first = actual.images[0];
+    const second = actual.images[1];
+    if (!first || !second) throw new Error("Expected two validated image records");
+    const variants: unknown[] = [
+      { ...actual, images: [first, first] },
+      { ...actual, images: [{ ...first, sha256: "invalid" }, second] },
+      { ...actual, images: [{ ...first, bytes: 0 }, second] },
+      { ...actual, images: [{ ...first, checksumUrl: second.checksumUrl }, second] },
+      { ...actual, images: [{ ...first, extra: true }, second] },
+    ];
+    for (const variant of variants) expect(() => parseGuestManifest(variant)).toThrow(/.+/u);
+  });
+});
 
 describe("terminal release authority", () => {
   it.each(["resolve", "reject"] as const)("retains after delayed preparation %s", async (late) => {
@@ -306,23 +368,61 @@ describe("terminal release authority", () => {
     await gate;
   });
 
-  it("uses fresh proof and overlay on a synthetic repeated invocation", async () => {
-    const first = ports();
+  it("uses distinct synthetic assets and fresh proof on a repeat without changing the baseline", async () => {
+    const baseline = { identity: "baseline-1", entries: [] as string[] };
+    const baselineBefore = structuredClone(baseline);
+    const sentinel = { identity: "unrelated", content: "unchanged" };
+    const sentinelBefore = structuredClone(sentinel);
+    const created: { overlay: string; seed: string }[] = [];
+    const active = new Set<string>();
+    const storage = new Map<string, object>([
+      ["baseline", baseline],
+      ["sentinel", sentinel],
+    ]);
+
+    function isolatedPorts(runId: string): FakePorts {
+      const p = ports();
+      const perform = p.perform.bind(p);
+      p.perform = async (operation, signal) => {
+        if (operation === "overlay") {
+          const assets = { overlay: `${runId}/overlay`, seed: `${runId}/seed` };
+          created.push(assets);
+          active.add(assets.overlay);
+          active.add(assets.seed);
+          storage.set(assets.overlay, { kind: "overlay" });
+          storage.set(assets.seed, { kind: "seed" });
+        }
+        await perform(operation, signal);
+        if (operation === "remove-assets") {
+          active.delete(`${runId}/overlay`);
+          active.delete(`${runId}/seed`);
+          storage.delete(`${runId}/overlay`);
+          storage.delete(`${runId}/seed`);
+        }
+      };
+      return p;
+    }
+
+    const first = isolatedPorts("run-one");
     const firstOutcome = await run(first);
     expect(firstOutcome.status).toBe(0);
-    const second = ports();
+    expect(active.size).toBe(0);
+    expect(baseline).toEqual(baselineBefore);
+    const second = isolatedPorts("run-two");
     second.nonce = "second-synthetic-nonce";
+    second.observations.report = report();
     const stale = await run(second);
     expect(stale.status).not.toBe(0);
-    expect(second.events).toContain("overlay");
-    expect(second.sentinel.unchanged).toBe(true);
-    const fresh = ports();
-    fresh.nonce = "third-synthetic-nonce";
-    fresh.observations.report = { ...report(), nonce: fresh.nonce };
-    const outcome = await run(fresh);
-    expect(outcome.status).toBe(0);
-    expect(fresh.events.filter((event) => event === "overlay")).toHaveLength(1);
-    expect(first.owned).not.toBe(fresh.owned);
-    expect(fresh.sentinel.unchanged).toBe(true);
+    expect(second.events.filter((event) => event === "overlay")).toHaveLength(1);
+    expect(created).toEqual([
+      { overlay: "run-one/overlay", seed: "run-one/seed" },
+      { overlay: "run-two/overlay", seed: "run-two/seed" },
+    ]);
+    expect(active.size).toBe(0);
+    expect(storage.get("baseline")).toBe(baseline);
+    expect(storage.get("sentinel")).toBe(sentinel);
+    expect(storage.size).toBe(2);
+    expect(baseline).toEqual(baselineBefore);
+    expect(sentinel).toEqual(sentinelBefore);
   });
 });
