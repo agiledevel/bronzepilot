@@ -2,10 +2,12 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -59,6 +61,87 @@ function runDraft(uploadFail = false): { status: number | null; output: string }
   if (result.error !== undefined) throw result.error;
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
+type BoundaryFiles = { readonly staging: string; readonly list: string };
+
+/** Runs only the local shell steps, with a test mutation immediately before the final step. */
+function runAtWriteBoundary(mutate: (files: BoundaryFiles) => void): {
+  status: number | null;
+  output: string;
+} {
+  const draft = job(workflow(".github/workflows/release.yml"), "draft");
+  const commands = steps(draft).flatMap((step) => (typeof step.run === "string" ? [step.run] : []));
+  const last = commands.at(-1);
+  if (commands.length < 2 || last === undefined) {
+    throw new Error("Expected separate preparation and local publisher steps.");
+  }
+  const run = (script: string) => {
+    const result = spawnSync("bash", ["-e", "-o", "pipefail", "-c", script], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 10_000,
+      maxBuffer: 65_536,
+      env: {
+        PATH: `${join(root, "bin")}:${process.env.PATH ?? ""}`,
+        HOME: root,
+        RUNNER_TEMP: root,
+        RELEASE_TAG: "v0.1.0",
+        RELEASE_SHA: revision,
+        RELEASE_REVISION: revision,
+        RELEASE_VERSION: "0.1.0",
+        GITHUB_OUTPUT: join(root, "github-output"),
+      },
+    });
+    if (result.error !== undefined) throw result.error;
+    return { status: result.status, output: `${result.stdout}${result.stderr}` };
+  };
+  const prepared = run(
+    commands
+      .slice(0, -1)
+      .map((command) => `set -euo pipefail\n${command}`)
+      .join("\n"),
+  );
+  if (prepared.status !== 0) throw new Error(`Preparation failed: ${prepared.output}`);
+  expect(calls()).toEqual([]);
+  const entries = readdirSync(root, { withFileTypes: true });
+  const directories = entries.filter(
+    (entry) => entry.isDirectory() && existsSync(join(root, entry.name, "SHA256SUMS.txt")),
+  );
+  if (directories.length !== 1 || directories[0] === undefined)
+    throw new Error("Expected one staged manifest.");
+  const staging = join(root, directories[0].name);
+  const lists = entries.filter(
+    (entry) =>
+      entry.isFile() && readFileSync(join(root, entry.name), "utf8").includes("SHA256SUMS.txt"),
+  );
+  if (lists.length > 1) throw new Error("Ambiguous attachment list.");
+  const list = join(root, lists[0]?.name ?? "unused-attachment-list.txt");
+  mutate({ staging, list });
+  expect(calls()).toEqual([]);
+  return run(last);
+}
+
+/** Rebuilds the manifest from its current membership and staged bytes for coordinated-fault tests. */
+function refreshManifest(staging: string, extra?: string): void {
+  const path = join(staging, "SHA256SUMS.txt");
+  const names = readFileSync(path, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => line.slice(66));
+  if (extra !== undefined) names.push(extra);
+  names.sort();
+  writeFileSync(
+    path,
+    names
+      .map(
+        (name) =>
+          `${createHash("sha256")
+            .update(readFileSync(join(staging, name)))
+            .digest("hex")}  ${name}\n`,
+      )
+      .join(""),
+  );
+}
+
 function calls(): string[][] {
   const path = join(root, "calls.jsonl");
   if (!existsSync(path)) return [];
@@ -241,11 +324,9 @@ describe("release workflow boundaries", () => {
     const notes = args[notesIndex + 1];
     if (notes === undefined) throw new Error("Missing release notes path.");
     expect(readFileSync(resolve(root, notes), "utf8")).toBe("Preview scope\nSynthetic notes\n");
-    const attachments = args.filter(
-      (arg, index) =>
-        /(?:\.exe|SHA256SUMS\.txt|provenance\.json|CHANGELOG\.md)$/u.test(arg) &&
-        index !== notesIndex + 1,
-    );
+    const firstFlag = args.findIndex((arg) => arg.startsWith("--"));
+    expect(firstFlag).toBeGreaterThan(3);
+    const attachments = args.slice(3, firstFlag);
     expect(attachments.map((arg) => arg.split("/").at(-1) ?? "").sort()).toEqual(
       [
         "CHANGELOG.md",
@@ -255,6 +336,141 @@ describe("release workflow boundaries", () => {
         "x86_64-pc-windows-msvc-synthetic.exe",
       ].sort(),
     );
+  });
+
+  it("publishes only the exact selected names and verified notes at the write boundary", () => {
+    const result = runAtWriteBoundary(() => {});
+    if (result.status !== 0) throw new Error(`Local publisher failed: ${result.output}`);
+    const recorded = calls();
+    expect(recorded).toHaveLength(1);
+    const args = recorded[0] ?? [];
+    const flag = args.findIndex((arg) => arg.startsWith("--"));
+    expect(flag).toBeGreaterThan(3);
+    expect(
+      args
+        .slice(3, flag)
+        .map((arg) => basename(arg))
+        .sort(),
+    ).toEqual(
+      [
+        "CHANGELOG.md",
+        "SHA256SUMS.txt",
+        "x86_64-pc-windows-msvc-SHA256SUMS.txt",
+        "x86_64-pc-windows-msvc-provenance.json",
+        "x86_64-pc-windows-msvc-synthetic.exe",
+      ].sort(),
+    );
+    const notes = args[args.indexOf("--notes-file") + 1];
+    if (notes === undefined) throw new Error("Missing notes argument.");
+    expect(readFileSync(resolve(root, notes), "utf8")).toBe("Preview scope\nSynthetic notes\n");
+  });
+
+  it.each([
+    "appended unselected name",
+    "unlisted unselected file",
+    "unselected attachment and list",
+    "unselected attachment, list and manifest",
+    "omitted selected installer",
+    "omitted changelog attachment",
+    "omitted changelog checksum",
+    "omitted changelog checksum with altered notes",
+    "altered notes with updated checksum",
+    "altered installer with coordinated metadata",
+    "altered installer alone",
+    "altered notes alone",
+  ])("rejects %s at the final write boundary", (fault) => {
+    let mutationShouldFail = true;
+    const result = runAtWriteBoundary(({ staging, list }) => {
+      const windows = "x86_64-pc-windows-msvc";
+      const mac = "aarch64-apple-darwin-synthetic.dmg";
+      const manifest = join(staging, "SHA256SUMS.txt");
+      if (fault === "appended unselected name") {
+        if (existsSync(list)) writeFileSync(list, `${readFileSync(list, "utf8")}${mac}\n`);
+        else {
+          writeFileSync(list, `${mac}\n`);
+          mutationShouldFail = false;
+        }
+      }
+      if (fault === "unlisted unselected file")
+        copyFileSync(
+          join(root, "release-assets", "release-aarch64-apple-darwin", mac),
+          join(staging, mac),
+        );
+      if (fault.startsWith("unselected attachment")) {
+        copyFileSync(
+          join(root, "release-assets", "release-aarch64-apple-darwin", mac),
+          join(staging, mac),
+        );
+        writeFileSync(list, `${existsSync(list) ? readFileSync(list, "utf8") : ""}${mac}\n`);
+        if (fault.endsWith("and manifest")) refreshManifest(staging, mac);
+      }
+      if (fault === "omitted selected installer" || fault === "omitted changelog attachment") {
+        const removed =
+          fault === "omitted selected installer" ? `${windows}-synthetic.exe` : "CHANGELOG.md";
+        if (!existsSync(list)) {
+          writeFileSync(list, "forged-list.txt\n");
+          mutationShouldFail = false;
+          return;
+        }
+        writeFileSync(
+          list,
+          readFileSync(list, "utf8")
+            .split("\n")
+            .filter((line) => line !== removed)
+            .join("\n"),
+        );
+      }
+      if (fault.includes("altered notes"))
+        writeFileSync(join(staging, "CHANGELOG.md"), "altered synthetic notes\n");
+      if (
+        fault === "omitted changelog checksum" ||
+        fault === "omitted changelog checksum with altered notes"
+      ) {
+        writeFileSync(
+          manifest,
+          readFileSync(manifest, "utf8")
+            .split("\n")
+            .filter((line) => !line.endsWith("  CHANGELOG.md"))
+            .join("\n"),
+        );
+      }
+      if (fault === "altered notes with updated checksum") refreshManifest(staging);
+      if (fault === "altered installer alone")
+        writeFileSync(join(staging, `${windows}-synthetic.exe`), "altered synthetic installer");
+      if (fault === "altered installer with coordinated metadata") {
+        const installer = `${windows}-synthetic.exe`;
+        const bytes = "altered synthetic installer";
+        const sha256 = createHash("sha256").update(bytes).digest("hex");
+        writeFileSync(join(staging, installer), bytes);
+        writeFileSync(join(staging, `${windows}-SHA256SUMS.txt`), `${sha256}  ${installer}\n`);
+        const path = join(staging, `${windows}-provenance.json`);
+        const provenance = record(JSON.parse(readFileSync(path, "utf8")));
+        if (!Array.isArray(provenance.installers) || provenance.installers.length !== 1)
+          throw new Error("Invalid synthetic provenance.");
+        const entry = record(provenance.installers[0]);
+        entry.bytes = Buffer.byteLength(bytes);
+        entry.sha256 = sha256;
+        writeFileSync(path, `${JSON.stringify(provenance, null, 2)}\n`);
+        refreshManifest(staging);
+      }
+    });
+    const captured = calls();
+    const args = captured[0] ?? [];
+    const flag = args.findIndex((arg) => arg.startsWith("--"));
+    const published = args
+      .slice(3, flag)
+      .map((arg) => basename(arg))
+      .sort();
+    const validNames = [
+      "CHANGELOG.md",
+      "SHA256SUMS.txt",
+      "x86_64-pc-windows-msvc-SHA256SUMS.txt",
+      "x86_64-pc-windows-msvc-provenance.json",
+      "x86_64-pc-windows-msvc-synthetic.exe",
+    ].sort();
+    expect(captured).toHaveLength(mutationShouldFail ? 0 : 1);
+    expect(result.status === 0).toBe(!mutationShouldFail);
+    expect(mutationShouldFail ? [] : published).toEqual(mutationShouldFail ? [] : validNames);
   });
 
   it.each([
