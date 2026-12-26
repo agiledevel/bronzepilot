@@ -1,20 +1,92 @@
-/** A reported excess over a reviewed ceiling, expressed in the metric's units. */
-export interface Overrun {
+import { isDeepStrictEqual } from "node:util";
+import { measure } from "./measure.ts";
+import { invalid, parseComparison } from "./observations.ts";
+
+type Metric = ReturnType<typeof measure>["metrics"][number];
+
+/** A scoped p95 overrun with the measured value and reviewed ceiling in the same units. */
+interface Overrun {
   metric: string;
-  statistic: string;
+  workload: Metric["workload"];
+  load: Metric["load"];
+  statistic: "p95";
   unit: string;
   observed: number;
   ceiling: number;
 }
 
-/** The result of comparing separately supplied observations and reviewed policy. */
-export interface BudgetReport {
-  status: string;
-  origin: string;
-  overruns: Overrun[];
-}
+const metricKey = (load: Metric["load"], metric: string) => `${load}:${metric}`;
 
-/** Recompute a baseline and candidate and compare them to independently reviewed margins. */
-export function checkBudgets(_input: unknown): BudgetReport {
-  throw new Error("budget contract not implemented");
+/** Recompute both reports and check every required p95 against its reviewed absolute margin. */
+export function checkBudgets(input: unknown) {
+  const { baseline, candidate, policy } = parseComparison(input);
+  if (
+    baseline.source.revision !== policy.baselineRevision ||
+    baseline.source.artifactDigest !== policy.baselineDigest ||
+    candidate.source.revision !== policy.candidateRevision ||
+    candidate.source.artifactDigest !== policy.candidateDigest ||
+    baseline.source.artifactFormat !== candidate.source.artifactFormat ||
+    baseline.environment.kind !== policy.environment ||
+    baseline.method.version !== policy.methodVersion ||
+    !isDeepStrictEqual(baseline.environment, candidate.environment) ||
+    !isDeepStrictEqual(baseline.method, candidate.method) ||
+    !isDeepStrictEqual(baseline.counts, candidate.counts) ||
+    baseline.applicationState !== candidate.applicationState ||
+    baseline.origin !== candidate.origin ||
+    (policy.scope === "invented") !== (baseline.origin === "invented") ||
+    (policy.scope === "package" && policy.environment !== "packaged-native")
+  ) {
+    invalid("comparison");
+  }
+
+  const reference = measure(baseline);
+  const current = measure(candidate);
+  const margins = new Map(policy.margins.map((row) => [metricKey(row.load, row.metric), row]));
+  const candidates = new Map(current.metrics.map((row) => [metricKey(row.load, row.name), row]));
+  if (
+    !reference.series.some((entry) => entry.load === "local") ||
+    !reference.series.some((entry) => entry.load === "synthetic") ||
+    margins.size !== policy.margins.length ||
+    margins.size !== reference.metrics.length ||
+    candidates.size !== reference.metrics.length
+  ) {
+    invalid("comparison");
+  }
+
+  const overruns: Overrun[] = [];
+  for (const row of reference.metrics) {
+    const key = metricKey(row.load, row.name);
+    const margin = margins.get(key);
+    const measured = candidates.get(key);
+    if (!margin || !measured || row.unit !== margin.unit || row.unit !== measured.unit) {
+      invalid("comparison");
+    }
+    const ceiling = row.p95 + margin.margin;
+    if (!Number.isFinite(ceiling)) invalid("comparison");
+    if (measured.p95 > ceiling) {
+      overruns.push({
+        metric: row.name,
+        workload: row.workload,
+        load: row.load,
+        statistic: "p95",
+        unit: row.unit,
+        observed: measured.p95,
+        ceiling,
+      });
+    }
+  }
+
+  return {
+    version: 1,
+    status: overruns.length === 0 ? "pass" : "overrun",
+    scope: policy.scope,
+    origin: reference.origin,
+    environment: reference.environment,
+    baselineRevision: reference.revision,
+    baselineDigest: reference.artifactDigest,
+    candidateRevision: current.revision,
+    candidateDigest: current.artifactDigest,
+    methodVersion: reference.methodVersion,
+    overruns,
+  };
 }
