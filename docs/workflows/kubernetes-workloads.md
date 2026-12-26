@@ -82,8 +82,10 @@ settings** returns to Settings and returns focus to the Diagnostics button.
 Every control is reachable by Tab, and the Pod table is the only scrolling region
 in the view; its header stays visible. The title and status bar stay in place
 while rows scroll. The watch control keeps focus when its action changes, and
-closing a session returns focus to the session controls. The status bar wraps
-to keep the applied namespace, running Talos target, and credential mode visible.
+closing a session returns focus to the session controls. The heading stays on
+one line and shortens long labels when space is tight. The status bar wraps to
+show the full applied context and namespace, running Talos target, and
+credential mode.
 The browser checks require at least 14 whole Pod rows at
 1280×800 and 6 at 720×480 without scrolling the window; the 1024×700 count is
 recorded but not gated.

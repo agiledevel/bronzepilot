@@ -77,11 +77,10 @@ shell is mounted, so popup content shares them, and removed on unmount.
   );
 
   const activeLabel = $derived(VIEWS.find((view) => view.id === activeView)?.label);
-  // The Workloads title names the applied context and namespace once a list is applied.
-  const viewTitle = $derived(
+  const workloadTitle = $derived(
     activeView === "workloads" && workloads.session !== null && workloads.appliedNamespace !== null
-      ? `${activeLabel} · ${workloads.session.context_label} · namespace ${workloads.appliedNamespace}`
-      : activeLabel,
+      ? { context: workloads.session.context_label, namespace: workloads.appliedNamespace }
+      : null,
   );
   const menus = $derived([
     {
@@ -195,7 +194,22 @@ shell is mounted, so popup content shares them, and removed on unmount.
       </nav>
 
       <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4">
-        <h1 class="mb-2 shrink-0 h4">{viewTitle}</h1>
+        {#if workloadTitle === null}
+          <h1 class="mb-2 shrink-0 h4">{activeLabel}</h1>
+        {:else}
+          <h1 class="mb-2 flex min-w-0 shrink-0 items-baseline gap-2 h4">
+            <span class="shrink-0">{activeLabel} ·</span>
+            <span class="min-w-0 truncate" title={workloadTitle.context}>
+              {workloadTitle.context}
+            </span>
+            <span
+              class="max-w-[50%] shrink-0 truncate"
+              title={`namespace ${workloadTitle.namespace}`}
+            >
+              · namespace {workloadTitle.namespace}
+            </span>
+          </h1>
+        {/if}
         {#if activeView === "home"}
           <ClustersView />
         {:else if activeView === "talos"}
