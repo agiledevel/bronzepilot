@@ -143,6 +143,9 @@ fn has_approved_direct_linux_pin(metadata: &serde_json::Value, package_name: &st
     matching.len() == 1
         && matching[0].get("req").and_then(serde_json::Value::as_str) == Some("=4.2.1")
         && matching[0]
+            .get("rename")
+            .is_some_and(serde_json::Value::is_null)
+        && matching[0]
             .get("target")
             .and_then(serde_json::Value::as_str)
             == Some("cfg(target_os = \"linux\")")
@@ -195,6 +198,17 @@ fn cargo_metadata_accepts_exact_linux_pin_with_trailing_comments() {
         "[target.'cfg(target_os = \"linux\")'.dependencies] # Linux dependencies\ndbus-secret-service = { version = \"=4.2.1\", default-features = false } # exact pin",
     );
     assert!(has_approved_direct_linux_pin(
+        &metadata,
+        "alias_scope_fixture"
+    ));
+}
+
+#[test]
+fn cargo_metadata_rejects_sole_renamed_linux_pin() {
+    let metadata = synthetic_metadata(
+        "[target.'cfg(target_os = \"linux\")'.dependencies]\nsecret_service = { package = \"dbus-secret-service\", version = \"=4.2.1\" }",
+    );
+    assert!(!has_approved_direct_linux_pin(
         &metadata,
         "alias_scope_fixture"
     ));
