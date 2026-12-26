@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { MockedFunction } from "vitest";
 import type { IpcTransport } from "../lib/ipc/transport";
+import { acquireKubernetesPodWatch } from "../lib/ipc/kubernetesPodWatchRegistry";
 import PilotApp from "./PilotApp.svelte";
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -345,6 +346,159 @@ describe("navigation and status bar", () => {
       expect(invoke).not.toHaveBeenCalledWith(command, expect.anything());
     }
     view.unmount();
+  });
+
+  it("does not resurrect a deleted live Pod when returning to Workloads", async () => {
+    const user = userEvent.setup();
+    const { invoke } = createTransport();
+    const original = invoke.getMockImplementation();
+    let handler: ((message: unknown) => void) | undefined;
+    let finish: ((value: unknown) => void) | undefined;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "open_kubernetes_pod_watch")
+        return { session_id: KUBERNETES_SESSION.session_id, subscription_id: "kube-watch-1" };
+      if (command === "acknowledge_kubernetes_pod_watch") return true;
+      if (command === "stop_kubernetes_pod_watch") {
+        finish?.("stopped");
+        return true;
+      }
+      return await original?.(command, args);
+    });
+    const transport: IpcTransport = {
+      invoke,
+      invokeChannel: async (_command, _args, callback) => {
+        handler = callback;
+        return await new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    };
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads");
+    await user.click(screen.getByRole("button", { name: "List Pods" }));
+    await screen.findByRole("row", { name: /api-0 Running ready/u });
+    await user.click(screen.getByRole("button", { name: "Start live watch" }));
+    await waitFor(() => expect(handler).toBeTypeOf("function"));
+    const send = async (
+      sequence: string,
+      change: string,
+      items: unknown[] = [],
+      uid: string | null = null,
+    ): Promise<void> => {
+      if (handler === undefined) throw new Error("watch channel did not open");
+      handler({
+        session_id: KUBERNETES_SESSION.session_id,
+        subscription_id: "kube-watch-1",
+        generation: "1",
+        sequence,
+        change,
+        items,
+        pod: null,
+        uid,
+        name: uid === null ? null : "api-0",
+      });
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "acknowledge_kubernetes_pod_watch",
+          expect.objectContaining({ sequence }),
+        ),
+      );
+    };
+    await send("1", "snapshot_begin");
+    await send("2", "snapshot_batch", KUBERNETES_PODS.items);
+    await send("3", "snapshot_complete");
+    await send("4", "delete", [], "uid-api-0");
+    await waitFor(() =>
+      expect(screen.queryByRole("row", { name: /api-0 Running ready/u })).not.toBeInTheDocument(),
+    );
+    await openView(user, "Home");
+    await openView(user, "Workloads");
+    await screen.findByText("Live Pod updates are current.");
+    await waitFor(() =>
+      expect(screen.queryByRole("row", { name: /api-0 Running ready/u })).not.toBeInTheDocument(),
+    );
+    expect(invoke).not.toHaveBeenCalledWith("stop_kubernetes_pod_watch", expect.anything());
+  });
+
+  it("retains ownership when a late watch stop fails after Enter applies a new namespace", async () => {
+    const user = userEvent.setup();
+    const { invoke } = createTransport();
+    const original = invoke.getMockImplementation();
+    let resolveOpen: ((value: unknown) => void) | undefined;
+    const finishStreams: ((value: unknown) => void)[] = [];
+    let opens = 0;
+    let failStop = true;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "list_kubernetes_pods")
+        return { ...KUBERNETES_PODS, namespace: args?.["namespace"], items: [] };
+      if (command === "open_kubernetes_pod_watch") {
+        opens += 1;
+        if (opens === 1)
+          return await new Promise((resolve) => {
+            resolveOpen = resolve;
+          });
+        return { session_id: KUBERNETES_SESSION.session_id, subscription_id: "kube-watch-2" };
+      }
+      if (command === "stop_kubernetes_pod_watch") {
+        if (failStop) throw new Error("synthetic stop failure");
+        for (const finish of finishStreams) finish("stopped");
+        return true;
+      }
+      return await original?.(command, args);
+    });
+    const transport: IpcTransport = {
+      invoke,
+      invokeChannel: async () =>
+        await new Promise((resolve) => {
+          finishStreams.push(resolve);
+        }),
+    };
+    const view = render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads{Enter}");
+    await screen.findByText("No Pods were found in this namespace.");
+    await user.click(screen.getByRole("button", { name: "Start live watch" }));
+    await waitFor(() => expect(resolveOpen).toBeTypeOf("function"));
+    await user.clear(namespace);
+    await user.type(namespace, "replacement{Enter}");
+    await waitFor(() => expect(statusBar()).toHaveTextContent("namespace replacement"));
+    resolveOpen?.({ session_id: KUBERNETES_SESSION.session_id, subscription_id: "kube-watch-1" });
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "stop_kubernetes_pod_watch",
+        expect.objectContaining({ subscriptionId: "kube-watch-1" }),
+      ),
+    );
+    const reacquire = acquireKubernetesPodWatch(
+      transport,
+      {
+        sessionId: KUBERNETES_SESSION.session_id,
+        namespace: "workloads",
+        labelSelector: null,
+        fieldSelector: null,
+      },
+      () => undefined,
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    const opensWhileOldActive = opens;
+    expect(statusBar()).toHaveTextContent("namespace replacement");
+    expect(statusBar()).not.toHaveTextContent("namespace workloads");
+    failStop = false;
+    finishStreams[0]?.("stopped");
+    const lease = await reacquire;
+    await lease.release();
+    view.unmount();
+    expect(opensWhileOldActive).toBe(1);
   });
 
   it("restores the initial namespace on Escape without listing", async () => {
