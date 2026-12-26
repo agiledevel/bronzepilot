@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Bronzepilot">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d3a66"/><stop offset="1" stop-color="#0a1428"/></linearGradient>
+    <linearGradient id="bronze" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6c67f"/><stop offset=".45" stop-color="#d08a43"/><stop offset="1" stop-color="#8f4f20"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe6b8"/><stop offset="1" stop-color="#cc823b"/></linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8fdcff"/><stop offset="1" stop-color="#1f7fe0"/></linearGradient>
+    <clipPath id="helmet"><path d="M512 208C684 208 796 322 796 484C796 596 780 690 750 786C738 826 712 850 672 862L580 888C566 850 560 800 560 744V600H464V744C464 800 458 850 444 888L352 862C312 850 286 826 274 786C244 690 228 596 228 484C228 322 340 208 512 208Z"/></clipPath>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="204" fill="url(#sky)"/>
+  <g transform="translate(512 512) scale(.92) translate(-512 -494)">
+    <path d="M139 361A392 392 0 0 1 196 250L274 307A296 296 0 0 0 230 391ZM207 236A392 392 0 0 1 300 152L352 233A296 296 0 0 0 282 296ZM315 143A392 392 0 0 1 432 98L452 192A296 296 0 0 0 363 226ZM450 95A392 392 0 0 1 574 95L559 190A296 296 0 0 0 465 190ZM592 98A392 392 0 0 1 709 143L661 226A296 296 0 0 0 572 192ZM724 152A392 392 0 0 1 817 236L742 296A296 296 0 0 0 672 233ZM828 250A392 392 0 0 1 885 361L794 391A296 296 0 0 0 750 307Z" fill="#f4f7fb"/>
+    <g clip-path="url(#helmet)"><rect x="200" y="180" width="624" height="740" fill="url(#bronze)"/><path d="M200 470H824V512H200Z" fill="#33200f"/></g><path d="M482 208H542L556 690Q512 722 468 690Z" fill="url(#rim)"/><g transform=""><path d="M300 470H476C482 540 458 588 398 588C330 588 296 540 300 470Z" fill="#33200f" stroke="#33200f" stroke-width="52" stroke-linejoin="round"/><path d="M300 470H476C482 540 458 588 398 588C330 588 296 540 300 470Z" fill="url(#lens)" stroke="url(#rim)" stroke-width="24" stroke-linejoin="round"/></g><g transform="translate(1024 0) scale(-1 1)"><path d="M300 470H476C482 540 458 588 398 588C330 588 296 540 300 470Z" fill="#33200f" stroke="#33200f" stroke-width="52" stroke-linejoin="round"/><path d="M300 470H476C482 540 458 588 398 588C330 588 296 540 300 470Z" fill="url(#lens)" stroke="url(#rim)" stroke-width="24" stroke-linejoin="round"/></g>
+  </g>
+</svg>
