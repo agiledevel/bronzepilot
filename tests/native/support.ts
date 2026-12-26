@@ -187,7 +187,7 @@ export async function clickButton(label: string): Promise<void> {
 }
 
 /**
- * Reloads the packaged document, then navigates to Home and closes any surface.
+ * Reloads the packaged document, opens Diagnostics and closes any surface.
  *
  * The intentional reload gives each native case a fresh JavaScript context and
  * DOM, so lazy-chunk, stylesheet and ownership observations cannot inherit a
@@ -196,31 +196,45 @@ export async function clickButton(label: string): Promise<void> {
  * reload the custom `tauri://` document in this service; a transient execute
  * error during the navigation is tolerated by the bounded wait below.
  */
-export async function openHome(): Promise<void> {
+export async function openDiagnostics(): Promise<void> {
   await browser.tauri.execute(() => {
+    Reflect.set(globalThis, "__bronzepilotNativeReloadPending", true);
     location.reload();
   });
   await browser.waitUntil(
     async () => {
       try {
-        const snapshot = await readSnapshot();
-        return snapshot.terminalRuntime.length > 0 && snapshot.chartRuntime.length > 0;
+        return await browser.tauri.execute(
+          () =>
+            Reflect.get(globalThis, "__bronzepilotNativeReloadPending") !== true &&
+            document.querySelector("nav button") !== null,
+        );
       } catch {
         // The execution context can be replaced while the document reloads.
         return false;
       }
     },
-    { timeout: 20_000, timeoutMsg: "The reloaded application did not render Home." },
+    { timeout: 20_000, timeoutMsg: "The reloaded application did not render its shell." },
   );
   await browser.tauri.execute(() => {
-    const home = [...document.querySelectorAll<HTMLButtonElement>("nav button")].find(
-      (button) => button.textContent?.trim() === "Home",
+    const settings = [...document.querySelectorAll<HTMLButtonElement>("nav button")].find(
+      (button) => button.textContent?.trim() === "Settings",
     );
-    home?.click();
+    settings?.click();
   });
+  await browser.waitUntil(
+    async () =>
+      await browser.tauri.execute(() =>
+        [...document.querySelectorAll<HTMLButtonElement>("button")].some(
+          (button) => button.textContent?.trim() === "Diagnostics",
+        ),
+      ),
+    { timeout: 20_000, timeoutMsg: "Settings did not expose Diagnostics." },
+  );
+  await clickButton("Diagnostics");
   const loaded = await waitFor(
     (snapshot) => snapshot.terminalRuntime.length > 0 && snapshot.chartRuntime.length > 0,
-    "The application did not render Home.",
+    "The application did not render Diagnostics.",
   );
   if (loaded.terminalSurface) {
     await clickButton("Close terminal surface");

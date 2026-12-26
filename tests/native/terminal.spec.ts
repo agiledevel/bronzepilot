@@ -10,7 +10,7 @@ import {
   expectCspDenial,
   expectLocalResources,
   installOfflineProbe,
-  openHome,
+  openDiagnostics,
   readNetworkAttempts,
   readSnapshot,
   waitFor,
@@ -31,7 +31,7 @@ function emulatorRows(snapshotText: string): number {
 
 describe("native synthetic terminal under the packaged CSP", () => {
   it("loads lazily, renders bounded output, and enforces both ceilings", async () => {
-    await openHome();
+    await openDiagnostics();
     const before = await readSnapshot();
     expectBaseline(before.terminalRuntime);
     assert.equal(before.terminalSurface, false);
@@ -41,7 +41,7 @@ describe("native synthetic terminal under the packaged CSP", () => {
     assert.equal(
       before.stylesheets.some((url) => /TerminalSurface.*\.css/u.test(url)),
       false,
-      "Home loaded the terminal stylesheet before first use.",
+      "Diagnostics loaded the terminal stylesheet before first use.",
     );
 
     await clickButton("Open terminal");
@@ -113,7 +113,7 @@ describe("native synthetic terminal under the packaged CSP", () => {
   });
 
   it("rejects a control, clears, recovers, follows appearance and resize, and cleans up", async () => {
-    await openHome();
+    await openDiagnostics();
     await clickButton("Open terminal");
     await waitFor(
       (snapshot) => snapshot.terminalEmulator.includes("newest row: synthetic-preview completed"),
@@ -192,7 +192,7 @@ describe("native synthetic terminal under the packaged CSP", () => {
   });
 
   it("renders offline from application assets and blocks unauthorized scripts", async () => {
-    await openHome();
+    await openDiagnostics();
     await installOfflineProbe();
     await clickButton("Open terminal");
     const opened = await waitFor(

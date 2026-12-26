@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
 
 import { browser } from "@wdio/globals";
 import { describe, it } from "mocha";
@@ -264,11 +265,19 @@ describe("native X11 specialized-view keyboard and rendered acceptance", () => {
       "Explicitly identify the private display before sending native input.",
     );
     const shotsDirectory = process.env["BRONZEPILOT_NATIVE_X11_SHOTS"];
+    assert.ok(shotsDirectory !== undefined, "Name an existing issue scratch screenshot directory.");
+    const scratchRoot = realpathSync(join(homedir(), ".cache/bronzepilot-scratch/12"));
+    const resolvedShots = realpathSync(shotsDirectory);
+    const insideScratch = relative(scratchRoot, resolvedShots);
     assert.ok(
-      shotsDirectory !== undefined && shotsDirectory.startsWith("/tmp/"),
-      "Name an owned /tmp screenshot directory.",
+      insideScratch !== "" && !insideScratch.startsWith("..") && !isAbsolute(insideScratch),
+      "Screenshot directory must be inside issue scratch.",
     );
-    mkdirSync(shotsDirectory, { recursive: true });
+    const shotsStat = statSync(resolvedShots);
+    assert.ok(
+      shotsStat.isDirectory() && shotsStat.uid === process.getuid?.(),
+      "Screenshot directory must be owned by the current user.",
+    );
 
     await browser.tauri.switchWindow("main");
     const windows = x11(["search", "--onlyvisible", "--name", "^Bronzepilot$"]).split("\n");
@@ -296,6 +305,10 @@ describe("native X11 specialized-view keyboard and rendered acceptance", () => {
     });
 
     try {
+      await tabToLabel("Settings", false);
+      x11(["key", "--clearmodifiers", "Return"]);
+      await tabToLabel("Diagnostics", false);
+      x11(["key", "--clearmodifiers", "Return"]);
       // Terminal: trusted Tab to the opener, open it, and observe focus inside.
       const tabsToTerminal = await tabToLabel("Open terminal", false);
       x11(["key", "--clearmodifiers", "Return"]);
@@ -339,7 +352,7 @@ describe("native X11 specialized-view keyboard and rendered acceptance", () => {
         { timeout: 5_000, timeoutMsg: "Trusted End did not return the terminal to the bottom." },
       );
 
-      const terminalShot = join(shotsDirectory, "terminal.png");
+      const terminalShot = join(resolvedShots, "terminal.png");
       const terminalShotEvidence = captureWindow(main, terminalShot);
       assert.match(terminalShotEvidence, /^\d+x\d+ sha256=[0-9a-f]{64}$/u);
       assert.match(rendered.emulator, /synthetic-preview completed|line 012000/u);
@@ -384,7 +397,7 @@ describe("native X11 specialized-view keyboard and rendered acceptance", () => {
         timeoutMsg: "Trusted Return did not expand the numeric summary.",
       });
 
-      const chartShot = join(shotsDirectory, "chart.png");
+      const chartShot = join(resolvedShots, "chart.png");
       const chartShotEvidence = captureWindow(main, chartShot);
       assert.match(chartShotEvidence, /^\d+x\d+ sha256=[0-9a-f]{64}$/u);
 

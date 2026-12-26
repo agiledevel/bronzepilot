@@ -83,7 +83,7 @@ describe("Kubernetes context summary", () => {
     expect(kubernetesContextSummary({ session: null, namespace: "default" })).toBe("no session");
   });
 
-  it("names the Kubernetes context, session, and namespace", () => {
+  it("names the Kubernetes context and namespace without exposing the session ID", () => {
     expect(
       kubernetesContextSummary({
         session: {
@@ -93,6 +93,6 @@ describe("Kubernetes context summary", () => {
         },
         namespace: " workloads ",
       }),
-    ).toBe("synthetic-kubernetes · kube-session-7 · namespace workloads");
+    ).toBe("synthetic-kubernetes · namespace workloads");
   });
 });

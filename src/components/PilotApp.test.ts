@@ -222,6 +222,232 @@ describe("appearance menu", () => {
 });
 
 describe("navigation and status bar", () => {
+  it("shows an open context without claiming the initial draft was applied", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    expect(statusBar()).toHaveTextContent("synthetic-kubernetes");
+    expect(statusBar()).not.toHaveTextContent("namespace default");
+    expect(statusBar()).not.toHaveTextContent("kube-session-7");
+    expect(invoke).not.toHaveBeenCalledWith("list_kubernetes_pods", expect.anything());
+    await openView(user, "Home");
+    expect(statusBar()).toHaveTextContent("synthetic-kubernetes");
+    expect(statusBar()).not.toHaveTextContent("namespace default");
+  });
+  it("keeps the applied namespace while editing", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads");
+    await user.click(screen.getByRole("button", { name: "List Pods" }));
+    await screen.findByRole("row", { name: /api-0 Running ready/u });
+    invoke.mockClear();
+    await user.clear(namespace);
+    await user.type(namespace, "other");
+    expect(statusBar()).toHaveTextContent("namespace workloads");
+    expect(screen.getByRole("heading", { name: /workloads/u })).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalledWith("list_kubernetes_pods", expect.anything());
+  });
+
+  it("keeps live rows and identity together when the namespace draft changes", async () => {
+    const user = userEvent.setup();
+    const { invoke } = createTransport();
+    const original = invoke.getMockImplementation();
+    let handler: ((message: unknown) => void) | undefined;
+    let finish: ((value: unknown) => void) | undefined;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "open_kubernetes_pod_watch")
+        return { session_id: KUBERNETES_SESSION.session_id, subscription_id: "kube-watch-1" };
+      if (command === "acknowledge_kubernetes_pod_watch") return true;
+      if (command === "stop_kubernetes_pod_watch") {
+        finish?.("stopped");
+        return true;
+      }
+      return await original?.(command, args);
+    });
+    const transport: IpcTransport = {
+      invoke,
+      invokeChannel: async (_command, _args, onMessage) => {
+        handler = onMessage;
+        return await new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    };
+    const view = render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads");
+    await user.click(screen.getByRole("button", { name: "List Pods" }));
+    await screen.findByRole("row", { name: /api-0 Running ready/u });
+    await user.click(screen.getByRole("button", { name: "Start live watch" }));
+    await waitFor(() => expect(handler).toBeTypeOf("function"));
+    const send = async (
+      sequence: string,
+      change: string,
+      items: unknown[],
+      pod: unknown = null,
+    ): Promise<void> => {
+      if (handler === undefined) throw new Error("watch channel did not open");
+      handler({
+        session_id: KUBERNETES_SESSION.session_id,
+        subscription_id: "kube-watch-1",
+        generation: "1",
+        sequence,
+        change,
+        items,
+        pod,
+        uid: null,
+        name: null,
+      });
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "acknowledge_kubernetes_pod_watch",
+          expect.objectContaining({ sequence }),
+        ),
+      );
+    };
+    await send("1", "snapshot_begin", []);
+    await send("2", "snapshot_batch", KUBERNETES_PODS.items);
+    await send("3", "snapshot_complete", []);
+    await screen.findByText("Live Pod updates are current.");
+    invoke.mockClear();
+    await user.clear(namespace);
+    await user.type(namespace, "draft-only");
+    await send("4", "upsert", [], {
+      ...KUBERNETES_PODS.items[0],
+      name: "updated-api",
+      uid: "uid-updated",
+      resource_version: "rv-43",
+    });
+    expect(
+      await screen.findByRole("row", { name: /updated-api Running ready/u }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Live Pod updates are current.")).toBeInTheDocument();
+    expect(statusBar()).toHaveTextContent("namespace workloads");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("workloads");
+    for (const command of [
+      "list_kubernetes_pods",
+      "open_kubernetes_pod_watch",
+      "stop_kubernetes_pod_watch",
+    ]) {
+      expect(invoke).not.toHaveBeenCalledWith(command, expect.anything());
+    }
+    view.unmount();
+  });
+
+  it("restores the initial namespace on Escape without listing", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "other{Escape}");
+    expect(namespace).toHaveValue("default");
+    expect(namespace).toHaveFocus();
+    expect(invoke).not.toHaveBeenCalledWith("list_kubernetes_pods", expect.anything());
+  });
+
+  it("restores the submitted fields on Escape without issuing another list", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    const label = screen.getByRole("textbox", { name: "Label selector (optional)" });
+    const field = screen.getByRole("textbox", { name: "Field selector (optional)" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads");
+    await user.type(label, "app=api");
+    await user.type(field, "status.phase=Running");
+    await user.click(screen.getByRole("button", { name: "List Pods" }));
+    await screen.findByRole("row", { name: /api-0 Running ready/u });
+    invoke.mockClear();
+    await user.clear(namespace);
+    await user.type(namespace, "other");
+    await user.clear(label);
+    await user.type(label, "app=other");
+    await user.clear(field);
+    await user.type(field, "metadata.name=other{Escape}");
+    expect(namespace).toHaveValue("workloads");
+    expect(label).toHaveValue("app=api");
+    expect(field).toHaveValue("status.phase=Running");
+    expect(field).toHaveFocus();
+    expect(invoke).not.toHaveBeenCalledWith("list_kubernetes_pods", expect.anything());
+  });
+
+  it.each(["Namespace", "Label selector (optional)", "Field selector (optional)"])(
+    "submits the draft once with Enter in %s",
+    async (field) => {
+      const user = userEvent.setup();
+      const { transport, invoke } = createTransport();
+      render(PilotApp, { props: { transport } });
+      await openView(user, "Workloads");
+      await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+      await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+      const namespace = screen.getByRole("textbox", { name: "Namespace" });
+      await user.clear(namespace);
+      await user.type(namespace, " workloads ");
+      await user.click(screen.getByRole("textbox", { name: field }));
+      await user.keyboard("{Enter}");
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith("list_kubernetes_pods", {
+          sessionId: KUBERNETES_SESSION.session_id,
+          namespace: "workloads",
+          labelSelector: null,
+          fieldSelector: null,
+        }),
+      );
+      expect(
+        invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("refreshes the same applied query when the list button is pressed again", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, " workloads ");
+    const list = screen.getByRole("button", { name: "List Pods" });
+    await user.click(list);
+    await screen.findByRole("row", { name: /api-0 Running ready/u });
+    await user.click(list);
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
+      ).toHaveLength(2),
+    );
+    const calls = invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods");
+    expect(calls[0]?.[1]).toEqual(calls[1]?.[1]);
+    expect(calls[0]?.[1]).toEqual({
+      sessionId: KUBERNETES_SESSION.session_id,
+      namespace: "workloads",
+      labelSelector: null,
+      fieldSelector: null,
+    });
+  });
   it("opens on Home and shows one view at a time", async () => {
     const user = userEvent.setup();
     render(PilotApp, { props: { transport: createTransport().transport } });
@@ -318,9 +544,17 @@ describe("navigation and status bar", () => {
     await openView(user, "Workloads");
 
     await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
-    await screen.findByRole("option", { name: /synthetic-kubernetes/u });
+    await screen.findByRole("combobox", { name: "Saved Kubernetes context" });
     await user.click(screen.getByRole("button", { name: "Open Kubernetes session" }));
-    expect(await screen.findByText("(kube-session-7)")).toBeInTheDocument();
+    expect(await screen.findByText("synthetic-kubernetes")).toBeInTheDocument();
+    expect(screen.queryAllByText(/kube-session-7/u)).toHaveLength(0);
+    expect(
+      [...document.querySelectorAll("[title], [aria-label]")].some((element) =>
+        [element.getAttribute("title"), element.getAttribute("aria-label")].some((value) =>
+          value?.includes("kube-session-7"),
+        ),
+      ),
+    ).toBe(false);
 
     const namespace = screen.getByRole("textbox", { name: "Namespace" });
     await user.clear(namespace);
@@ -339,9 +573,7 @@ describe("navigation and status bar", () => {
       labelSelector: "app=web",
       fieldSelector: "status.phase=Running",
     });
-    expect(statusBar()).toHaveTextContent(
-      "Kubernetes: synthetic-kubernetes · kube-session-7 · namespace workloads",
-    );
+    expect(statusBar()).toHaveTextContent("Kubernetes: synthetic-kubernetes · namespace workloads");
   });
 
   it("distinguishes unauthorized and forbidden Pod list results", async () => {
@@ -360,9 +592,7 @@ describe("navigation and status bar", () => {
       message: "The Kubernetes API server rejected the credential.",
     });
     await user.click(screen.getByRole("button", { name: "List Pods" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Unauthorized: The Kubernetes API server rejected the credential.",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/rejected.*credential/iu);
 
     invoke.mockRejectedValueOnce({
       code: "KUBERNETES_FORBIDDEN",
@@ -372,9 +602,40 @@ describe("navigation and status bar", () => {
       message: "The Kubernetes API server denied the request for this credential.",
     });
     await user.click(screen.getByRole("button", { name: "List Pods" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Forbidden: The Kubernetes API server denied the request for this credential.",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/denied|forbidden|lacks/iu);
+  });
+
+  it("keeps a forbidden error tied to the applied context and offers a next step", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads");
+    invoke.mockRejectedValueOnce({
+      code: "KUBERNETES_FORBIDDEN",
+      action: "list_kubernetes_pods",
+      target: null,
+      retryable: false,
+      message: "The Kubernetes API server denied the request for this credential.",
+    });
+    await user.click(screen.getByRole("button", { name: "List Pods" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/synthetic-kubernetes/u);
+    expect(alert).toHaveTextContent(/workloads/u);
+    expect(alert).toHaveTextContent(/pod/iu);
+    expect(alert).toHaveTextContent(/namespace|credential/iu);
+    expect(alert).toHaveTextContent(/another|different|choose|try/iu);
+    await user.clear(namespace);
+    await user.type(namespace, "draft-only");
+    expect(alert).not.toHaveTextContent("draft-only");
+    expect(alert).not.toHaveTextContent("kube-session-7");
+    expect(
+      invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
+    ).toHaveLength(1);
   });
 
   it("renders empty and unsupported Pod list outcomes as separate states", async () => {
@@ -409,9 +670,31 @@ describe("navigation and status bar", () => {
     returnEmpty = false;
     returnUnsupported = true;
     await user.click(screen.getByRole("button", { name: "List Pods" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Pod API unsupported: This Kubernetes API server does not provide the Pod list API.",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/unsupported|does not provide/iu);
+  });
+
+  it("marks an incomplete Pod result as partial and prevents starting a watch", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    const original = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "list_kubernetes_pods")
+        return {
+          ...KUBERNETES_PODS,
+          namespace: "default",
+          complete: false,
+          items: KUBERNETES_PODS.items.map((pod) => ({ ...pod, namespace: "default" })),
+        };
+      return await original?.(command, args);
+    });
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    await user.click(screen.getByRole("button", { name: "List Pods" }));
+    expect(await screen.findByText(/partial/iu)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start live watch" })).toBeDisabled();
+    expect(invoke).not.toHaveBeenCalledWith("open_kubernetes_pod_watch", expect.anything());
   });
 
   it("does not display a late response after a Kubernetes session is replaced", async () => {
@@ -484,10 +767,8 @@ describe("navigation and status bar", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "Close Kubernetes session" }));
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Saved Kubernetes context" }),
-      "kubecred-BBBBBBBBBBBBBBBBBBBBBB",
-    );
+    await user.click(screen.getByRole("combobox", { name: "Saved Kubernetes context" }));
+    await user.click(await screen.findByText(/second-context/u, { selector: "[role='option']" }));
     await user.click(screen.getByRole("button", { name: "Open Kubernetes session" }));
     await user.click(screen.getByRole("button", { name: "List Pods" }));
     expect(await screen.findByText("second-session-pod")).toBeInTheDocument();
@@ -509,7 +790,8 @@ describe("navigation and status bar", () => {
     await waitFor(() => {
       expect(screen.queryByText("late-first-session-pod")).not.toBeInTheDocument();
       expect(screen.getByText("second-session-pod")).toBeInTheDocument();
-      expect(statusBar()).toHaveTextContent("second-context · kube-session-2 · namespace default");
+      expect(statusBar()).toHaveTextContent("second-context");
+      expect(statusBar()).not.toHaveTextContent("kube-session-2");
     });
   });
 

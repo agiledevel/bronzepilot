@@ -1,4 +1,14 @@
 import { expect, test as base } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+/** Opens the synthetic tools through their Settings entry point. */
+export async function openDiagnostics(page: Page): Promise<void> {
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("button", { name: "Settings" })
+    .click();
+  await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
+}
 
 const RELOAD_SIGNAL = "browser-evidence: document reloaded";
 

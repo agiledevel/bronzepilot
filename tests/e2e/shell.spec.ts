@@ -18,6 +18,37 @@ async function expectNoAccessibilityViolations(page: Page): Promise<void> {
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 }
 
+test("Home does not mount diagnostic tools", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  for (const name of ["Open YAML editor", "Open terminal", "Open chart"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
+  expect(
+    requests.some((url) =>
+      /YamlEditorSurface|monaco|TerminalSurface|xterm|ChartSurface|uplot/iu.test(url),
+    ),
+  ).toBe(false);
+});
+
+test("Settings provides access to the diagnostic tools", async ({ page }) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("button", { name: "Settings" })
+    .click();
+  await expect(page.getByRole("heading", { name: "Credentials" })).toBeVisible();
+  await page.getByRole("button", { name: "Diagnostics", exact: true }).click();
+  for (const name of ["Open YAML editor", "Open terminal", "Open chart"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: /back/i }).click();
+  await expect(page.getByRole("heading", { name: "Credentials" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Diagnostics", exact: true })).toBeFocused();
+});
+
 test("the browser shell stays accessible and fails closed without native transport", async ({
   page,
 }) => {
@@ -64,7 +95,7 @@ test("the browser shell stays accessible and fails closed without native transpo
 
   await navigation.getByRole("button", { name: "Workloads" }).click();
   await expect(page.getByRole("button", { name: "Load saved contexts" })).toBeDisabled();
-  await expect(page.getByRole("heading", { name: "Kubernetes workloads" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Workloads" })).toBeVisible();
   await expectNoAccessibilityViolations(page);
 
   await navigation.getByRole("button", { name: "Settings" }).click();

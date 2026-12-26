@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { test } from "./browser";
+import { openDiagnostics, test } from "./browser";
 
 /**
  * Required browser gate's source-level ownership and model-bounds probes. Vite
@@ -66,6 +66,7 @@ test("recovered editor and diff sessions release rejected initial options", asyn
     Reflect.deleteProperty(globalThis, "__s1RetainedSessions");
     Reflect.deleteProperty(globalThis, "__s1SourceOptions");
   });
+  await openDiagnostics(page);
   await expect(page.locator("[data-editor-runtime]")).toHaveText(
     "Workers: 0 · Models: 0 · Listeners: 0",
   );
@@ -191,6 +192,7 @@ test("editor and both diff sides reject newline expansion before creating or rep
   expect(new TextEncoder().encode(observed.expectedModel).byteLength).toBe(65_536);
   for (const message of observed.replaced.errors) expect(message).toContain("editor limit");
   expect(observed.replaced.values).toEqual(observed.accepted.values);
+  await openDiagnostics(page);
   await expect(page.locator("[data-editor-runtime]")).toHaveText(
     "Workers: 0 · Models: 0 · Listeners: 0",
   );
