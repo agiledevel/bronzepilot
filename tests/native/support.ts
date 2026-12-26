@@ -274,6 +274,19 @@ export function expectBaseline(runtime: string): void {
 }
 
 /**
+ * Host that serves Tauri's IPC protocol where the WebView cannot use a custom
+ * scheme. Windows WebView2 maps `ipc://` to `http://ipc.localhost`, which the
+ * application's `connect-src` allows and which never leaves the process.
+ */
+const NATIVE_IPC_HOST = "ipc.localhost";
+
+/** Tells an application IPC request apart from an asset or network request. */
+export function isNativeIpcUrl(resource: string, base: string): boolean {
+  const parsed = new URL(resource, base);
+  return parsed.protocol === "http:" && parsed.host === NATIVE_IPC_HOST;
+}
+
+/**
  * Asserts that every observable asset came from the application origin.
  *
  * WebKitGTK exposes no Resource Timing entries, so the injected stylesheet and
@@ -284,7 +297,8 @@ export function expectLocalResources(snapshot: AppSnapshot): void {
   // The packaged app is served from a custom `tauri://` scheme, whose URL
   // `.origin` is the string "null"; compare protocol and host explicitly.
   const base = new URL(snapshot.origin);
-  for (const resource of [...snapshot.resources, ...snapshot.stylesheets, ...snapshot.scripts]) {
+  const requests = snapshot.resources.filter((url) => !isNativeIpcUrl(url, snapshot.origin));
+  for (const resource of [...requests, ...snapshot.stylesheets, ...snapshot.scripts]) {
     assert.equal(resource.startsWith("blob:"), false, `Unexpected blob asset: ${resource}`);
     const parsed = new URL(resource, snapshot.origin);
     assert.equal(
@@ -323,7 +337,8 @@ export async function installOfflineProbe(): Promise<string> {
     globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const parsed = new URL(url, location.href);
-      if (parsed.origin === location.origin) {
+      // The second origin is Tauri's IPC endpoint on Windows; see isNativeIpcUrl.
+      if (parsed.origin === location.origin || parsed.origin === "http://ipc.localhost") {
         return originalFetch(input, init);
       }
       if (attempts.length < 32) {

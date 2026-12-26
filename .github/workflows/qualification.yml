@@ -41,7 +41,7 @@ jobs:
           REQUESTED_REVISION: ${{ inputs.revision }}
         run: |
           set -euo pipefail
-          if ! printf '%s' "$REQUESTED_REVISION" | grep -Eqx '[0-9a-f]{40}'; then
+          if [[ ! "$REQUESTED_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
             echo "revision must be a full lowercase 40-character commit SHA" >&2
             exit 1
           fi
@@ -56,10 +56,10 @@ jobs:
         env:
           REQUESTED_REVISION: ${{ inputs.revision }}
         run: git checkout --detach "$REQUESTED_REVISION"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - run: rustup toolchain install 1.99.1 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - id: metadata
         run: node scripts/release-metadata.ts
         env:

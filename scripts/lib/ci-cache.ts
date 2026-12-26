@@ -70,7 +70,7 @@ export function activeRunRefs(payload: unknown, maintenanceRunId: number | undef
 
 /**
  * Bounds Cargo cache growth to two recent entries per family/runner/ref.
- * Legacy entries are dropped only after a v2 entry for that runner/ref exists.
+ * An older key version is dropped once a newer one exists for that group.
  * Explicitly retired probe refs may be removed; active refs are always exempt.
  * Unrecognised cache namespaces are not touched.
  */
@@ -80,7 +80,7 @@ export function cachesToDelete(
   retiredRefs: ReadonlySet<string>,
 ): CiCache[] {
   const removals: CiCache[] = [];
-  const groups = new Map<string, CiCache[]>();
+  const groups = new Map<string, { version: number; cache: CiCache }[]>();
   for (const cache of caches) {
     if (activeRefs.has(cache.ref)) {
       continue;
@@ -90,7 +90,7 @@ export function cachesToDelete(
       continue;
     }
     const match =
-      /^(cargo|native)-v([12])-(ubuntu-22\.04|macos-15-intel|macos-15|windows-2022)-/u.exec(
+      /^(rust|package)-v(\d+)-(ubuntu-22\.04|macos-15-intel|macos-15|windows-2022)-/u.exec(
         cache.key,
       );
     if (match === null) {
@@ -98,27 +98,20 @@ export function cachesToDelete(
     }
     const [, family, version, runner] = match;
     const group = `${cache.ref}:${family}:${runner}`;
-    if (version === "1") {
-      if (
-        caches.some(
-          (candidate) =>
-            candidate.ref === cache.ref &&
-            candidate.key.startsWith(`${family ?? ""}-v2-${runner ?? ""}-`),
-        )
-      ) {
-        removals.push(cache);
-      }
-      continue;
-    }
     const entries = groups.get(group) ?? [];
-    entries.push(cache);
+    entries.push({ version: Number(version), cache });
     groups.set(group, entries);
   }
   for (const entries of groups.values()) {
-    entries.sort(
-      (a, b) => Date.parse(b.lastAccessedAt) - Date.parse(a.lastAccessedAt) || b.id - a.id,
+    const newest = Math.max(...entries.map((entry) => entry.version));
+    const current = entries
+      .filter((entry) => entry.version === newest)
+      .map((entry) => entry.cache)
+      .sort((a, b) => Date.parse(b.lastAccessedAt) - Date.parse(a.lastAccessedAt) || b.id - a.id);
+    removals.push(
+      ...entries.filter((entry) => entry.version !== newest).map((entry) => entry.cache),
+      ...current.slice(2),
     );
-    removals.push(...entries.slice(2));
   }
   return removals;
 }

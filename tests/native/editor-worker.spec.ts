@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { browser } from "@wdio/globals";
 import { describe, it } from "mocha";
 
+import { isNativeIpcUrl } from "./support";
+
 /*
  * These specs run against the Tauri release executable built by
  * `pnpm test:native`: its embedded production assets use `src-tauri/tauri.conf.json`'s
@@ -327,7 +329,8 @@ describe("native offline YAML editor under the packaged CSP", () => {
         const url =
           typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         const parsed = new URL(url, location.href);
-        if (parsed.origin === location.origin) {
+        // The second origin is Tauri's IPC endpoint on Windows; see isNativeIpcUrl.
+        if (parsed.origin === location.origin || parsed.origin === "http://ipc.localhost") {
           return originalFetch(input, init);
         }
         attempts.push(`fetch:${url}`);
@@ -364,6 +367,9 @@ describe("native offline YAML editor under the packaged CSP", () => {
     assert.doesNotMatch(opened.workerAssets, /blob:/u);
     for (const resource of opened.resources) {
       assert.equal(resource.startsWith("blob:"), false, `Unexpected blob asset: ${resource}`);
+      if (isNativeIpcUrl(resource, String(origin))) {
+        continue;
+      }
       assert.equal(
         new URL(resource, String(origin)).origin,
         origin,
