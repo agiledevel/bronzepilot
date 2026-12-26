@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
-import { test } from "./browser";
+import { openDiagnostics, test } from "./browser";
 import type { Locator, Page } from "@playwright/test";
 
 // Monaco and its workers take materially longer to settle on the two-worker
@@ -86,6 +86,7 @@ test("the editor and its worker load lazily and produce a real diagnostic", asyn
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
+  await openDiagnostics(page);
 
   const runtime = page.locator("[data-editor-runtime]");
   const toggle = page.getByRole("button", { name: "Open YAML editor" });
@@ -132,6 +133,7 @@ test("the editor surface stays accessible in both themes and densities at all si
 }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   const root = page.locator("html");
   const statusBar = page.getByRole("contentinfo", { name: "Status bar" });
   const runtime = page.locator("[data-editor-runtime]");
@@ -180,6 +182,7 @@ test("the editor surface stays accessible in both themes and densities at all si
 test("keyboard activation focuses the editor and close restores focus", async ({ page }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   const toggle = page.getByRole("button", { name: "Open YAML editor" });
   await toggle.focus();
   await page.keyboard.press("Enter");
@@ -201,6 +204,7 @@ test("a rejected appearance save keeps the visible and stored state consistent",
 }) => {
   await scriptNativeResponses(page, true);
   await page.goto("/");
+  await openDiagnostics(page);
   const root = page.locator("html");
   await expect(page.getByRole("contentinfo", { name: "Status bar" })).toContainText(
     "Credentials: vault unavailable",
@@ -237,6 +241,7 @@ test("the editor works with external requests unavailable and makes no remote re
     await route.abort("internetdisconnected");
   });
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open YAML editor" }).click();
   await expect(page.getByText(/YAML diagnostic:/u)).toBeVisible({ timeout: 45_000 });
   await page.getByRole("button", { name: "Apply correction" }).click();
@@ -255,6 +260,7 @@ test("a cancelled lazy import leaves no surface or owned resources", async ({ pa
     await route.continue();
   });
   await page.goto("/");
+  await openDiagnostics(page);
   const runtime = page.locator("[data-editor-runtime]");
   await page.getByRole("button", { name: "Open YAML editor" }).click();
   await expect(page.getByText(/Loading the offline editor/u)).toBeVisible();
@@ -269,6 +275,7 @@ test("a cancelled lazy import leaves no surface or owned resources", async ({ pa
 test("the browser CSP meta blocks inline and unauthorized scripts", async ({ page }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   const result = await page.evaluate(
     async (): Promise<{
       inlineRan: boolean;
@@ -313,6 +320,7 @@ test("an oversized replacement is rejected visibly and keeps the accepted docume
 }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   const runtime = page.locator("[data-editor-runtime]");
   const alert = page.locator("[data-yaml-editor] [role='alert']");
   await page.getByRole("button", { name: "Open YAML editor" }).click();
@@ -342,6 +350,7 @@ test("an oversized initial draft creates no editor model and recovers from a bou
 }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   const runtime = page.locator("[data-editor-runtime]");
   await page.getByRole("button", { name: "Open with oversized draft" }).click();
   await expect(page.getByRole("heading", { name: "Synthetic YAML editor" })).toBeVisible({
@@ -367,6 +376,7 @@ test("an oversized initial draft creates no editor model and recovers from a bou
 test("an oversized paste is rejected and the editor stays usable", async ({ page }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open YAML editor" }).click();
   await expect(page.getByText(/YAML diagnostic:/u)).toBeVisible({ timeout: 45_000 });
   const alert = page.locator("[data-yaml-editor] [role='alert']");
@@ -414,6 +424,7 @@ test("an oversized paste is rejected and the editor stays usable", async ({ page
 test("a rejected replacement preserves user edits through close and reopen", async ({ page }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open YAML editor", exact: true }).click();
   await expect(page.getByText(/YAML diagnostic:/u)).toBeVisible({ timeout: 45_000 });
   await page.getByRole("button", { name: "Apply correction" }).click();
@@ -450,6 +461,7 @@ test("navigating away disposes an open editor and a return starts from baseline"
 }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   const navigation = page.getByRole("navigation", { name: "Primary" });
   const runtime = page.locator("[data-editor-runtime]");
 
@@ -457,9 +469,9 @@ test("navigating away disposes an open editor and a return starts from baseline"
   await expect(page.getByText(/YAML diagnostic:/u)).toBeVisible({ timeout: 45_000 });
   await expect(runtime).not.toHaveText("Workers: 0 · Models: 0 · Listeners: 0");
 
-  await navigation.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   await navigation.getByRole("button", { name: "Home" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
+  await openDiagnostics(page);
   await expect(page.getByRole("heading", { name: "Synthetic YAML editor" })).toHaveCount(0);
   await expect(runtime).toHaveText("Workers: 0 · Models: 0 · Listeners: 0", { timeout: 10_000 });
   await expect(page.locator("[data-editor-chunk]")).toContainText("Editor chunk: loaded");

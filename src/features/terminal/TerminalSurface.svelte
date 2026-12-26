@@ -3,7 +3,7 @@
 The lazily loaded synthetic terminal surface.
 
 This component and its xterm.js imports are never part of the initial shell
-chunk: Home imports it only after the user opens the terminal. The host element
+chunk: the Diagnostics page imports it only after the user opens the terminal. The host element
 is owned by the terminal attachment, which admits replacement snapshots,
 replays them under a bounded write/backpressure contract, follows the shell
 appearance, and releases the emulator and every observer on unmount. The

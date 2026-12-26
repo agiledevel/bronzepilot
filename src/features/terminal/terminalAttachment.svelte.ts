@@ -26,7 +26,7 @@ import type { TerminalSurfaceState } from "./terminalSurfaceState.svelte";
  * Everything expensive lives here and therefore in the lazily imported surface
  * chunk: the xterm.js terminal, the fit addon, the replay session, the resize
  * and appearance observers, and the single pending frame and deadline. Opening
- * Home imports none of it. The attachment admits each replacement snapshot
+ * The Diagnostics page imports none of it. The attachment admits each replacement snapshot
  * synchronously before the replay session sees it, resets and replays admitted
  * data so evicted output cannot survive in the emulator, and releases every
  * resource on close, including after a failed initialization.

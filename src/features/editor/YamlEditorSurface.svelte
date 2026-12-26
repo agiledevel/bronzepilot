@@ -3,7 +3,7 @@
 The lazily loaded feasibility surface for the offline YAML editor and diff.
 
 This component and its Monaco imports are never part of the initial shell chunk:
-Home imports it only after the user asks for the editor. It owns no application
+The Diagnostics page imports it only after the user asks for the editor. It owns no application
 state beyond the props it is given; the editor and diff components own their
 models, workers, and listeners, and release them when this surface unmounts.
 -->

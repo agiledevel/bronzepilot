@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { browser } from "@wdio/globals";
 import { describe, it } from "mocha";
 
-import { expectCspDenial, installOfflineProbe, isExpectedNonAsset } from "./support";
+import {
+  expectCspDenial,
+  installOfflineProbe,
+  isExpectedNonAsset,
+  openDiagnostics,
+} from "./support";
 
 /*
  * These specs run against the Tauri release executable built by
@@ -147,16 +152,11 @@ async function waitFor(
   return latest;
 }
 
-async function openHome(): Promise<void> {
-  await browser.tauri.execute(() => {
-    const home = [...document.querySelectorAll<HTMLButtonElement>("nav button")].find(
-      (button) => button.textContent?.trim() === "Home",
-    );
-    home?.click();
-  });
+async function openEditorDiagnostics(): Promise<void> {
+  await openDiagnostics();
   const open = await waitFor(
     (value) => value.runtime.length > 0,
-    "The Home editor feasibility panel never loaded.",
+    "The Diagnostics editor feasibility panel never loaded.",
   );
   if (open.surface) {
     await clickButton("Close editor");
@@ -169,7 +169,7 @@ async function openHome(): Promise<void> {
 
 describe("native offline YAML editor under the packaged CSP", () => {
   it("loads lazily, reports a worker diagnostic, corrects it, and shows the diff", async () => {
-    await openHome();
+    await openEditorDiagnostics();
     const before = await readSnapshot();
     expectBaseline(before.runtime);
     assert.equal(before.surface, false);
@@ -253,7 +253,7 @@ describe("native offline YAML editor under the packaged CSP", () => {
   });
 
   it("returns workers, models, and listeners to baseline across replacements, resize, and theme changes", async () => {
-    await openHome();
+    await openEditorDiagnostics();
 
     for (let cycle = 0; cycle < 3; cycle += 1) {
       await clickButton("Open YAML editor");
@@ -320,7 +320,7 @@ describe("native offline YAML editor under the packaged CSP", () => {
   });
 
   it("makes no remote request and resolves every editor asset from the application origin", async () => {
-    await openHome();
+    await openEditorDiagnostics();
     const origin: unknown = await browser.tauri.execute(() => {
       const attempts: string[] = [];
       Reflect.set(globalThis, "__talosEditorNetworkAttempts", attempts);
@@ -385,7 +385,7 @@ describe("native offline YAML editor under the packaged CSP", () => {
   });
 
   it("rejects oversized initial and replacement documents without growing owned editor resources", async () => {
-    await openHome();
+    await openEditorDiagnostics();
     await clickButton("Open with oversized draft");
     const rejectedInitial = await waitFor(
       (value) => value.surface && value.documentError.includes("65536-byte UTF-8 editor limit"),
@@ -468,7 +468,7 @@ describe("native offline YAML editor under the packaged CSP", () => {
   });
 
   it("blocks an inline script and an unauthorized script origin under the packaged CSP", async () => {
-    await openHome();
+    await openEditorDiagnostics();
     await installOfflineProbe();
     await expectCspDenial();
   });

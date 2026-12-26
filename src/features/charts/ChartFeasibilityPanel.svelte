@@ -1,6 +1,6 @@
 <!--
 @component
-The Home view's synthetic chart feasibility surface.
+The Diagnostics page's synthetic chart feasibility surface.
 
 It shows the target identity, the honest instance/observer/frame counters and
 retained/pending sizes of the chart attachment, and one persistent toggle

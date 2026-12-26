@@ -7,11 +7,20 @@ export default defineConfig({
   plugins: [tailwindcss(), svelte()],
 
   clearScreen: false,
-  // The worker-only import is invisible to the initial dependency crawl. If it
-  // is discovered on first editor use, Vite re-optimizes and reloads every open
-  // page, discarding drafts and menu focus. Prebundle it, but keep browser
-  // loading behind the existing lazy editor boundary. This is dev-only.
-  optimizeDeps: { include: ["monaco-editor/editor/editor.worker"] },
+  // The lazy Diagnostics page hides its editor, terminal, and chart dependencies
+  // from the initial dependency crawl. In development, discovery on first use can
+  // reload an open page mid-operation. Prebundle these dependencies while
+  // keeping their browser imports lazy.
+  optimizeDeps: {
+    include: [
+      "monaco-editor/editor/editor.api",
+      "monaco-editor/editor/editor.worker",
+      "yaml",
+      "@xterm/addon-fit",
+      "@xterm/xterm",
+      "uplot",
+    ],
+  },
   server: { host: "127.0.0.1", port: 1420, strictPort: true },
   // No `manualChunks` rule: forcing Monaco into a named chunk also captured the
   // Vite preload helper, which the entry imports, so the built document

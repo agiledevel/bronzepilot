@@ -4,6 +4,97 @@ import type { IpcTransport } from "./transport";
 import { acquireKubernetesPodWatch } from "./kubernetesPodWatchRegistry";
 
 describe("Kubernetes Pod watch consumer ownership", () => {
+  it("reports a failed backend stop instead of declaring the lease stopped", async () => {
+    let finishStream: ((end: unknown) => void) | undefined;
+    const invoke = vi.fn<IpcTransport["invoke"]>(async (command) => {
+      if (command === "open_kubernetes_pod_watch")
+        return { session_id: "kube-session-1", subscription_id: "kube-watch-1" };
+      if (command === "stop_kubernetes_pod_watch") throw new Error("synthetic stop failure");
+      throw new Error(`unexpected command ${command}`);
+    });
+    const transport: IpcTransport = {
+      invoke,
+      invokeChannel: async () =>
+        await new Promise((resolve) => {
+          finishStream = resolve;
+        }),
+    };
+    const lease = await acquireKubernetesPodWatch(
+      transport,
+      {
+        sessionId: "kube-session-1",
+        namespace: "workloads",
+        labelSelector: null,
+        fieldSelector: null,
+      },
+      () => undefined,
+    );
+    lease.activate();
+    try {
+      await expect(lease.release()).rejects.toBeDefined();
+    } finally {
+      finishStream?.("stopped");
+    }
+  });
+
+  it("does not open a duplicate watch after a stop fails while its old channel remains active", async () => {
+    let finishStream: ((end: unknown) => void) | undefined;
+    let opens = 0;
+    let rejectStop = true;
+    let oldChannelEnded = false;
+    let openedBeforeOldEnded = false;
+    let returnedBeforeOldEnded = false;
+    const invoke = vi.fn<IpcTransport["invoke"]>(async (command) => {
+      if (command === "open_kubernetes_pod_watch") {
+        opens += 1;
+        if (opens > 1 && !oldChannelEnded) openedBeforeOldEnded = true;
+        return { session_id: "kube-session-1", subscription_id: `kube-watch-${opens}` };
+      }
+      if (command === "stop_kubernetes_pod_watch") {
+        if (rejectStop) throw new Error("synthetic stop failure");
+        finishStream?.("stopped");
+        return true;
+      }
+      throw new Error(`unexpected command ${command}`);
+    });
+    const transport: IpcTransport = {
+      invoke,
+      invokeChannel: async () =>
+        await new Promise((resolve) => {
+          finishStream = resolve;
+        }),
+    };
+    const query = {
+      sessionId: "kube-session-1",
+      namespace: "workloads",
+      labelSelector: null,
+      fieldSelector: null,
+    };
+    const first = await acquireKubernetesPodWatch(transport, query, () => undefined);
+    first.activate();
+    await first.release().catch(() => undefined);
+    const finishOldStream = finishStream;
+    const replacement = acquireKubernetesPodWatch(transport, query, () => undefined).then(
+      (lease) => {
+        returnedBeforeOldEnded = !oldChannelEnded;
+        return lease;
+      },
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+    const opensWhileOldActive = opens;
+    rejectStop = false;
+    expect(finishOldStream).toBeTypeOf("function");
+    oldChannelEnded = true;
+    finishOldStream?.("stopped");
+    const second = await replacement;
+    const nextSubscription = second.identity.subscription_id;
+    await second.release();
+    expect(openedBeforeOldEnded).toBe(false);
+    expect(returnedBeforeOldEnded).toBe(false);
+    expect(nextSubscription).toBe("kube-watch-2");
+    expect(opensWhileOldActive).toBe(1);
+  });
   it("shares one backend stream and stops it only after the final consumer leaves", async () => {
     let onMessage: ((message: unknown) => void) | undefined;
     let finishStream: ((end: string) => void) | undefined;

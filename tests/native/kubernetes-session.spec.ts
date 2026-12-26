@@ -232,6 +232,13 @@ describe("native Kubernetes credential and session boundary", () => {
       async () =>
         (await browser.tauri.execute(() => document.querySelectorAll("tbody tr").length)) === 2,
     );
+    const identity = await browser.tauri.execute(() => ({
+      body: document.body.innerText,
+      footer: document.querySelector("footer[aria-label='Status bar']")?.textContent ?? "",
+    }));
+    assert.match(identity.footer, /synthetic-native-test/u);
+    assert.match(identity.footer, /workloads/u);
+    assert.doesNotMatch(identity.body, /kube-session-\d+/u);
     await clickMainButton("Start live watch");
     await browser.waitUntil(
       async () =>

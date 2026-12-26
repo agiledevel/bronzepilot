@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
-import { test } from "./browser";
+import { openDiagnostics, test } from "./browser";
 
 /*
  * Browser flows for the F7 specialized views. They exercise the real pinned
@@ -72,6 +72,7 @@ test("the terminal loads lazily, replays synthetic text, and releases everything
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
+  await openDiagnostics(page);
 
   const toggle = page.getByRole("button", { name: "Open terminal", exact: true });
   await expect(toggle).toBeVisible();
@@ -123,6 +124,7 @@ test("the terminal loads lazily, replays synthetic text, and releases everything
 test("both ceilings evict the newest suffix inside the bounded emulator", async ({ page }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open terminal", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Synthetic terminal output" })).toBeVisible({
     timeout: 30_000,
@@ -179,6 +181,7 @@ test("a rejected control preserves accepted output, and empty clears then recove
 }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open terminal", exact: true }).click();
   await expect(terminalEmulator(page)).toContainText("newest row: synthetic-preview completed", {
     timeout: 20_000,
@@ -214,6 +217,7 @@ test("a rejected control preserves accepted output, and empty clears then recove
 test("theme, density, and resize changes keep the terminal data intact", async ({ page }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open terminal", exact: true }).click();
   await expect(terminalEmulator(page)).toContainText("newest row: synthetic-preview completed", {
     timeout: 20_000,
@@ -489,6 +493,7 @@ test("the chart loads lazily, paints real values, and releases its instance", as
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   await page.goto("/");
+  await openDiagnostics(page);
 
   const toggle = page.getByRole("button", { name: "Open chart", exact: true });
   await expect(toggle).toBeVisible();
@@ -540,6 +545,7 @@ test("chart limits stay aligned and every malformed replacement preserves the ch
 }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open chart", exact: true }).click();
   await expect(chartEmulatorState(page)).toContainText("2 series × 300 aligned samples", {
     timeout: 20_000,
@@ -607,6 +613,7 @@ test("chart limits stay aligned and every malformed replacement preserves the ch
 test("chart theme, density, resize, and reopen preserve the accepted window", async ({ page }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open chart", exact: true }).click();
   await expect(chartEmulatorState(page)).toContainText("2 series × 300 aligned samples", {
     timeout: 20_000,
@@ -680,6 +687,7 @@ test("one coalesced chart frame applies a replacement and a resize in either ord
 }) => {
   await scriptNativeResponses(page);
   await page.goto("/");
+  await openDiagnostics(page);
   await page.getByRole("button", { name: "Open chart", exact: true }).click();
   await expect(chartEmulatorState(page)).toContainText("2 series × 300 aligned samples", {
     timeout: 20_000,

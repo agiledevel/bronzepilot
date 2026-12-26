@@ -10,7 +10,7 @@ import {
   expectCspDenial,
   expectLocalResources,
   installOfflineProbe,
-  openHome,
+  openDiagnostics,
   readNetworkAttempts,
   readSnapshot,
   waitFor,
@@ -24,7 +24,7 @@ import {
 
 describe("native synthetic chart under the packaged CSP", () => {
   it("loads lazily, paints real values, and enforces the bounded window", async () => {
-    await openHome();
+    await openDiagnostics();
     const before = await readSnapshot();
     expectBaseline(before.chartRuntime);
     assert.equal(before.chartSurface, false);
@@ -32,7 +32,7 @@ describe("native synthetic chart under the packaged CSP", () => {
     assert.equal(
       before.stylesheets.some((url) => /ChartSurface.*\.css/u.test(url)),
       false,
-      "Home loaded the chart stylesheet before first use.",
+      "Diagnostics loaded the chart stylesheet before first use.",
     );
     const terminalChunkBefore = before.terminalChunk;
     const terminalSheetBefore = before.stylesheets.some((url) =>
@@ -91,7 +91,7 @@ describe("native synthetic chart under the packaged CSP", () => {
   });
 
   it("rejects every malformed replacement, preserves the chart, clears and recovers", async () => {
-    await openHome();
+    await openDiagnostics();
     await clickButton("Open chart");
     await waitFor((snapshot) => snapshot.chartPainted > 1_000, "The native chart did not paint.");
     await clickButton("8 series × 2,000");
@@ -146,7 +146,7 @@ describe("native synthetic chart under the packaged CSP", () => {
   });
 
   it("follows appearance and resize, exposes the numeric summary, and cleans up", async () => {
-    await openHome();
+    await openDiagnostics();
     await clickButton("Open chart");
     await waitFor(
       (snapshot) => snapshot.chartRetained.includes("2 series × 300 aligned samples"),
@@ -207,7 +207,7 @@ describe("native synthetic chart under the packaged CSP", () => {
   });
 
   it("renders offline from application assets and blocks unauthorized scripts", async () => {
-    await openHome();
+    await openDiagnostics();
     await installOfflineProbe();
     await clickButton("Open chart");
     const opened = await waitFor(

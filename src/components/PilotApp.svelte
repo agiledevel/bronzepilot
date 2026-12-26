@@ -17,11 +17,11 @@ selected theme and density are applied to the document root for as long as the
 shell is mounted, so popup content shares them, and removed on unmount.
 -->
 <script lang="ts">
-  import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
+  import { createQuery, QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
   import { Navigation } from "@skeletonlabs/skeleton-svelte";
   import ClustersView from "../features/clusters/ClustersView.svelte";
   import WorkloadsView from "../features/kubernetes/WorkloadsView.svelte";
-  import CredentialsPanel from "../features/settings/CredentialsPanel.svelte";
+  import SettingsView from "../features/settings/SettingsView.svelte";
   import TalosProbePanel from "../features/talos/TalosProbePanel.svelte";
   import {
     credentialStorageSummary,
@@ -70,8 +70,18 @@ shell is mounted, so popup content shares them, and removed on unmount.
   const shell = $derived(new ShellState(transport));
   const probe = $derived(new TalosProbePanelState(transport));
   const workloads = $derived(new KubernetesWorkloadsState(transport));
+  // Keep the applied snapshot observed for the same lifetime as its live watch.
+  const podQuery = createQuery(
+    () => workloads.queryOptions(),
+    () => queryClient,
+  );
 
   const activeLabel = $derived(VIEWS.find((view) => view.id === activeView)?.label);
+  const workloadTitle = $derived(
+    activeView === "workloads" && workloads.session !== null && workloads.appliedNamespace !== null
+      ? { context: workloads.session.context_label, namespace: workloads.appliedNamespace }
+      : null,
+  );
   const menus = $derived([
     {
       label: "View",
@@ -93,17 +103,25 @@ shell is mounted, so popup content shares them, and removed on unmount.
       ],
     },
   ]);
+  // Show the cluster and applied Kubernetes context before the other status items.
   const statusItems = $derived([
     { label: "Cluster", value: "none connected" },
-    { label: "Talos", value: talosContextSummary(probe) },
     {
       label: "Kubernetes",
       value: kubernetesContextSummary({
         session: workloads.session,
-        namespace: workloads.namespace,
+        namespace: null,
       }),
+      detail:
+        (workloads.appliedNamespace ?? "") === ""
+          ? undefined
+          : `namespace ${workloads.appliedNamespace}`,
     },
-    { label: "Credentials", value: credentialStorageSummary(shell.storageMode, shell.native) },
+    { label: "Talos", value: talosContextSummary(probe) },
+    {
+      label: "Credentials",
+      value: credentialStorageSummary(shell.storageMode, shell.native),
+    },
   ]);
 
   $effect(() => {
@@ -179,16 +197,31 @@ shell is mounted, so popup content shares them, and removed on unmount.
         </Navigation>
       </nav>
 
-      <main class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">
-        <h1 class="mb-4 h4">{activeLabel}</h1>
+      <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4">
+        {#if workloadTitle === null}
+          <h1 class="mb-2 shrink-0 h4">{activeLabel}</h1>
+        {:else}
+          <h1 class="mb-2 flex min-w-0 shrink-0 items-baseline gap-2 h4">
+            <span class="shrink-0">{activeLabel} ·</span>
+            <span class="min-w-0 truncate" title={workloadTitle.context}>
+              {workloadTitle.context}
+            </span>
+            <span
+              class="max-w-[50%] shrink-0 truncate"
+              title={`namespace ${workloadTitle.namespace}`}
+            >
+              · namespace {workloadTitle.namespace}
+            </span>
+          </h1>
+        {/if}
         {#if activeView === "home"}
           <ClustersView />
         {:else if activeView === "talos"}
           <TalosProbePanel {probe} />
         {:else if activeView === "workloads"}
-          <WorkloadsView {workloads} />
+          <WorkloadsView {workloads} query={podQuery} />
         {:else}
-          <CredentialsPanel {shell} />
+          <SettingsView {shell} />
         {/if}
       </main>
     </div>

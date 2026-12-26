@@ -1,7 +1,7 @@
 import { TERMINAL_BYTE_LIMIT, TERMINAL_LINE_LIMIT } from "./terminalSnapshot";
 
 /**
- * Synthetic terminal snapshots generated on demand by the Home surface.
+ * Synthetic terminal snapshots generated on demand by the Diagnostics surface.
  *
  * This owner stores only the requested kind and a small sequence number. Each
  * snapshot is materialized synchronously when the surface asks for it, so an
