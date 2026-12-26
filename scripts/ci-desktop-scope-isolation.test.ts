@@ -155,6 +155,8 @@ function hookCase(
   scenario: object,
   linked: boolean,
   direct = false,
+  controlledTimeout = false,
+  controlledLaunchFailure = false,
 ): {
   before: string;
   after: string;
@@ -164,6 +166,10 @@ function hookCase(
   status: number;
   remaining: string[];
   traceCreated: boolean;
+  driverClosed: boolean;
+  descendantClosed: boolean;
+  commandFailure: string;
+  root: string;
 } {
   const c = createCase();
   try {
@@ -172,11 +178,45 @@ function hookCase(
     const marker = join(c.root, "marker");
     const result = join(c.root, "result");
     const trace = join(c.root, "git-trace");
+    const closed = join(c.root, "driver-closed");
+    const descendantClosed = join(c.root, "descendant-closed");
     const moduleUrl = pathToFileURL(fixtureModule).href;
+    const childProgram = `const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>process.exit(0))"],{stdio:['pipe','ignore','ignore']}); let stopping=false; process.on('message',()=>{if(stopping)return; stopping=true; child.once('exit',()=>{process.send('descendant-closed'); process.disconnect();}); child.kill();});`;
     writeFileSync(
       driver,
-      `import { scope } from ${JSON.stringify(moduleUrl)};\nimport { writeFileSync } from 'node:fs';\nprocess.env.GIT_TRACE = ${JSON.stringify(trace)};
-try { const value = await scope(${JSON.stringify(scenario)}); writeFileSync(${JSON.stringify(result)}, JSON.stringify(value)); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }\n`,
+      `import { scope } from ${JSON.stringify(moduleUrl)};
+import { writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+process.env.GIT_TRACE = ${JSON.stringify(trace)};
+const signal = AbortSignal.timeout(${controlledTimeout ? 150 : 15000});
+const runner = ${
+        controlledTimeout
+          ? `{
+  async runGit(request) {
+    if (request.args.join(' ') === 'rev-parse --local-env-vars') return ${JSON.stringify(gitNames.join("\n") + "\n")};
+    if (request.args[0] !== 'init') throw new Error('Unexpected Git operation');
+    const program = ${JSON.stringify(childProgram)};
+    const child = spawn(process.execPath, ['-e', program], { cwd: request.cwd, env: request.env, stdio: ['ignore','ignore','ignore','ipc'] });
+    child.on('message', message => { if (message === 'descendant-closed') writeFileSync(${JSON.stringify(descendantClosed)}, 'closed'); });
+    const stop = () => { if (child.connected) child.send('stop'); };
+    request.signal.addEventListener('abort', stop, { once: true });
+    if (request.signal.aborted) stop();
+    await once(child, 'exit');
+    throw new Error('Git cancelled after owned descendant cleanup');
+  }
+}`
+          : "undefined"
+      };
+try {
+  const options = runner === undefined ? { signal } : { signal, runner };
+  const value = await scope(${JSON.stringify(scenario)}, options);
+  writeFileSync(${JSON.stringify(result)}, JSON.stringify(value));
+} catch (error) {
+  writeFileSync(${JSON.stringify(result)}, String(error));
+  process.exitCode = 1;
+} finally { writeFileSync(${JSON.stringify(closed)}, 'closed'); }
+`,
     );
     const common = resolve(c.main, c.git(c.main, "rev-parse", "--git-common-dir"));
     const hook = join(common, "hooks", "pre-push");
@@ -188,8 +228,14 @@ try { const value = await scope(${JSON.stringify(scenario)}); writeFileSync(${JS
     chmodSync(hook, 0o755);
     const before = snapshot(c);
     let status = 0;
+    let commandFailure = "";
+    let after = "";
     try {
-      const command = direct ? process.execPath : "git";
+      const command = controlledLaunchFailure
+        ? join(c.root, "missing-command")
+        : direct
+          ? process.execPath
+          : "git";
       const args = direct ? [driver] : ["push", "--dry-run", c.sink, "HEAD:refs/heads/test"];
       const childEnv = direct
         ? { ...c.env, GIT_DIR: c.git(cwd, "rev-parse", "--absolute-git-dir"), GIT_WORK_TREE: cwd }
@@ -203,19 +249,27 @@ try { const value = await scope(${JSON.stringify(scenario)}); writeFileSync(${JS
         maxBuffer: 1024 * 1024,
       });
     } catch (error) {
-      if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number")
-        throw error;
-      status = error.status;
+      status =
+        error instanceof Error && "status" in error && typeof error.status === "number"
+          ? error.status
+          : -1;
+      commandFailure = String(error);
+    } finally {
+      after = snapshot(c);
     }
     return {
       before,
-      after: snapshot(c),
+      after,
       marker: existsSync(marker) ? readFileSync(marker, "utf8") : "missing",
       expectedMarker: linked ? c.git(cwd, "rev-parse", "--absolute-git-dir") : "main",
       result: existsSync(result) ? readFileSync(result, "utf8") : "missing",
       status,
       remaining: readdirSync(c.temp),
       traceCreated: existsSync(trace),
+      driverClosed: existsSync(closed),
+      descendantClosed: existsSync(descendantClosed),
+      commandFailure,
+      root: c.root,
     };
   } finally {
     rmSync(c.root, { recursive: true, force: true });
@@ -417,6 +471,7 @@ describe("CI scope fixture isolation", () => {
       expect(run.marker).toBe(run.expectedMarker);
       expect(run.remaining).toEqual([]);
       expect(run.traceCreated).toBe(false);
+      expect(run.driverClosed).toBe(true);
       expect(run.status).toBe(0);
       const result = parseResult(run.result);
       expect(result.output).toContain(`rust=${String(rust)}`);
@@ -432,11 +487,35 @@ describe("CI scope fixture isolation", () => {
     expect(run.marker).toBe(run.expectedMarker);
     expect(run.remaining).toEqual([]);
     expect(run.traceCreated).toBe(false);
+    expect(run.driverClosed).toBe(true);
     expect(run.status).toBe(0);
     const result = parseResult(run.result);
     expect(result.output).toContain("rust=false");
     expect(result.log).toContain("REUSE (not a fresh execution)");
     expect(result.requests).toBe(2);
+  }, 60_000);
+
+  it("cancels the real linked hook before its outer deadline and reaps owned descendants", () => {
+    const run = hookCase({}, true, false, true);
+    expect(run.after).toBe(run.before);
+    expect(run.marker).toBe(run.expectedMarker);
+    expect(run.remaining).toEqual([]);
+    expect(run.traceCreated).toBe(false);
+    expect(run.driverClosed).toBe(true);
+    expect(run.descendantClosed).toBe(true);
+    expect(existsSync(run.root)).toBe(false);
+    expect(run.status).not.toBe(0);
+    expect(run.result).toMatch(/cancel|abort|timeout/i);
+  }, 60_000);
+
+  it("snapshots and cleans up when the outer hook command cannot start", () => {
+    const run = hookCase({}, true, false, false, true);
+    expect(run.after).toBe(run.before);
+    expect(run.status).toBe(-1);
+    expect(run.commandFailure).toMatch(/ENOENT/);
+    expect(run.driverClosed).toBe(false);
+    expect(run.remaining).toEqual([]);
+    expect(existsSync(run.root)).toBe(false);
   }, 60_000);
 
   it("propagates setup failure and cleans up without changing either checkout", () => {
@@ -445,6 +524,7 @@ describe("CI scope fixture isolation", () => {
     expect(run.marker).toBe(run.expectedMarker);
     expect(run.remaining).toEqual([]);
     expect(run.traceCreated).toBe(false);
+    expect(run.driverClosed).toBe(true);
     expect(run.status).not.toBe(0);
     expect(run.result).toMatch(/ENOTDIR|not a directory/i);
   }, 60_000);
