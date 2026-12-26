@@ -9,10 +9,10 @@
 
 #![cfg(feature = "native-test")]
 
+use bronzepilot::kubernetes::synthetic::{SyntheticApiserver, SyntheticResponse};
+use bronzepilot::kubernetes::{KubernetesError, KubernetesSessionStore};
+use bronzepilot::storage::{StorageRuntime, validate_kubeconfig};
 use secrecy::{ExposeSecret, SecretBox};
-use talos_pilot::kubernetes::synthetic::{SyntheticApiserver, SyntheticResponse};
-use talos_pilot::kubernetes::{KubernetesError, KubernetesSessionStore};
-use talos_pilot::storage::{StorageRuntime, validate_kubeconfig};
 
 /// A synthetic bearer token that must never appear in an error or a listing.
 const SENTINEL_TOKEN: &str = "synthetic-credential-sentinel-value";
@@ -230,7 +230,7 @@ async fn resolves_no_ambient_credential_for_an_unknown_handle() {
     ] {
         assert!(matches!(
             runtime.resolve_kubeconfig_credential(handle),
-            Err(talos_pilot::storage::StorageError::UnknownCredential)
+            Err(bronzepilot::storage::StorageError::UnknownCredential)
         ));
     }
     assert_eq!(sessions.close("kube-session-1").await, Ok(false));

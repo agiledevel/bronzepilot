@@ -10,25 +10,25 @@ runs:
   steps:
     - shell: bash
       env:
-        PROTOC_VERSION: "36.2"
+        PROTOC_VERSION: "37.1"
       run: |
-        # Digests are the published values for the v36.2 release assets.
+        # Digests are the published values for the v37.1 release assets.
         case "$RUNNER_OS-$RUNNER_ARCH" in
           Linux-X64)
             platform=linux-x86_64
-            digest=121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278
+            digest=46f17ec11a31c78aee697c1e588924b8a3c85d72ffbd10690f6b617a331e4bd8
             ;;
           macOS-ARM64)
             platform=osx-aarch_64
-            digest=9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466
+            digest=54960dc0dd71d714d653ec2050bd3f3b0e8393f4c3f174dffc89445e5cee601f
             ;;
           macOS-X64)
             platform=osx-x86_64
-            digest=228cc7add4616cc14ca5e80dee83209d44449a7aee95a914ae748fa374efb078
+            digest=47eb86a5ea0eed207916b81534774ab046036a66c2678cc3c2310c41cda9c2ed
             ;;
           Windows-X64)
             platform=win64
-            digest=f0c128dc0d8492eceece83bb459a4c0e316764b929ffbf1aa416357fd644edd3
+            digest=45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0
             ;;
           *)
             echo "No pinned protoc archive is recorded for $RUNNER_OS-$RUNNER_ARCH." >&2
@@ -50,6 +50,13 @@ runs:
           echo "$archive has SHA-256 $actual, expected $digest." >&2
           exit 1
         fi
-        unzip -q "$archive" -d protoc
+        mkdir -p protoc
+        if [ "$RUNNER_OS" = Windows ]; then
+          # Git Bash on windows-2022 has no unzip, and its GNU tar cannot read
+          # ZIP archives. The bsdtar that ships with Windows can.
+          "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$archive" -C protoc
+        else
+          unzip -q "$archive" -d protoc
+        fi
         echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/protoc/bin/protoc" --version

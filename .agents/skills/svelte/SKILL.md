@@ -1,11 +1,11 @@
 ---
 name: svelte
-description: "Write and review Svelte 5 components (.svelte) and rune modules (.svelte.ts): runes, template syntax, snippets, bindings, attachments, styling, context, async, TypeScript, and testing. Extracted from the official Svelte documentation. Use for any Svelte source; pair with talos-pilot-svelte for this project's conventions."
+description: "Write and review Svelte 5 components (.svelte) and rune modules (.svelte.ts): runes, template syntax, snippets, bindings, attachments, styling, context, async, TypeScript, and testing. Extracted from the official Svelte documentation. Use for any Svelte source; pair with bronzepilot-svelte for this project's conventions."
 ---
 
 # Svelte 5
 
-Framework reference distilled from the official documentation at [svelte.dev/llms.txt](https://svelte.dev/llms.txt) (Svelte package docs, read at Svelte 5.57). It describes the framework only. Project conventions, the component libraries, and the quality gates are in [talos-pilot-svelte](../talos-pilot-svelte/SKILL.md), which takes precedence where the two differ.
+Framework reference distilled from the official documentation at [svelte.dev/llms.txt](https://svelte.dev/llms.txt) (Svelte package docs, read at Svelte 5.57). It describes the framework only. Project conventions, the component libraries, and the quality gates are in [bronzepilot-svelte](../bronzepilot-svelte/SKILL.md), which takes precedence where the two differ.
 
 Write runes-mode Svelte 5. Do not write Svelte 4 syntax; [legacy.md](references/legacy.md) maps every old construct to its replacement.
 
@@ -47,3 +47,7 @@ Write runes-mode Svelte 5. Do not write Svelte 4 syntax; [legacy.md](references/
 ## Verify
 
 Type errors in scripts and templates, unused CSS, and accessibility warnings are reported by `svelte-check`; see [svelte-tooling](../svelte-tooling/SKILL.md). Compiler warnings such as `state_referenced_locally` or an `a11y_*` code name a real defect: fix the cause instead of silencing it with `<!-- svelte-ignore -->`.
+
+---
+
+Adapted from the Svelte documentation, which is under the [MIT licence](LICENSE.txt).

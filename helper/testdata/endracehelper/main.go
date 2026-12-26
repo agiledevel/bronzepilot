@@ -11,8 +11,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/agiledevel/talos-pilot/helper/internal/protocol"
-	protocolv1 "github.com/agiledevel/talos-pilot/helper/internal/protocol/helper/v1"
+	"github.com/agiledevel/bronzepilot/helper/internal/protocol"
+	protocolv1 "github.com/agiledevel/bronzepilot/helper/internal/protocol/helper/v1"
 	"google.golang.org/protobuf/proto"
 )
 

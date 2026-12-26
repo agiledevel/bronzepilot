@@ -14,7 +14,7 @@ let nextUri = 0;
 
 function modelUri(name: string): monaco.Uri {
   nextUri += 1;
-  return monaco.Uri.parse(`talos-pilot://synthetic/${name}-${String(nextUri)}.yaml`);
+  return monaco.Uri.parse(`bronzepilot://synthetic/${name}-${String(nextUri)}.yaml`);
 }
 
 /** Documents and accessible names supplied by a diff component. */
@@ -222,7 +222,7 @@ export class YamlDiffSession {
       editorRuntime.modelCreated();
       editorRuntime.modelCreated();
       const editor = monaco.editor.createDiffEditor(element, {
-        theme: appearance.dark ? "talos-pilot-dark" : "talos-pilot-light",
+        theme: appearance.dark ? "bronzepilot-dark" : "bronzepilot-light",
         ariaLabel: this.#label,
         originalAriaLabel: this.#originalLabel,
         modifiedAriaLabel: this.#modifiedLabel,

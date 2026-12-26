@@ -1,7 +1,10 @@
 # 0006: Accept the GTK3 advisory pair with verified non-linkage
 
-Date: 2026-10-09; renewed after re-proof on 2026-10-26. Status: accepted for
-milestone 1. Review by 2027-02-28 (hard Trivy expiry, see the renewal section).
+Date: 2026-10-09; renewed after re-proof on 2026-10-26. Status: **resolved on
+2026-12-26**. Tauri 2.13 moved to glib 0.22.11 and gtk 0.19, so neither
+`glib` 0.18 nor `proc-macro-error` is in the graph. The advisory records, the
+Trivy exception and the executable symbol scan were removed. The text below is
+the historical decision.
 
 ## Context
 

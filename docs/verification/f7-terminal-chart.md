@@ -1,6 +1,6 @@
 # F7 evidence: synthetic bounded terminal and chart wrappers
 
-Date: 2026-10-25. Packet: [document 06](../plans/foundation-finish/06-f7-terminal-chart.md),
+Date: 2026-10-25. Packet: [document 06](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/06-f7-terminal-chart.md),
 mapped to C6.3 and FND-005. This record covers the implementation checkpoints
 S2-A–D on `docs/s2-flash-readiness`. It does **not** close C6, C7, milestone 1,
 the Q13 owner review or the M2 entry gate.

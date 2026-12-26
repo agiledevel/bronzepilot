@@ -44,10 +44,10 @@ interface PayloadRules {
   readonly allowed: readonly RegExp[];
 }
 
-const MAIN_BINARY = "usr/bin/talos-pilot";
-const BUNDLED_HELPER = "usr/lib/Talos Pilot/binaries/talos-pilot-helper";
-const MACOS_MAIN = "Contents/MacOS/talos-pilot";
-const MACOS_HELPER = "Contents/Resources/binaries/talos-pilot-helper";
+const MAIN_BINARY = "usr/bin/bronzepilot";
+const BUNDLED_HELPER = "usr/lib/Bronzepilot/binaries/bronzepilot-helper";
+const MACOS_MAIN = "Contents/MacOS/bronzepilot";
+const MACOS_HELPER = "Contents/Resources/binaries/bronzepilot-helper";
 const WEBKIT_HELPERS = ["WebKitNetworkProcess", "WebKitWebProcess"] as const;
 
 function exact(path: string): RegExp {
@@ -108,9 +108,9 @@ export function releaseOutputProgram(target: string): string {
     case "x86_64-unknown-linux-gnu":
     case "aarch64-apple-darwin":
     case "x86_64-apple-darwin":
-      return "talos-pilot";
+      return "bronzepilot";
     case "x86_64-pc-windows-msvc":
-      return "talos-pilot.exe";
+      return "bronzepilot.exe";
     default:
       throw new Error(`Unsupported release target: ${target}`);
   }

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::storage::database::EncryptedValueSpec;
 
-const DATABASE_FILE: &str = "talos-pilot.sqlite3";
+const DATABASE_FILE: &str = "bronzepilot.sqlite3";
 const PROFILE_ID_BYTES: usize = 16;
 const REFERENCE_ID_BYTES: usize = 16;
 /// Credential kind of the encrypted kubeconfig value itself.

@@ -1,0 +1,43 @@
+name: Set up pinned Rust build tools
+description: >-
+  Installs the pinned Rust toolchain and protoc, plus the Linux headers the
+  native crates need, and restores one family of compiled dependencies.
+inputs:
+  cache-family:
+    description: Cargo cache family to restore; rust holds debug and package holds release artifacts
+    required: true
+  runner:
+    description: Runner label, which keeps artifacts of different system images apart
+    required: true
+outputs:
+  cache-hit:
+    description: Whether the exact lockfile entry was restored
+    value: ${{ steps.cache.outputs.cache-hit }}
+  cache-key:
+    description: Key that save-cargo-cache writes after a miss
+    value: ${{ steps.cache.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - name: Linux native prerequisites
+      if: runner.os == 'Linux'
+      uses: ./.github/actions/linux-prerequisites
+      with:
+        mode: native
+    - name: Install the pinned Rust toolchain
+      shell: bash
+      run: rustup toolchain install 1.100.1 --profile minimal --component clippy
+    - uses: ./.github/actions/install-protoc
+    # Dependency artifacts only. Fallback stays within one runner, family and
+    # toolchain; Cargo revalidates every fingerprint against the lockfile.
+    - name: Restore compiled dependencies
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          src-tauri/target
+        key: ${{ inputs.cache-family }}-v3-${{ inputs.runner }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml') }}
+        restore-keys: |
+          ${{ inputs.cache-family }}-v3-${{ inputs.runner }}-${{ hashFiles('rust-toolchain.toml') }}-

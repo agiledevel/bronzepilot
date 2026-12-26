@@ -39,7 +39,7 @@ async function expectFocus(role: string, label: string): Promise<void> {
 /**
  * Opt-in Linux/X11 acceptance check, outside the portable native suite's glob.
  * Requires a built native-test app and a dedicated Xvfb display whose value is
- * also supplied as TALOS_PILOT_NATIVE_X11_DISPLAY. xdotool uses XTEST on that
+ * also supplied as BRONZEPILOT_NATIVE_X11_DISPLAY. xdotool uses XTEST on that
  * display (no --window SendEvent or script-dispatched keyboard events). The
  * embedded driver's own keyboard actions are script-generated in pinned 1.5.0
  * and cannot establish this trusted-input contract.
@@ -50,16 +50,16 @@ describe("native X11 menu keyboard acceptance", () => {
     const display = process.env["DISPLAY"];
     assert.ok(display?.startsWith(":"), "Run on a private local Xvfb display.");
     assert.equal(
-      process.env["TALOS_PILOT_NATIVE_X11_DISPLAY"],
+      process.env["BRONZEPILOT_NATIVE_X11_DISPLAY"],
       display,
       "Explicitly identify the private display before sending native input.",
     );
     await browser.tauri.switchWindow("main");
-    const windows = x11(["search", "--onlyvisible", "--name", "^Talos Pilot$"]).split("\n");
+    const windows = x11(["search", "--onlyvisible", "--name", "^Bronzepilot$"]).split("\n");
     assert.equal(windows.length, 1, "The private display must have exactly one main window.");
     const main = windows[0];
     assert.ok(main !== undefined && /^\d+$/u.test(main));
-    assert.equal(x11(["getwindowname", main]), "Talos Pilot");
+    assert.equal(x11(["getwindowname", main]), "Bronzepilot");
     // Establish the OS input target once. Never set DOM/menu-item focus.
     x11(["windowfocus", "--sync", main]);
     await browser.tauri.execute(() => {

@@ -14,7 +14,7 @@ use super::supervisor::{HelperSupervisor, SupervisorError, TalosProbeFailure, Ta
 const HELPER_DEADLINE: Duration = Duration::from_secs(5);
 /// Parent bound for the helper's first probe answer.
 ///
-/// The helper's own `probeStartDeadline` (12 s, `helper/cmd/talos-pilot-helper`)
+/// The helper's own `probeStartDeadline` (12 s, `helper/cmd/bronzepilot-helper`)
 /// must stay strictly shorter so a slow probe is answered with a classified
 /// `talos_probe_timeout` instead of being killed by this deadline.
 const TALOS_PROBE_STARTUP_DEADLINE: Duration = Duration::from_secs(15);
@@ -60,7 +60,7 @@ impl HelperService {
         }
 
         let supervisor =
-            HelperSupervisor::start(executable, env!("TALOS_PILOT_BUILD_ID"), HELPER_DEADLINE)
+            HelperSupervisor::start(executable, env!("BRONZEPILOT_BUILD_ID"), HELPER_DEADLINE)
                 .await
                 .map_err(application_error)?;
         let status = supervisor.status();
@@ -110,7 +110,7 @@ impl HelperService {
             if owned.is_none() {
                 let supervisor = HelperSupervisor::start(
                     executable,
-                    env!("TALOS_PILOT_BUILD_ID"),
+                    env!("BRONZEPILOT_BUILD_ID"),
                     HELPER_DEADLINE,
                 )
                 .await
@@ -367,17 +367,17 @@ mod tests {
     async fn service_owns_and_refreshes_the_real_helper() {
         let helper_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../helper");
         let executable = std::env::temp_dir().join(format!(
-            "talos-pilot-helper-service-test-{}{}",
+            "bronzepilot-helper-service-test-{}{}",
             std::process::id(),
             std::env::consts::EXE_SUFFIX
         ));
-        let build_identity = env!("TALOS_PILOT_BUILD_ID");
+        let build_identity = env!("BRONZEPILOT_BUILD_ID");
         let result = Command::new("go")
             .args(["build", "-trimpath", "-ldflags"])
             .arg(format!("-X main.buildIdentity={build_identity}"))
             .arg("-o")
             .arg(&executable)
-            .arg("./cmd/talos-pilot-helper")
+            .arg("./cmd/bronzepilot-helper")
             .current_dir(helper_dir)
             .output();
         let output =

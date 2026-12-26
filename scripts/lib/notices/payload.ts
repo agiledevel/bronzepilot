@@ -24,16 +24,20 @@ export interface PayloadReport {
   readonly texts: number;
 }
 
+/** The application's own licence, installed next to the third-party notices. */
+export const LICENSE_PATH = "LICENSE";
+
 /** Names this application installs into the legal resource directory. */
 export const PACKAGED_FILE_NAMES: readonly string[] = [
   basename(NOTICES_PATH),
   basename(MANIFEST_PATH),
+  LICENSE_PATH,
 ];
 
 /**
  * Compares an extracted installed payload with the committed artifacts.
  *
- * The payload is treated as untrusted: it must contain exactly the two expected
+ * The payload is treated as untrusted: it must contain exactly the expected
  * regular files, each byte-identical to the committed artifact, and its own
  * manifest must agree with its own notices file. Every problem is reported
  * rather than thrown, so a caller sees missing, tampered and unexpected files
@@ -43,7 +47,11 @@ export const PACKAGED_FILE_NAMES: readonly string[] = [
  */
 export function inspectPayload(options: {
   readonly payloadRoot: string;
-  readonly expected: { readonly notices: string; readonly manifest: string };
+  readonly expected: {
+    readonly license: string;
+    readonly manifest: string;
+    readonly notices: string;
+  };
   readonly limits?: typeof NOTICE_LIMITS;
 }): PayloadReport {
   const limits = options.limits ?? NOTICE_LIMITS;
@@ -87,11 +95,17 @@ export function inspectPayload(options: {
       });
     }
   }
+  const expectedBodies: ReadonlyMap<string, string> = new Map([
+    [basename(NOTICES_PATH), options.expected.notices],
+    [basename(MANIFEST_PATH), options.expected.manifest],
+    [LICENSE_PATH, options.expected.license],
+  ]);
   const verified: { path: string; bytes: number; sha256: string }[] = [];
   const contents = new Map<string, string>();
   for (const name of PACKAGED_FILE_NAMES) {
     const entry = present.get(name);
-    if (entry === undefined || !entry.isFile) {
+    const expected = expectedBodies.get(name);
+    if (entry === undefined || !entry.isFile || expected === undefined) {
       continue;
     }
     const path = join(options.payloadRoot, name);
@@ -102,8 +116,6 @@ export function inspectPayload(options: {
       problems.push({ detail: describe(error), kind: "malformed", path: name });
       continue;
     }
-    const expected =
-      name === basename(NOTICES_PATH) ? options.expected.notices : options.expected.manifest;
     const digest = sha256Hex(bytes);
     contents.set(name, bytes.toString("utf8"));
     verified.push({ bytes: bytes.byteLength, path: name, sha256: digest });

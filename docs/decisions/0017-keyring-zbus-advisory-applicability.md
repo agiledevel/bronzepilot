@@ -2,7 +2,10 @@
 
 Date: 2026-10-22; reviewed at the document 07 packet on 2026-10-26. Status:
 accepted for milestone 1. Next review when keyring moves to a 4.x line, or at
-the M2.0 foundation handoff, whichever comes first.
+the M2.0 foundation handoff, whichever comes first. Rechecked on 2026-12-26 with
+keyring held at 3.6.3: the scanner reports exactly these three records and the
+crates stay outside the resolved graph. They are now the only records, and the
+check no longer needs a built executable ([0022](0022-parallel-ci-lanes-and-local-verification.md)).
 
 ## Context
 

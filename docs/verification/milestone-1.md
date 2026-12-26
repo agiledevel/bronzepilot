@@ -2,22 +2,37 @@
 
 Date opened: 2026-10-08. Base revision: `2926f4c58312a415fb430eca2c014e500f436d62`.
 
-This is the active evidence record for [milestone 1](../plans/milestone-1-flash.md); the [foundation completion plan](../plans/foundation-completion-flash.md) defines its next execution packets. It distinguishes current checks from historical evidence in [initialization](initialization.md) and [automation](automation.md). A checkpoint remains open until its observable acceptance criteria and required evidence pass on the final changed revision.
+This is the evidence record for milestone 1. The [implementation plan](../implementation-plan.md) defines the remaining work. The record separates current checks from historical evidence in [initialization](initialization.md) and [automation](automation.md). A checkpoint stays open until its acceptance criteria and required evidence pass on the final revision.
 
-## Where evidence continues — 2026-10-12
+## Where evidence continues
 
-From 2026-10-12 the remaining foundation packets are worked through the
-[foundation finish series](../plans/foundation-finish/README.md), and their
-packet evidence is written in the
-[series ledger](../plans/foundation-finish/ledger.md), not appended here. This
-document keeps the checkpoint table below, which each session still updates
-with a link to its series entry, and all evidence recorded up to the F1a entry.
+From 2026-12-26 new evidence goes to the pull request and to the linked evidence file of its area. Update the checkpoint table below when a row changes. Entries from 2026-10-12 to 2026-10-28 that are not repeated in an evidence file are in the [archived session ledger](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/ledger.md). "Ledger" in older text means this file or that archive.
 
-The owner decided the same day that milestone 1 may stay open for the macOS and
+The owner decided on 2026-10-12 that milestone 1 may stay open for the macOS and
 Windows rows without blocking further development: the owner has no such
 machine, so those rows are deferred, recorded as unexecuted, and revisited when
 the platforms are available. Hosted macOS and Windows runners remain hosted
 evidence only.
+
+## F3 Kubernetes list acceptance
+
+Accepted on 2026-10-13, before the current dependency set. "Deterministic" means Rust or renderer tests against a synthetic server.
+
+| Case | Behavior                                                                                                 | Evidence                    |
+| ---- | -------------------------------------------------------------------------------------------------------- | --------------------------- |
+| 1    | A list over several pages is complete, unique and has a resource version                                 | Deterministic, real cluster |
+| 2    | 401 and 403 are distinct and not retried                                                                 | Deterministic               |
+| 3    | Unsupported API, TLS failure, empty list and namespace failure are distinct                              | Deterministic               |
+| 4    | An expired continuation exposes no mixed snapshot and releases its budget                                | Deterministic               |
+| 5    | Malformed namespaces and selectors are rejected before a request                                         | Deterministic               |
+| 6    | The 10,000-object cap returns a partial result. No live run: the allowlist fixes the fixture at 201 Pods | Deterministic               |
+| 7    | A late response after a query or session change is discarded                                             | Deterministic               |
+| 8    | With all 32 permits held, a list is refused without a request                                            | Deterministic               |
+| 9    | A failed or dropped list restores permits and budget                                                     | Deterministic               |
+| 10   | Wrong fixture ID, server version, CA fingerprint or context is rejected by the identity check            | Deterministic               |
+| 11   | The main window may list; an unauthorized window may not                                                 | Native Tauri                |
+| 12   | Accessibility and layout at 1280×800, 1024×700 and 720×480                                               | Browser with mocks          |
+| 13   | The restricted reader lists exactly the 201 expected Pods, and cleanup is verified                       | Real cluster                |
 
 ## Readiness recheck at `f0731cf` — 2026-10-11
 
@@ -25,7 +40,7 @@ The owner requested verification of foundation completion and a next-phase FLASH
 plan. The [source and evidence review](foundation-readiness-2026-10-11.md) could
 not establish completion: C5 has no implemented Rust adapter, F1 steps 4–5 are
 undelivered, and C6/C8/C9 remain open. No checkpoint is promoted by this
-planning change. The prepared [milestone 2 plan](../plans/milestone-2-flash.md)
+planning change. The prepared [milestone 2 plan](../milestone-2.md)
 is gated on foundation acceptance. Next executable packet: remaining F1
 reconnect/resync and live interruption qualification, then F2–F10. This recheck
 uses current source plus attributed historical evidence; it does not rerun
@@ -47,18 +62,18 @@ qualification.
 | C1 helper and contracts          | In progress (C8 runtime)                                                                                                                                                          | Deterministically generate documented Rust/Go/TypeScript protocol and DTO outputs; reject malformed, oversized, unknown, and incompatible frames; exercise actual packaged Rust↔Go handshake, bounded supervision, failure cleanup, and safe status IPC. |
 | C2 native IPC harness            | In progress (final target refresh)                                                                                                                                                | Runtime-validate renderer DTOs; use an explicit browser mock; run Tauri/WebdriverIO allowed and denied IPC flows; demonstrate cleanup and prove production excludes mock/driver/test commands.                                                           |
 | C3 encrypted storage             | Complete on Linux (C8 OS matrix open)                                                                                                                                             | Verify schema/migration atomicity, AEAD integrity and redaction, actual OS-vault success/failure, encrypted restart, explicit session-only behavior, and native credential import with exec-auth rejection.                                              |
-| C4 Talos probe                   | In progress (F1 closed; live retry exhaustion re-scoped to F1a by owner decision; packaged startup with F9)                                                                       | On an allowlisted disposable Talos 1.14 fixture, demonstrate authenticated nonsensitive read and bounded COSI stream, TLS/authorization failures, cancellation/reconnect, and native shutdown cleanup.                                                   |
-| C5 Kubernetes probe              | In progress (F2 and F3 accepted; F4 watch accepted on Linux; F5 Kubernetes 1.35/1.37 version matrix remains)                                                                      | On disposable Kubernetes 1.36, demonstrate scoped paginated Rust reads and watch/relist behavior with RBAC/TLS/scope faults and cleanup; run affected read/watch cases on 1.35 and 1.37.                                                                 |
+| C4 Talos probe                   | In progress (F1 closed; the stall and retry-exhaustion harness is ready but no live case has run, TP03; packaged startup TP06)                                                    | On an allowlisted disposable Talos 1.14 fixture, demonstrate authenticated nonsensitive read and bounded COSI stream, TLS/authorization failures, cancellation/reconnect, and native shutdown cleanup.                                                   |
+| C5 Kubernetes probe              | In progress (client, [list](#f3-kubernetes-list-acceptance) and watch accepted on Linux; Kubernetes 1.35/1.37 and a server that reports an unexpected version remain, TP04)       | On disposable Kubernetes 1.36, demonstrate scoped paginated Rust reads and watch/relist behavior with RBAC/TLS/scope faults and cleanup; run affected read/watch cases on 1.35 and 1.37.                                                                 |
 | C6 UI, workers, and CSP          | In progress (F6/S1 and F7/S2 accepted on Linux; installed packages with F9 and deferred WebView rows remain open)                                                                 | Qualify system/light/dark and density behavior, accessible feasibility states, lazy offline editor workers, bounded terminal/chart wrappers and disposal, restrictive CSP, and packaged asset behavior.                                                  |
 | C7 advisories and inventory      | In progress (F8 accepted on Linux 2026-10-26: generated/packaged notices, enforced drift, fresh audits and renewed exceptions; per-format/target artifact rows and C8 scans open) | Resolve or record applicability for each advisory without silent exclusions; generate/review dependency inventory and notices; preserve exact-revision security automation.                                                                              |
 | C8 package/platform runtime      | Pending (macOS and Windows rows deferred by owner decision of 2026-10-12; Linux rows with the finish series)                                                                      | Qualify clean install/launch/shutdown/uninstall and helper/vault/assets on Linux, macOS Intel/Apple Silicon, and Windows 11; inspect production exclusion and signing/integrity feasibility.                                                             |
-| C9 budgets and review            | Pending                                                                                                                                                                           | Measure declared synthetic and native workloads on recorded hardware, derive and enforce budgets, complete acceptance matrix and separate final review, and hand off with all failed/unrun evidence visible.                                             |
+| C9 budgets and review            | Pending (TP08, TP09). Owner decision Q13: the owner reviews the summary of UX and tradeoffs before this row can close                                                             | Measure declared synthetic and native workloads on recorded hardware, derive and enforce budgets, complete acceptance matrix and separate final review, and hand off with all failed/unrun evidence visible.                                             |
 
 CI tiering ([decision 0016](../decisions/0016-ci-test-tiering.md), 2026-10-22) changes where evidence runs, not what it must prove. Required CI runs the deterministic and Playwright gates; `pnpm test:native` evidence comes from the manual/weekly `Native tests` workflow or a recorded local run; live fixtures, clean-VM smoke, and performance measurement remain local or explicit manual runs. The checkpoint criteria above are unchanged.
 
 ## Repository review and next phase — 2026-10-11
 
-Reviewed `main` at `11d4e192de0e3c7a36d68053572d66811142eb73`, with a clean working tree before the planning change. This was a source/documentation review, not a fresh execution of application, native, cluster, platform, or security gates. The [foundation completion plan](../plans/foundation-completion-flash.md) records findings, acceptance cases, resources, and the next packet F0. The owner confirmed milestone 1 completion, Talos-hosted Kubernetes 1.36 plus Kubernetes-only 1.35/1.37 fixtures, and use of recommended available qualification resources.
+Reviewed `main` at `11d4e192de0e3c7a36d68053572d66811142eb73`, with a clean working tree before the planning change. This was a source/documentation review, not a fresh execution of application, native, cluster, platform, or security gates. The [foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md) records findings, acceptance cases, resources, and the next packet F0. The owner confirmed milestone 1 completion, Talos-hosted Kubernetes 1.36 plus Kubernetes-only 1.35/1.37 fixtures, and use of recommended available qualification resources.
 
 Superseding evidence interpretation:
 
@@ -68,7 +83,7 @@ Superseding evidence interpretation:
 - C1 had one open item besides packaged runtime: `pnpm contracts:check` passed locally but was not a step of the foundation workflow, although C1 step 5 required it. [F0](#f0-packet-evidence--refresh-the-baseline-and-enforce-existing-contract-checks) added it to the desktop job and proved deliberate drift fails.
 - C4 is live-proven but remains open for restricted-role coverage, reconnect/resync, and live multi-event evidence; packaged helper startup is C8 work. C5 has no Rust Kubernetes adapter yet. C6 has accepted Linux F6/F7 implementation/evidence, including hosted acceptance; installed-package and deferred-WebView rows remain. C8/C9 remain open.
 
-The C6 status row was updated on 2026-10-23 after F6's [offline editor/worker evidence](f6-editor-workers-csp.md), on 2026-10-25 after S1's initial bounded editor/diff evidence, again when the three S1 P2 corrections were accepted and document 05 closed on Linux, and on 2026-10-25 after the [F7 terminal/chart local qualification](f7-terminal-chart.md). C6 remains in progress: installed-package rows belong to document 08 and remaining WebView rows to document 10. **2026-10-26 reconciliation:** F7's corrective hosted acceptance and F8's candidate hosted acceptance are recorded in the series ledger; PR #5 is merged at `4a2f991`. The [progress/S4 readiness review](f8-review-s4-readiness.md) and [refined F9 packet](../plans/foundation-finish/08-f9-linux-packages.md) prepare tag-free artifacts and clean Linux package qualification, not a new checkpoint pass. At that planning entry F9 implementation remained not started; C8/C9, F1a/F5, deferred platforms and the owner review were open.
+The C6 status row was updated on 2026-10-23 after F6's [offline editor/worker evidence](f6-editor-workers-csp.md), on 2026-10-25 after S1's initial bounded editor/diff evidence, again when the three S1 P2 corrections were accepted and document 05 closed on Linux, and on 2026-10-25 after the [F7 terminal/chart local qualification](f7-terminal-chart.md). C6 remains in progress: installed-package rows belong to document 08 and remaining WebView rows to document 10. **2026-10-26 reconciliation:** F7's corrective hosted acceptance and F8's candidate hosted acceptance are recorded in the series ledger; PR #5 is merged at `4a2f991`. The [progress/S4 readiness review](f8-review-s4-readiness.md) and [refined F9 packet](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/08-f9-linux-packages.md) prepare tag-free artifacts and clean Linux package qualification, not a new checkpoint pass. At that planning entry F9 implementation remained not started; C8/C9, F1a/F5, deferred platforms and the owner review were open.
 
 **2026-10-28 update:** S4-A / F9-01 is accepted at protected-main `2831d4a`
 after full exact-main checks, all-four qualification `40685092801` and
@@ -78,7 +93,7 @@ The scoped unpatched npm applicability is explicitly owner-approved and expires
 S4-B/C/D and all installed-runtime rows remain pending; C6/C7/C8/C9, F1a/F5,
 F10/Q13 and M2 entry are **not** closed by hosted artifact production.
 
-**Current review, 2026-10-25 (`889157f`):** `pnpm check:ci` passed (191 tests/26 files; zero Svelte diagnostics; production frontend build). Two fresh browser runs failed (14/16, then 15/16), reopening F6 follow-up for menu keyboard/reset stability; source inspection also found editor/model/worker bounds work before reuse. C7's earlier complete label overstated the outstanding F8 notice obligations and is corrected above, without deleting earlier advisory passes. See the [review ledger entry](../plans/foundation-finish/ledger.md#2026-10-25--repository-review-and-follow-up-plan) and [S0–S8 plan](../plans/foundation-finish/follow-up-to-m2.md). Native, Rust/Go, cluster, package and advisory gates were not freshly executed in that review. No checkpoint is promoted; Linux foundation acceptance and M2.0 remain pending.
+**Current review, 2026-10-25 (`889157f`):** `pnpm check:ci` passed (191 tests/26 files; zero Svelte diagnostics; production frontend build). Two fresh browser runs failed (14/16, then 15/16), reopening F6 follow-up for menu keyboard/reset stability; source inspection also found editor/model/worker bounds work before reuse. C7's earlier complete label overstated the outstanding F8 notice obligations and is corrected above, without deleting earlier advisory passes. See the [review ledger entry](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/ledger.md#2026-10-25--repository-review-and-follow-up-plan) and [S0–S8 plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/follow-up-to-m2.md). Native, Rust/Go, cluster, package and advisory gates were not freshly executed in that review. No checkpoint is promoted; Linux foundation acceptance and M2.0 remain pending.
 
 Documentation corrections in this planning change align the original C6 instructions with Svelte/0009, README's Go setup with `helper/go.mod` 1.27.2, and the dependency document's capability description with the implemented command surface. The Talos fixture allowlist's status line now records that the fixture was provisioned and destroyed. No application behavior or checkpoint acceptance changes.
 
@@ -88,7 +103,7 @@ Plan revision 2 followed a same-day review of the plan against source, workflows
 
 ## F0 packet evidence — refresh the baseline and enforce existing contract checks
 
-Packet F0 of the [foundation completion plan](../plans/foundation-completion-flash.md#f0--refresh-the-baseline-and-enforce-existing-contract-checks), mapped to C0, C1 step 5, C2, C7, FND-001/002/005/008. Base revision `de19494` (`ft-foundation-completion`); the final revision is the commit carrying this entry. Working-tree changes: the desktop contract-gate step, one Rust supervisor fix with its regression test, the owner-directed macOS minimum, the fixture remediation authorization, and these records.
+Packet F0 of the [foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f0--refresh-the-baseline-and-enforce-existing-contract-checks), mapped to C0, C1 step 5, C2, C7, FND-001/002/005/008. Base revision `de19494` (`ft-foundation-completion`); the final revision is the commit carrying this entry. Working-tree changes: the desktop contract-gate step, one Rust supervisor fix with its regression test, the owner-directed macOS minimum, the fixture remediation authorization, and these records.
 
 ### Trigger and observable behavior
 
@@ -104,21 +119,21 @@ Packet F0 of the [foundation completion plan](../plans/foundation-completion-fla
 
 ### Files, contracts, and ADRs changed
 
-| File                                                                                                         | Change                                                                                                                                   |
-| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `src-tauri/src/helper/supervisor.rs`                                                                         | `write_async_frame` classifies a helper-request write failure as `ChildExited`, with the invariant documented; one regression test added |
-| `tests` (in the same file)                                                                                   | `status_request_after_the_helper_exited_reports_child_exit`, deterministic, fails on the base revision                                   |
-| `.github/workflows/check.yml`                                                                                | New named step `Verify generated contracts are current` (`pnpm contracts:check`) in the desktop job on all four matrix runners           |
-| `.github/tauri.release.conf.json`                                                                            | `bundle.macOS.minimumSystemVersion` `13.0` → `13.3`                                                                                      |
-| [0010](../decisions/0010-macos-minimum-webview.md)                                                           | New ADR: owner-directed macOS 13.3 minimum, with the WebKit evidence and alternatives                                                    |
-| [design.md](../design.md)                                                                                    | macOS packaging target row now reads 13.3+ and links 0010                                                                                |
-| [0008](../decisions/0008-svelte-skeleton-renderer.md)                                                        | Its WebView-baseline consequence now points at 0010 instead of leaving the floor implicit                                                |
-| [ci-release.md](../ci-release.md), [dependencies.md](../dependencies.md)                                     | The macOS minimum statements match the decision                                                                                          |
-| [foundation completion plan](../plans/foundation-completion-flash.md#7-open-questions-and-decision-triggers) | Section 7 records the F0 resolutions; the F9 macOS rows read 13.3                                                                        |
-| [milestone 1 plan](../plans/milestone-1-flash.md#c8--qualify-packaged-targets-and-shutdown)                  | Its two macOS C8 acceptance rows read 13.3 so no plan still declares the 13.0 floor                                                      |
-| [Talos C4 fixture allowlist](fixtures/talos-c4-disposable.md)                                                | New "Re-application authorization (2026-10-11)" subsection covering F1–F5, with the scope limits                                         |
-| [automation record](automation.md#fourth-run-at-99c7099--first-run-under-the-75-minute-limit)                | Hosted results for `99c7099`, `fd91ce4`, `11d4e19`, and the in-progress `de19494`, plus the drift-gate evidence                          |
-| This ledger                                                                                                  | C0.2's wrong Talos patch record corrected; C1's CI gate closed; this entry                                                               |
+| File                                                                                                                                                                                                   | Change                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `src-tauri/src/helper/supervisor.rs`                                                                                                                                                                   | `write_async_frame` classifies a helper-request write failure as `ChildExited`, with the invariant documented; one regression test added |
+| `tests` (in the same file)                                                                                                                                                                             | `status_request_after_the_helper_exited_reports_child_exit`, deterministic, fails on the base revision                                   |
+| `.github/workflows/check.yml`                                                                                                                                                                          | New named step `Verify generated contracts are current` (`pnpm contracts:check`) in the desktop job on all four matrix runners           |
+| `.github/tauri.release.conf.json`                                                                                                                                                                      | `bundle.macOS.minimumSystemVersion` `13.0` → `13.3`                                                                                      |
+| [0010](../decisions/0010-macos-minimum-webview.md)                                                                                                                                                     | New ADR: owner-directed macOS 13.3 minimum, with the WebKit evidence and alternatives                                                    |
+| [design.md](../design.md)                                                                                                                                                                              | macOS packaging target row now reads 13.3+ and links 0010                                                                                |
+| [0008](../decisions/0008-svelte-skeleton-renderer.md)                                                                                                                                                  | Its WebView-baseline consequence now points at 0010 instead of leaving the floor implicit                                                |
+| [ci-release.md](../ci-release.md), [dependencies.md](../dependencies.md)                                                                                                                               | The macOS minimum statements match the decision                                                                                          |
+| [foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#7-open-questions-and-decision-triggers) | Section 7 records the F0 resolutions; the F9 macOS rows read 13.3                                                                        |
+| [milestone 1 plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/milestone-1-flash.md#c8--qualify-packaged-targets-and-shutdown)                  | Its two macOS C8 acceptance rows read 13.3 so no plan still declares the 13.0 floor                                                      |
+| [Talos C4 fixture allowlist](fixtures/talos-c4-disposable.md)                                                                                                                                          | New "Re-application authorization (2026-10-11)" subsection covering F1–F5, with the scope limits                                         |
+| [automation record](automation.md#fourth-run-at-99c7099--first-run-under-the-75-minute-limit)                                                                                                          | Hosted results for `99c7099`, `fd91ce4`, `11d4e19`, and the in-progress `de19494`, plus the drift-gate evidence                          |
+| This ledger                                                                                                                                                                                            | C0.2's wrong Talos patch record corrected; C1's CI gate closed; this entry                                                               |
 
 No IPC command, DTO, capability, CSP, dependency, lockfile, or generated output changed. The supervisor fix changes an internal error class that the existing safe projections already had a mapping for.
 
@@ -205,7 +220,7 @@ Findings and their resolution:
 
 ## F1 packet evidence, part 1: provisioning refresh and restricted identities
 
-Packet F1 of the [foundation completion plan](../plans/foundation-completion-flash.md#f1--close-talos-readstream-qualification-gaps),
+Packet F1 of the [foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f1--close-talos-readstream-qualification-gaps),
 steps 1–3, mapped to C4 and FND-004. Base revision `fae291d`; the final revision is the commit carrying this entry. **F1 remains in progress**: steps 4 and 5, the mid-stream reconnect/resync implementation and the live multi-event and interruption evidence, are not delivered here and are named under "Not delivered" below.
 
 ### Trigger, behavior, and invariants
@@ -302,7 +317,7 @@ The F0 review's findings are recorded in the F0 entry above. This packet's own r
 
 ## F1 packet evidence, part 2: mid-stream reconnect/resync and interruption evidence
 
-Packet F1 of the [foundation completion plan](../plans/foundation-completion-flash.md#f1--close-talos-readstream-qualification-gaps),
+Packet F1 of the [foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f1--close-talos-readstream-qualification-gaps),
 steps 4–5, mapped to C4 and FND-004. Base revision `c310fbd` (clean tree); the
 final revision is the commit carrying this entry — this packet is handed off as
 one working-tree change set. **F1 remains in progress**: the deterministic,
@@ -685,7 +700,7 @@ the [closure entry](#f1-closure-and-f2-acceptance--owner-decisions-2026-10-12)._
 
 ## F2 packet evidence — the Kubernetes client and credential-session boundary
 
-Packet F2 of the [foundation completion plan](../plans/foundation-completion-flash.md#f2--establish-the-kubernetes-client-and-credential-session-boundary),
+Packet F2 of the [foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f2--establish-the-kubernetes-client-and-credential-session-boundary),
 mapped to C5 step 1, the C3 contract extension, and FND-003/004. Base revision
 `f9d56a8` (clean tree); the final revision is the commit carrying this entry —
 the packet is handed off as one working-tree change set. **F2 is implemented and
@@ -1062,7 +1077,7 @@ The owner was offered the options from part 3's open finding and chose:
    [0011](../decisions/0011-talos-stream-reconnect-and-generations.md)'s policy.
    Not chosen: keeping F1 open until stall detection lands, deferring stall
    detection to milestone 2, and adding a new fixture interruption.
-2. **Add packet [F1a](../plans/foundation-completion-flash.md#f1a--detect-a-stalled-talos-stream)
+2. **Add packet [F1a](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f1a--detect-a-stalled-talos-stream)
    for bounded stall detection, ahead of F3.** Its live stall and exhaustion row
    runs in the next fixture session, which is F3's.
 3. **Accept F2** on its recorded evidence at `279e4f5`, rechecked at `101d697`.
@@ -1121,14 +1136,14 @@ and in the plan's F1, F1a, and F2 packets.
 
 ### Files/contracts/ADRs changed
 
-| File                                                                  | Change                                                                                                              |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `src-tauri/tests/talos_fixture.rs`                                    | Removed the exhaustion case, the QEMU signal helpers and guard it alone used, and the manifest field only they read |
-| [0011](../decisions/0011-talos-stream-reconnect-and-generations.md)   | Amendment: live evidence and the owner decision                                                                     |
-| [foundation completion plan](../plans/foundation-completion-flash.md) | F1 closure note, new packet F1a, F2 acceptance note, sequence, resolved-decision note                               |
-| [milestone 2 plan](../plans/milestone-2-flash.md)                     | Next foundation work is F1a, then F3–F10                                                                            |
-| [fixture allowlist](fixtures/talos-c4-disposable.md)                  | Status line; note that no harness case currently uses the `SIGSTOP`/`SIGCONT` authority                             |
-| this ledger, `README.md`                                              | Checkpoint statuses, the zone-count correction, cross-references, the current stage                                 |
+| File                                                                                                                                                            | Change                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `src-tauri/tests/talos_fixture.rs`                                                                                                                              | Removed the exhaustion case, the QEMU signal helpers and guard it alone used, and the manifest field only they read |
+| [0011](../decisions/0011-talos-stream-reconnect-and-generations.md)                                                                                             | Amendment: live evidence and the owner decision                                                                     |
+| [foundation completion plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md) | F1 closure note, new packet F1a, F2 acceptance note, sequence, resolved-decision note                               |
+| [milestone 2 plan](../milestone-2.md)                                                                                                                           | Next foundation work is F1a, then F3–F10                                                                            |
+| [fixture allowlist](fixtures/talos-c4-disposable.md)                                                                                                            | Status line; note that no harness case currently uses the `SIGSTOP`/`SIGCONT` authority                             |
+| this ledger, `README.md`                                                                                                                                        | Checkpoint statuses, the zone-count correction, cross-references, the current stage                                 |
 
 The manifest `tests/fixtures/talos-c4.json` keeps its `stateDir` value as the
 fixture's record; F1a's live row reads it again. The wire contract, helper,
@@ -1464,7 +1479,7 @@ Commands on this revision: `pnpm check` (62 renderer/script tests), `pnpm test:c
 
 ### Review remediation R1
 
-Plan: [foundation review remediation](../plans/foundation-review-remediation-flash.md), packet R1, base `346285d` on Linux x86_64 with Rust 1.99.0 and Go 1.27.2.
+Plan: [foundation review remediation](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-review-remediation-flash.md), packet R1, base `346285d` on Linux x86_64 with Rust 1.99.0 and Go 1.27.2.
 
 The helper supervisor read frames with `read_exact` inside the cancellation `select!`, which is not cancel safe. It now reads through a stateful `FrameReader` that awaits only `AsyncReadExt::read` and keeps header/body progress in the struct, so a dropped read resumes the same frame. `read_async_frame` was deleted and `rg -n read_exact src-tauri/src/helper` finds only the synchronous protocol-module helper.
 
@@ -1474,7 +1489,7 @@ Commands: `cargo fmt --check`, `cargo clippy --locked --all-targets -D warnings`
 
 ### Review remediation R2
 
-Plan: [foundation review remediation](../plans/foundation-review-remediation-flash.md), packet R2, base `b0640c1`, Linux x86_64, Rust 1.99.0.
+Plan: [foundation review remediation](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-review-remediation-flash.md), packet R2, base `b0640c1`, Linux x86_64, Rust 1.99.0.
 
 The talosconfig parser now deserializes `ca`, `crt`, and `key` into the shared zeroizing `SensitiveString` and decodes through `decodes_to_nonempty_base64`, both moved from the kubeconfig parser into the crate-private `secret` module, leaving one definition of each. Accepted and rejected config semantics are unchanged; all existing talos and kubeconfig tests pass unmodified. New `secret.rs` tests cover base64 acceptance/rejection (empty, path reference) and the `expose`/`is_empty` round trip with synthetic values.
 
@@ -1484,7 +1499,7 @@ Commands: `cargo fmt`, `cargo clippy --locked --all-targets -D warnings`, `cargo
 
 ### Review remediation R6
 
-Plan: [foundation review remediation](../plans/foundation-review-remediation-flash.md), packet R6, base `ft-foundation` after R2, Linux x86_64, Rust 1.99.0, Go 1.27.2.
+Plan: [foundation review remediation](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-review-remediation-flash.md), packet R6, base `ft-foundation` after R2, Linux x86_64, Rust 1.99.0, Go 1.27.2.
 
 With a cancel outstanding, the probe loop now finishes only after both the subscription terminal frame and the cancel reply (`TALOS_CANCEL_RESPONSE` or `ERROR{unknown_subscription}`) arrive, in either order, inside the existing two-second deadline; any other frame for the cancel request ID remains a protocol fault. [helper-v1.md](../protocol/helper-v1.md) states the rule.
 
@@ -1494,7 +1509,7 @@ Commands: Rust gates (fmt, clippy `-D warnings`, `cargo test --locked --all-targ
 
 ### Review remediation R5
 
-Plan: [foundation review remediation](../plans/foundation-review-remediation-flash.md), packet R5, Linux x86_64, Rust 1.99.0, Go 1.27.2.
+Plan: [foundation review remediation](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-review-remediation-flash.md), packet R5, Linux x86_64, Rust 1.99.0, Go 1.27.2.
 
 The helper's `probeStartDeadline` is now 12 s and the version read and first-status wait share one `startupContext` budget (previously two separate 15 s waits, up to 30 s against the parent's 15 s). A cancelled `ctx` takes the silent cancellation path; otherwise one `talos_probe_timeout` frame is sent. The deadline is a `serveWithProbe`/`runProbe` parameter (no mutable package state). Rust maps `talos_probe_timeout` to `TALOS_UNAVAILABLE`; both constants document the ordering, and [helper-v1.md](../protocol/helper-v1.md) states it.
 
@@ -1504,7 +1519,7 @@ Commands: Go gates including `go test -race ./...`, Rust fmt/clippy/test (69 pas
 
 ### Review remediation R4
 
-Plan: [foundation review remediation](../plans/foundation-review-remediation-flash.md), packet R4, Linux x86_64, Rust 1.99.0.
+Plan: [foundation review remediation](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-review-remediation-flash.md), packet R4, Linux x86_64, Rust 1.99.0.
 
 `get_appearance_settings`, `set_appearance_settings`, `get_credential_storage_status`, and `use_session_only_storage` were non-`async` commands that locked the storage mutex on the main thread. They are now `async` and, with `retry_persistent_storage`, share `run_storage`, which takes the `StorageRuntime` lock inside `spawn_blocking` and maps a join failure to the retryable `STORAGE_UNAVAILABLE`. `import_kubeconfig` keeps its own `spawn_blocking` body because it reads and validates the file before taking the lock. The vault call stays inside the lock, as [storage-v1.md](../storage/storage-v1.md) requires; no command name, argument, DTO, or ACL changed.
 
@@ -1514,7 +1529,7 @@ Not executed: the native gate (`pnpm test:native`). `pnpm` is not installed or e
 
 ### Review remediation R3
 
-Plan: [foundation review remediation](../plans/foundation-review-remediation-flash.md), packet R3. Documentation only: [helper-v1.md](../protocol/helper-v1.md) now states that a status request waits for an active probe stream because the helper has one pipe and one in-flight exchange. No renderer component calls `getHelperStatus`; only the native helper-status spec does, without a concurrent probe. The coupling is tracked in the follow-ups table below. Gate: `git diff --check` and link review only.
+Plan: [foundation review remediation](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-review-remediation-flash.md), packet R3. Documentation only: [helper-v1.md](../protocol/helper-v1.md) now states that a status request waits for an active probe stream because the helper has one pipe and one in-flight exchange. No renderer component calls `getHelperStatus`; only the native helper-status spec does, without a concurrent probe. The coupling is tracked in the follow-ups table below. Gate: `git diff --check` and link review only.
 
 ### CI remediation: cancelled probe startup
 
@@ -1540,7 +1555,7 @@ The C0.1 and C3.3 rows that describe radio-group appearance controls and "narrow
 ## F1a packet evidence: bounded stall detection, steps 1–3 — 2026-10-12
 
 Packet / C checkpoint / FND IDs: F1a
-([plan](../plans/foundation-completion-flash.md#f1a--detect-a-stalled-talos-stream)),
+([plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f1a--detect-a-stalled-talos-stream)),
 mapped to C4 and FND-004. **In progress: step 4, the live stall and exhaustion
 row, is unexecuted and runs in F3's fixture session.** This packet promotes no
 checkpoint; C4's live retry-exhaustion evidence stays recorded as absent.
@@ -1726,7 +1741,7 @@ renderer, native, and live gates were not re-run in this review.
 
 ### Next smallest packet and prerequisites
 
-**F3 — the bounded scoped Kubernetes list probe** ([plan](../plans/foundation-completion-flash.md#f3--deliver-the-bounded-scoped-kubernetes-list-probe)),
+**F3 — the bounded scoped Kubernetes list probe** ([plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f3--deliver-the-bounded-scoped-kubernetes-list-probe)),
 whose first fixture session also executes F1a step 4. Prerequisites, unchanged
 from the closure entry: the fixture-scoped host remediation applied by the
 owner or a session permitted to apply it, a fresh host baseline before

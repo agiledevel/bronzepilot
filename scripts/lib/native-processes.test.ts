@@ -14,7 +14,7 @@ describe("native helper cleanup inspection", () => {
         process.execPath,
         [
           "-e",
-          `process.stdout.write('ordinary-process\\n'.repeat(100_000) + '/app/talos-pilot-helper\\ntalos-pilot-helper --fixture\\n/app/talos-pilot-helper-extra\\n');`,
+          `process.stdout.write('ordinary-process\\n'.repeat(100_000) + '/app/bronzepilot-helper\\nbronzepilot-helper --fixture\\n/app/bronzepilot-helper-extra\\n');`,
         ],
         options,
       );
@@ -26,8 +26,8 @@ describe("native helper cleanup inspection", () => {
     expect(
       helperProcessCount(true, (command, args) => {
         expect(command).toBe("tasklist");
-        expect(args).toContain("IMAGENAME eq talos-pilot-helper.exe");
-        return '"talos-pilot-helper.exe","123"\r\n"talos-pilot-helper.exe-extra","124"\r\n';
+        expect(args).toContain("IMAGENAME eq bronzepilot-helper.exe");
+        return '"bronzepilot-helper.exe","123"\r\n"bronzepilot-helper.exe-extra","124"\r\n';
       }),
     ).toBe(1);
   });

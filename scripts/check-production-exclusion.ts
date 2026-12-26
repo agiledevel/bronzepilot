@@ -7,7 +7,7 @@ import process from "node:process";
 
 const root = process.cwd();
 const isWindows = process.platform === "win32";
-const executableName = isWindows ? "talos-pilot.exe" : "talos-pilot";
+const executableName = isWindows ? "bronzepilot.exe" : "bronzepilot";
 const application = resolve(root, "src-tauri/target/release", executableName);
 const forbiddenMarkers = [
   "TAURI_WEBDRIVER_PORT",
@@ -18,10 +18,10 @@ const forbiddenMarkers = [
   "__wdio_mocks__",
   "native-test-unauthorized",
   // Synthetic Kubernetes test support must never reach a production artifact.
-  "TALOS_PILOT_NATIVE_TEST_KUBERNETES_DIR",
+  "BRONZEPILOT_NATIVE_TEST_KUBERNETES_DIR",
   "kubernetes-synthetic-apiserver",
   "synthetic-native-test",
-  "talos-pilot synthetic test CA",
+  "bronzepilot synthetic test CA",
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -234,7 +234,7 @@ async function assertNoDriverListener(port: number): Promise<void> {
   const useVirtualDisplay = process.platform === "linux" && process.env.DISPLAY === undefined;
   const command = useVirtualDisplay ? "xvfb-run" : application;
   const args = useVirtualDisplay ? ["-a", application] : [];
-  const isolatedHome = mkdtempSync(join(tmpdir(), "talos-pilot-production-check-"));
+  const isolatedHome = mkdtempSync(join(tmpdir(), "bronzepilot-production-check-"));
   const isolatedAppData = join(isolatedHome, "app-data");
   const applicationProcess = spawn(command, args, {
     detached: !isWindows,

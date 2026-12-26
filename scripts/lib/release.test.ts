@@ -10,7 +10,7 @@ import {
 } from "./release";
 
 describe("release source validation", () => {
-  const cargo = { packages: [{ name: "talos-pilot", version: "0.1.0" }] };
+  const cargo = { packages: [{ name: "bronzepilot", version: "0.1.0" }] };
   it("rejects mismatched app versions and missing Cargo packages", () => {
     expect(
       validateReleaseVersions("v0.1.0", { version: "0.1.0" }, { version: "0.1.0" }, cargo),
@@ -48,7 +48,7 @@ describe("release source validation", () => {
 
 describe("tag-free qualification validation", () => {
   const revision = "0123456789abcdef0123456789abcdef01234567";
-  const cargo = { packages: [{ name: "talos-pilot", version: "0.1.0" }] };
+  const cargo = { packages: [{ name: "bronzepilot", version: "0.1.0" }] };
 
   it("accepts matching package versions without a tag", () => {
     expect(validatePackageVersions({ version: "0.1.0" }, { version: "0.1.0" }, cargo)).toBe(

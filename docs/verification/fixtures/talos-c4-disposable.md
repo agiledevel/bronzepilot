@@ -43,8 +43,8 @@ use wildcard endpoint or node entries.
 No fixture session may let `talosctl` load the host's ambient configuration
 (`~/.talos/config`), whose contexts point at owner clusters. On 2026-10-13 an
 unqualified `talosctl version` loaded it and requested the version of the
-owner's node `10.0.10.79`; the session stopped before provisioning (ledger
-blocker B6). The owner approved these rules the same day:
+owner's node `10.0.10.79`; the session stopped before provisioning (blocker
+B6). The owner approved these rules the same day:
 
 - the pinned binary is checked with `talosctl version --client` only;
 - every `talosctl` command that contacts a server names a fixture file with
@@ -55,7 +55,7 @@ blocker B6). The owner approved these rules the same day:
   With pinned `talosctl` v1.14.2 a `TALOSCONFIG` that names a missing file is
   ignored in favour of the ambient configuration, so the guard file must exist
   before the first command. The
-  [runbook](../../plans/foundation-finish/fixture-runbook.md#step-1-tools) holds
+  [runbook](runbook.md#step-1-tools) holds
   the exact commands and the check that the guard is in effect.
 
 Any `talosctl` output that names a node or endpoint outside this allowlist ends
@@ -209,7 +209,10 @@ or interface outside this fixture's own bridge and CIDR, and no change to the
 host's default zone. Each session re-applies these rules only to reprovision,
 destroys the fixture, and completes the restoration checklist below before it
 ends, unless the owner separately agrees to leave something in place and the
-session's ledger entry names it.
+session record names it.
+
+The owner also accepts indefinitely that the fixture's `10.79.0.0/24` route
+shadows the VPN route to those addresses while the fixture exists (2026-10-12).
 
 The Talos patch refresh that packet F1 had to perform — `talosctl`, the image,
 the Go module, and this manifest together — was executed with the pins in the
@@ -319,6 +322,8 @@ external file reference to `pnpm kubernetes:fixture`. It may perform only:
 - change ownership of exactly `/tmp/tpc4/kubeconfig` to the harness user and
   keep its mode at `0600`, so the user-scoped harness can read it. This changes
   no credential bytes; the file is removed with `/tmp/tpc4` during restoration.
+  The [runbook](runbook.md) does the same for the three Talos client files it
+  creates: `talosconfig`, `talosconfig.reader` and `talosconfig.etcdbackup`;
 
 - `GET` the one named namespace `talos-pilot-list-probe` to prove it does not
   already exist, then create that namespace;
@@ -549,8 +554,9 @@ Three scratch-manifest rejection invocations (wrong fixture ID, expected server
 version, and CA fingerprint) each exited before the Rust test process started.
 The CLI rejected each because manifests must resolve to the checked repository
 manifest. No Kubernetes request or resource creation occurred in those
-invocations; deterministic preflight tests separately reject each wrong value
-(and a wrong context) with zero synthetic-server requests. The namespace was
+invocations. A unit test of the identity check separately rejects each wrong
+value and a wrong context; the harness calls that check before it creates a
+client. The namespace was
 absent at the fresh-fixture baseline and the rejection invocations could not
 create it.
 

@@ -197,8 +197,9 @@ unsupported, empty, partial, and failure states.
           <StatusMessage
             role="status"
             tone="warning"
-            message={workloads.watchError ??
-              "Pod data is stale until a complete watch snapshot arrives."}
+            message={
+              workloads.watchError ?? "Pod data is stale until a complete watch snapshot arrives."
+            }
           />
         {:else if workloads.watchStatus === "failed"}
           <StatusMessage
@@ -224,7 +225,9 @@ unsupported, empty, partial, and failure states.
           <div class="min-w-0 overflow-x-auto rounded-base border border-surface-200-800">
             <table class="w-full min-w-[36rem] text-left text-sm">
               <caption class="sr-only">
-                Pod summaries for {query.data.namespace}, Kubernetes session {query.data.session_id}
+                Pod summaries for
+                {query.data.namespace}, Kubernetes session
+                {query.data.session_id}
               </caption>
               <thead class="bg-surface-100-900 text-surface-700-300">
                 <tr>

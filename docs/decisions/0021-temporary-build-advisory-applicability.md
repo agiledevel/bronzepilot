@@ -1,5 +1,7 @@
 # 0021 — Expiring build-only deepmerge applicability exception
 
+**Retired on 2026-12-26.** The exception expired on 2026-11-11 and then failed every build, as designed. `@sveltejs/vite-plugin-svelte` 7.4.0 no longer depends on deepmerge, so the scanner, the build guard and their tests were removed as this decision prescribes. `pnpm audit:npm` is again the plain registry scan. The text below is the historical decision.
+
 - **Status:** owner approved 2026-10-28; implemented in protected PR #9 (`2831d4a`), required PR/exact-main Foundation and Security passed; [qualification evidence](../verification/f9-linux-packages.md)
 - **Decision source:** user form `deepmerge-remediation`, answer `approve-scoped-temporary-exception`
 - **Expiry:** **2026-11-11 00:00:00 UTC** (the exception is invalid at that instant)

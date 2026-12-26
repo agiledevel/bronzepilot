@@ -41,8 +41,8 @@ function main(): void {
       cwd: repositoryRoot,
       env: {
         ...childEnvironment,
-        TALOS_PILOT_KUBERNETES_FIXTURE_MANIFEST: args.manifestPath,
-        TALOS_PILOT_KUBERNETES_FIXTURE_ADMIN_KUBECONFIG: args.adminKubeconfigPath,
+        BRONZEPILOT_KUBERNETES_FIXTURE_MANIFEST: args.manifestPath,
+        BRONZEPILOT_KUBERNETES_FIXTURE_ADMIN_KUBECONFIG: args.adminKubeconfigPath,
       },
       stdio: "inherit",
       shell: false,

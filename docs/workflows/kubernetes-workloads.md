@@ -35,5 +35,5 @@ authorization failures are not retried. Changing the session or query hides
 the prior snapshot so a late response cannot appear under a different context.
 
 See [application IPC](../protocol/application-ipc.md#kubernetes-credential-handles-and-sessions)
-for the backend contract and [Document 02](../plans/foundation-finish/02-f3-kubernetes-list-probe.md)
-for its limits and fixture evidence.
+for the backend contract and the [list probe evidence](../verification/milestone-1.md#f3-kubernetes-list-acceptance)
+for its limits and fixture results.

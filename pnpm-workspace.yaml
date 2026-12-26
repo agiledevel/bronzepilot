@@ -2,26 +2,25 @@ allowBuilds:
   edgedriver: false
   esbuild: true
   geckodriver: false
+  # `prepare` installs the hooks, so its own install script is not needed.
+  lefthook: false
 overrides:
-  "@puppeteer/browsers": 3.2.4
-  basic-ftp: 6.2.2
-  chokidar: 4.0.3
-  dompurify: 3.4.17
-  serialize-javascript: 7.1.3
-  # Security refresh: minimum patched patch release per supported undici
-  # major, keyed by major so each dependent keeps its declared line.
-  undici@6: 6.29.1
-  undici@7: 7.30.1
-  undici@8: 8.12.2
-minimumReleaseAgeExclude:
-  - "@playwright/test@1.64.0"
-  - playwright-core@1.64.0
-  - playwright@1.64.0
-  - vite@8.3.4
-  - "@wdio/native-core@1.3.0"
-  - "@wdio/native-spy@1.4.0"
-  - "@wdio/native-types@2.6.0"
-  - "@wdio/native-utils@2.8.0"
-  - "@wdio/tauri-plugin@1.5.0"
-  - "@wdio/tauri-service@1.5.0"
-  - "@puppeteer/browsers@3.2.4"
+  # Production: Monaco pins dompurify 3.4.17, which has open advisories.
+  dompurify: 3.5.0
+  # Development only: patched releases for the WebdriverIO/Mocha tool chain,
+  # whose declared ranges still resolve to versions with open advisories. Drop
+  # each entry once `pnpm audit:npm` passes without it.
+  cross-spawn: 7.1.2
+  css-what: 8.1.0
+  domutils: 4.1.2
+  glob: 14.0.9
+  minimatch: 11.0.20
+  parse5: 8.1.1
+  parse5-parser-stream: 8.1.1
+  semver@7: 7.8.6
+  ws@8: 8.23.4
+# svelte-check deletes this ambient declaration from the installed package on its
+# first run. The patch does it at install time, so lint sees the same types on a
+# fresh and on a used checkout. Recreate it with every Svelte update.
+patchedDependencies:
+  svelte@5.63.0: patches/svelte@5.63.0.patch

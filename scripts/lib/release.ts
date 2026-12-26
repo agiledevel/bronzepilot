@@ -68,9 +68,9 @@ export function validatePackageVersions(npm: unknown, tauri: unknown, cargo: unk
     throw new Error("The npm and Tauri package versions must match.");
   }
   const packages: unknown[] = cargo.packages;
-  const application = packages.filter((value) => isRecord(value) && value.name === "talos-pilot");
+  const application = packages.filter((value) => isRecord(value) && value.name === "bronzepilot");
   if (application.length !== 1 || !isRecord(application[0]) || application[0].version !== version) {
-    throw new Error("The resolved talos-pilot Cargo package version must match the npm version.");
+    throw new Error("The resolved bronzepilot Cargo package version must match the npm version.");
   }
   return version;
 }

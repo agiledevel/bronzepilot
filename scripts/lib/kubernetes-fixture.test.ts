@@ -122,7 +122,7 @@ describe("Kubernetes fixture manifest validation", () => {
 
 describe("Kubernetes fixture file references", () => {
   it("rejects ambient KUBECONFIG even when explicit file references are supplied", () => {
-    const scratch = mkdtempSync(join(tmpdir(), "talos-pilot-kube-fixture-test-"));
+    const scratch = mkdtempSync(join(tmpdir(), "bronzepilot-kube-fixture-test-"));
     const repository = join(scratch, "repo");
     const fixtures = join(repository, "tests", "fixtures");
     const outside = join(scratch, "admin.yaml");
@@ -151,7 +151,7 @@ describe("Kubernetes fixture file references", () => {
 
   it("requires the external admin credential file and checked manifest", () => {
     const root = resolve(".");
-    const credential = join(tmpdir(), `talos-pilot-admin-${String(process.pid)}.yaml`);
+    const credential = join(tmpdir(), `bronzepilot-admin-${String(process.pid)}.yaml`);
     writeFileSync(credential, "synthetic file reference");
     try {
       expect(() =>

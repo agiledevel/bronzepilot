@@ -1,13 +1,13 @@
 ---
 name: sveltekit
-description: "Reference for SvelteKit: filesystem routing, load functions, form actions, remote functions, page options, adapters, SPA and static output, hooks, and the SvelteKit 3 changes. Extracted from the official SvelteKit documentation. Talos Pilot does not use SvelteKit; use this only when evaluating or adopting it, or when reading SvelteKit-specific examples."
+description: "Reference for SvelteKit: filesystem routing, load functions, form actions, remote functions, page options, adapters, SPA and static output, hooks, and the SvelteKit 3 changes. Extracted from the official SvelteKit documentation. Bronzepilot does not use SvelteKit; use this only when evaluating or adopting it, or when reading SvelteKit-specific examples."
 ---
 
 # SvelteKit
 
 Framework reference distilled from the SvelteKit documentation linked from [svelte.dev/llms.txt](https://svelte.dev/llms.txt) (read at SvelteKit 3.0).
 
-**Talos Pilot is not a SvelteKit application.** The renderer is a client-only Svelte bundle built by Vite and loaded by Tauri; see [0008](../../../docs/decisions/0008-svelte-skeleton-renderer.md). Nothing here applies to current project code. `$app/*`, `#lib`, `+page.svelte`, `load`, and form actions do not exist in this repository, and examples that use them must be translated to plain Svelte before use. Adopting SvelteKit is a stack change that needs an owner decision.
+**Bronzepilot is not a SvelteKit application.** The renderer is a client-only Svelte bundle built by Vite and loaded by Tauri; see [0008](../../../docs/decisions/0008-svelte-skeleton-renderer.md). Nothing here applies to current project code. `$app/*`, `#lib`, `+page.svelte`, `load`, and form actions do not exist in this repository, and examples that use them must be translated to plain Svelte before use. Adopting SvelteKit is a stack change that needs an owner decision.
 
 ## What SvelteKit adds to Svelte
 
@@ -28,3 +28,7 @@ A filesystem router, data loading tied to routes, server rendering and prerender
 - Do not keep per-user data in module-level variables on the server: the process is shared between requests. Use `event.locals`, cookies, or context.
 - Read page state from `$app/state` (`page`, `navigating`, `updated`). `$app/stores` is removed in SvelteKit 3.
 - Use `<a href>` for navigation and `goto` only for programmatic navigation.
+
+---
+
+Adapted from the SvelteKit documentation, which is under the [MIT licence](LICENSE.txt).

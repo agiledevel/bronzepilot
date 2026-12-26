@@ -11,7 +11,7 @@ describe("normalizeToolVersion", () => {
   });
 
   it("leaves a tool that reports only a version unchanged", () => {
-    expect(normalizeToolVersion("libprotoc 36.2")).toBe("libprotoc 36.2");
+    expect(normalizeToolVersion("libprotoc 37.1")).toBe("libprotoc 37.1");
   });
 
   it("leaves the multi-token Go toolchain line unchanged", () => {

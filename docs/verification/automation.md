@@ -141,7 +141,7 @@ of the Svelte/Skeleton shell and the fixed desktop layout, including
 ### Sixth run at `11d4e19` — the desktop shell layout revision, with a real failure
 
 Foundation checks run 38122849142 (push) and Security scans run 38122849140
-(push) recorded the revision [the 2026-10-11 review](../plans/foundation-completion-flash.md)
+(push) recorded the revision [the 2026-10-11 review](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md)
 examined. Security passed all four jobs (Trivy, CodeQL `actions`, `CodeQL
 javascript-typescript`, `CodeQL rust`). The renderer job and `desktop
 (macos-15)`, `desktop (macos-15-intel)`, and `desktop (windows-2022)` passed;
@@ -291,3 +291,15 @@ darwin/amd64, darwin/arm64 or windows/amd64.
 Not executed here: the hosted Trivy job for this revision, which is pending until
 the branch is pushed with owner authorisation, and any macOS or Windows scan.
 This local reproduction is Linux x86_64 evidence only.
+
+## Known flaky test
+
+`storage::database::tests::concurrent_initialization_serializes_the_first_migration` failed twice on hosted Ubuntu with SQLite `DatabaseBusy`: at `c3ae5ef` (job 115039274573) and in Foundation 40209256768. It passed 25 of 25 local runs. No cause was found. [TP13](../implementation-plan.md) owns it; do not rerun a failure away without recording it.
+
+## Amendment: scheduled workflows failed until 2026-12-26
+
+- **Native tests** failed on all nine scheduled runs from 2026-10-26. Ubuntu and both macOS runners passed in the runs inspected before 2026-11-11. Windows failed five editor, chart and terminal cases, because the assertions counted Tauri's own `http://ipc.localhost` requests as foreign resources. By 2026-12-21 the Windows job also failed on a missing `unzip`.
+- **Every build** failed from 2026-11-11, when the exception in [decision 0021](../decisions/0021-temporary-build-advisory-applicability.md) expired.
+- **Security scans** failed from 2026-12-07 on five new Trivy findings in Go and npm dependencies.
+
+The corrections are in the 2026-12-26 dependency and CI change. Linux results are recorded there. The Windows native job then failed three cases for a second reason: WebView2 lists the script that the content security policy blocked as a page resource. The assertions now accept exactly that entry and require a separate violation for each blocked script. The job passed at `a31c7c7` ([51872267565](https://github.com/agiledevel/talos-pilot/actions/runs/51872267565)).

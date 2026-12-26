@@ -2,8 +2,8 @@
 
 Opened: 2026-10-26. Source: local `ft-linux-package-qualification`, branched
 from merged `main` `4a2f9914ddac222433ba99437e8aa39d54314078` (PR #5).
-Packet: [document 08](../plans/foundation-finish/08-f9-linux-packages.md). The
-[S4 launch prompt](../plans/foundation-finish/s4-launch-prompt.md) starts
+Packet: [document 08](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/08-f9-linux-packages.md). The
+[S4 launch prompt](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/s4-launch-prompt.md) starts
 **S4-A only**.
 
 This record is append-only evidence, not a plan. A row stays `pending` until the
@@ -249,7 +249,7 @@ payloads were removed. This is a dirty-tree local RPM, not hosted immutable-SHA
 artifact evidence and not an installed desktop guest.
 
 Final aggregate/native results and hosted delivery status are recorded in the
-corresponding [ledger entry](../plans/foundation-finish/ledger.md). A fresh
+corresponding [ledger entry](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/ledger.md). A fresh
 four-target qualification plus downloaded Linux artifact verification remains
 required before accepting F9-01; no previous run or local reproduction substitutes
 for it.

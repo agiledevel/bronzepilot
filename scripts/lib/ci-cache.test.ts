@@ -28,24 +28,24 @@ describe("Cargo cache retention", () => {
   });
   it("retains two most recently accessed entries per runner, family and ref", () => {
     const caches = [
-      cache(1, "cargo-v2-ubuntu-22.04-a"),
-      cache(2, "cargo-v2-ubuntu-22.04-b"),
-      cache(3, "cargo-v2-ubuntu-22.04-c"),
-      cache(4, "native-v2-ubuntu-22.04-a"),
-      cache(5, "cargo-v2-macos-15-a"),
-      cache(6, "cargo-v2-ubuntu-22.04-a", "refs/heads/main"),
+      cache(1, "rust-v3-ubuntu-22.04-a"),
+      cache(2, "rust-v3-ubuntu-22.04-b"),
+      cache(3, "rust-v3-ubuntu-22.04-c"),
+      cache(4, "package-v3-ubuntu-22.04-a"),
+      cache(5, "rust-v3-macos-15-a"),
+      cache(6, "rust-v3-ubuntu-22.04-a", "refs/heads/main"),
     ];
     expect(cachesToDelete(caches, new Set(), new Set()).map((entry) => entry.id)).toEqual([1]);
     expect(cachesToDelete(caches, new Set(["refs/pull/2/merge"]), new Set())).toEqual([]);
   });
 
-  it("does not remove a legacy cache until that runner/ref has a replacement", () => {
-    const old = cache(1, "cargo-v1-windows-2022-old");
-    expect(cachesToDelete([old, cache(2, "cargo-v2-macos-15-new")], new Set(), new Set())).toEqual(
+  it("does not remove an older key version until that runner/ref has a replacement", () => {
+    const old = cache(1, "rust-v2-windows-2022-old");
+    expect(cachesToDelete([old, cache(2, "rust-v3-macos-15-new")], new Set(), new Set())).toEqual(
       [],
     );
     expect(
-      cachesToDelete([old, cache(2, "cargo-v2-windows-2022-new")], new Set(), new Set()),
+      cachesToDelete([old, cache(2, "rust-v3-windows-2022-new")], new Set(), new Set()),
     ).toEqual([old]);
   });
 
@@ -62,7 +62,7 @@ describe("Cargo cache retention", () => {
         actions_caches: [
           {
             id: 1,
-            key: "cargo-v2-x",
+            key: "rust-v3-x",
             ref: "refs/heads/main",
             last_accessed_at: "2026-10-22T12:00:00Z",
           },

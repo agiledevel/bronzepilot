@@ -215,7 +215,6 @@ fn parse_document(bytes: &[u8]) -> Result<Kubeconfig, KubeconfigError> {
                 max_events: 100_000,
                 max_nodes: 50_000,
                 max_total_scalar_bytes: MAX_DOCUMENT_BYTES,
-                max_total_comment_bytes: 0,
                 max_anchors: 256,
                 max_aliases: 512,
                 max_recorded_anchor_bytes: MAX_DOCUMENT_BYTES,

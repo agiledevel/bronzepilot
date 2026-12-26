@@ -3,7 +3,7 @@ import { basename, join, resolve } from "node:path";
 
 import { collectNotices, type CommandRunner } from "./collect.ts";
 import { describe, readBoundedFile } from "./files.ts";
-import { inspectPayload } from "./payload.ts";
+import { LICENSE_PATH, inspectPayload } from "./payload.ts";
 import {
   MANIFEST_PATH,
   NOTICES_PATH,
@@ -112,7 +112,7 @@ function summarize(rendered: RenderedNotices): string {
  * writes: it regenerates from the live locked inputs and fails on any
  * difference, missing file, unexpected file in `legal/`, malformed manifest or
  * inconsistent artifact pair. `check-packaged` compares an extracted installed
- * payload with the committed artifacts.
+ * payload with the committed artifacts and the application licence.
  *
  * @throws When the graph cannot be collected, a bound is exceeded, or the
  *   requested comparison fails; the message names every difference found.
@@ -175,8 +175,12 @@ export function runNoticeCli(argv: readonly string[], options: NoticeCliOptions)
     throw new Error("The committed notice artifacts are missing; run pnpm notices:generate.");
   }
   assertArtifactPair(notices, manifest);
+  const license = readCommitted(options.root, LICENSE_PATH, limits.noticesBytes);
+  if (license === undefined) {
+    throw new Error("The application licence file LICENSE is missing from the repository root.");
+  }
   const report = inspectPayload({
-    expected: { manifest, notices },
+    expected: { license, manifest, notices },
     limits,
     payloadRoot: resolve(payloadRoot),
   });

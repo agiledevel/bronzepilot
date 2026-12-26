@@ -14,7 +14,7 @@ function sha256(text: string): string {
 
 /** Writes a curated-source tree and returns its root. */
 function fixture(registry: unknown, files: Readonly<Record<string, string>> = {}): string {
-  const root = mkdtempSync(join(tmpdir(), "talos-pilot-notices-sources-"));
+  const root = mkdtempSync(join(tmpdir(), "bronzepilot-notices-sources-"));
   temporaryRoots.push(root);
   const directory = join(root, "legal", "sources");
   mkdirSync(directory, { recursive: true });
@@ -155,7 +155,7 @@ describe("curated notice registry", () => {
   });
 
   it("reports a missing registry instead of treating it as empty", () => {
-    const root = mkdtempSync(join(tmpdir(), "talos-pilot-notices-sources-"));
+    const root = mkdtempSync(join(tmpdir(), "bronzepilot-notices-sources-"));
     temporaryRoots.push(root);
     expect(() => loadNoticeRegistry(root)).toThrow("Missing curated notice registry");
   });

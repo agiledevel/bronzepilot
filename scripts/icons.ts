@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { canonicalIcns } from "./lib/icns.ts";
 
 // Regenerate through the pinned CLI; compare bytes rather than trusting a stored checksum.
-const temporary = mkdtempSync(join(tmpdir(), "talos-pilot-icons-"));
+const temporary = mkdtempSync(join(tmpdir(), "bronzepilot-icons-"));
 try {
   execFileSync(
     process.execPath,

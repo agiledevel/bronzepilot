@@ -55,7 +55,7 @@ async function startSyntheticApiserver(): Promise<{
   directory: string;
   child: ChildProcess;
 } | null> {
-  const directory = mkdtempSync(join(tmpdir(), "talos-pilot-native-kubernetes-"));
+  const directory = mkdtempSync(join(tmpdir(), "bronzepilot-native-kubernetes-"));
   const child = spawn(syntheticServer, ["--dir", directory], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -108,22 +108,23 @@ async function stopSyntheticApiserver(synthetic: {
   return exited || child.exitCode !== null || child.signalCode !== null;
 }
 
-const initialHelperCount = helperProcessCount();
-const buildStatus = run(packageManager, [
-  "tauri",
-  "build",
-  "--config",
-  "src-tauri/tauri.native-test.conf.json",
-  "--features",
-  "native-test",
-  "--no-bundle",
-  "--",
-  "--locked",
-]);
-if (buildStatus !== 0) {
-  process.exitCode = buildStatus;
-} else {
-  const exampleStatus = run("cargo", [
+/** Builds the native-test application and the synthetic API server it reads. */
+function build(): number {
+  const application = run(packageManager, [
+    "tauri",
+    "build",
+    "--config",
+    "src-tauri/tauri.native-test.conf.json",
+    "--features",
+    "native-test",
+    "--no-bundle",
+    "--",
+    "--locked",
+  ]);
+  if (application !== 0) {
+    return application;
+  }
+  return run("cargo", [
     "build",
     "--locked",
     "--release",
@@ -134,43 +135,49 @@ if (buildStatus !== 0) {
     "--example",
     "kubernetes-synthetic-apiserver",
   ]);
-  if (exampleStatus !== 0) {
-    process.exitCode = exampleStatus;
-  } else {
-    const synthetic = await startSyntheticApiserver();
-    if (synthetic === null) {
-      process.stderr.write(
-        `The synthetic Kubernetes endpoint did not start from ${syntheticServer}; the native Kubernetes suite cannot run.\n`,
-      );
-      process.exitCode = 1;
-    } else {
-      const useVirtualDisplay = process.platform === "linux" && process.env.DISPLAY === undefined;
-      const webdriverCommand = useVirtualDisplay ? "xvfb-run" : packageManager;
-      const webdriverArgs = useVirtualDisplay
-        ? ["-a", packageManager, "exec", "wdio", "run", "wdio.native.conf.ts"]
-        : ["exec", "wdio", "run", "wdio.native.conf.ts"];
-      const webdriverStatus = run(webdriverCommand, webdriverArgs, {
-        ...process.env,
-        TALOS_PILOT_NATIVE_TEST_KUBERNETES_DIR: synthetic.directory,
-      });
-      const endpointStopped = await stopSyntheticApiserver(synthetic);
-      if (!endpointStopped) {
-        process.stderr.write("The synthetic Kubernetes endpoint did not exit.\n");
-      }
-      const cleaned = await waitForHelperCount(initialHelperCount, 10_000);
-      if (!cleaned) {
-        process.stderr.write(
-          "The native test left a helper process running after application shutdown.\n",
-        );
-        process.exitCode = 1;
-      } else if (!endpointStopped) {
-        process.exitCode = 1;
-      } else {
-        process.stdout.write(
-          "No helper process or synthetic endpoint remained after the native suite.\n",
-        );
-        process.exitCode = webdriverStatus;
-      }
-    }
-  }
 }
+
+/** Runs the WebDriver suite and requires every process it started to exit. */
+async function runSuite(): Promise<number> {
+  const initialHelperCount = helperProcessCount();
+  const synthetic = await startSyntheticApiserver();
+  if (synthetic === null) {
+    process.stderr.write(
+      `The synthetic Kubernetes endpoint did not start from ${syntheticServer}; the native Kubernetes suite cannot run.\n`,
+    );
+    return 1;
+  }
+  const useVirtualDisplay = process.platform === "linux" && process.env.DISPLAY === undefined;
+  const suite = [packageManager, "exec", "wdio", "run", "wdio.native.conf.ts"];
+  const [command, ...args] = useVirtualDisplay ? ["xvfb-run", "-a", ...suite] : suite;
+  const status = run(command ?? packageManager, args, {
+    ...process.env,
+    BRONZEPILOT_NATIVE_TEST_KUBERNETES_DIR: synthetic.directory,
+  });
+  const endpointStopped = await stopSyntheticApiserver(synthetic);
+  if (!endpointStopped) {
+    process.stderr.write("The synthetic Kubernetes endpoint did not exit.\n");
+  }
+  const cleaned = await waitForHelperCount(initialHelperCount, 10_000);
+  if (!cleaned) {
+    process.stderr.write(
+      "The native test left a helper process running after application shutdown.\n",
+    );
+  }
+  if (!endpointStopped || !cleaned) {
+    return 1;
+  }
+  process.stdout.write(
+    "No helper process or synthetic endpoint remained after the native suite.\n",
+  );
+  return status;
+}
+
+// Reusing the last build shortens work on the specs themselves. It proves
+// nothing about later application changes, so only a full run is evidence.
+const reuseBuild = process.argv.includes("--no-build");
+if (reuseBuild) {
+  process.stdout.write("Reusing the last native-test build; this run is not evidence.\n");
+}
+const buildStatus = reuseBuild ? 0 : build();
+process.exitCode = buildStatus === 0 ? await runSuite() : buildStatus;

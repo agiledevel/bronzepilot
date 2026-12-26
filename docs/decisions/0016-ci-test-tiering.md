@@ -56,7 +56,7 @@ It uses the same pinned toolchain and desktop setup as the foundation desktop
 jobs, runs the full four-runner matrix (`ubuntu-22.04`, `macos-15`,
 `macos-15-intel`, `windows-2022`), and executes `pnpm test:native` after the
 build it requires. It uploads its logs or other bounded evidence artifacts and
-reports the run URL in the ledger.
+reports the run URL on the pull request.
 
 The required `Foundation checks` workflow no longer runs `pnpm test:native`.
 The native workflow is not a required branch-protection check, but a change that
@@ -127,9 +127,9 @@ run for that revision.
 Required CI becomes faster and no longer depends on native display or helper
 test infrastructure. Native IPC and packaging changes need an explicit
 `workflow_dispatch` run or a recorded local run before merge, so the evidence
-burden moves to the session and ledger. Release qualification must call the
+burden moves to the session and the pull request. Release qualification must call the
 native workflow explicitly; it must not assume the foundation run covered it.
-Live fixture evidence remains local, so the ledger must distinguish it from
+Live fixture evidence remains local, so the record must distinguish it from
 hosted CI.
 
 The `Foundation checks` cache currently prunes first-party artifacts using the
@@ -158,7 +158,7 @@ The fixture allowlist and the no-ambient-credential rules remain unchanged.
    foundation-completion plan to describe the tiers.
 6. Validate both workflows with the pinned actionlint, push, run required CI on
    a pull request, dispatch the native workflow for the same revision, and
-   record both results in the ledger.
+   record both results on the pull request.
 7. Prove the required check set still fails on a deterministic defect and that
    the native workflow can be dispatched for a non-default branch revision.
 8. Record that a native-boundary change without a native-tier result remains
@@ -173,5 +173,9 @@ The fixture allowlist and the no-ambient-credential rules remain unchanged.
   revision.
 - A release QA rehearsal that calls the native workflow and records its
   run URL.
-- A ledger entry naming the run IDs, the required/non-required status, and any
+- A record naming the run IDs, the required/non-required status, and any
   runner that did not execute.
+
+**Result, 2026-10-22.** The required set passed without the native suite in Foundation 39866348063. A deliberate syntax defect failed Foundation 39866435634. The native suite passed on all four runners in Native 39866577346, from a scratch branch at `3a0ac70`, before the editor, terminal and chart specs existed. The first scheduled runs on `main` failed on Windows, see [TP01](../implementation-plan.md#tp01--restore-main).
+
+**Kubernetes-only fixtures (owner, 2026-10-12).** Versions 1.35 and 1.37 use kind on the existing Docker daemon with node images pinned by digest and disposable clusters named `talos-pilot-*`. Existing containers are never touched.

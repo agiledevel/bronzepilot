@@ -1,10 +1,10 @@
 # F6 offline YAML editor and packaged CSP evidence
 
 Date opened: 2026-10-23. Packet:
-[05 F6 editor workers and CSP](../plans/foundation-finish/05-f6-editor-workers-csp.md).
+[05 F6 editor workers and CSP](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/05-f6-editor-workers-csp.md).
 Base revision: `d9db19b` on `ft-foundation-completion`. Final revision: the
 commit carrying this record. This record follows the
-[series ledger](../plans/foundation-finish/ledger.md), which carries the summary
+[series ledger](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/ledger.md), which carries the summary
 and the next action.
 
 Document 05 was taken before the fixture document 04 because the owner answered
@@ -18,8 +18,8 @@ skipped, renderer/browser and CodeQL reused executed evidence from `facf409`).
 ## Current follow-up — 2026-10-25
 
 **Latest disposition:** S1's initial acceptance below is superseded by a separate
-review's three P2 findings. The [corrective plan](../plans/foundation-finish/follow-up-to-m2.md#s1--bound-editordiff-input-and-validation-work-document-05-follow-up)
-and [launch prompt](../plans/foundation-finish/s1-launch-prompt.md) are **READY**;
+review's three P2 findings. The [corrective plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/follow-up-to-m2.md#s1--bound-editordiff-input-and-validation-work-document-05-follow-up)
+and [launch prompt](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/s1-launch-prompt.md) are **READY**;
 implementation acceptance/document 05 is in progress until the corrective tree
 has its required final qualification. Earlier results remain attributed, not
 fresh evidence for changed code. S0's owner exception/B11 are unchanged.
@@ -30,7 +30,7 @@ failed (14/16 and 15/16). Menu keyboard focus/selection failed in both; editor
 reset timed out in the first. Unexpected same-URL reloads appeared in the first
 traces, with cause not yet established. Document 05 is reopened for B11 browser
 stabilization and F6-B1 editor input/model/worker bounds, as defined by
-[S0/S1 of the follow-up plan](../plans/foundation-finish/follow-up-to-m2.md).
+[S0/S1 of the follow-up plan](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/follow-up-to-m2.md).
 The parser's 64 KiB check alone does not bound model retention or bytes queued
 to the worker. Earlier Linux native evidence remains recorded below; no fresh
 native, installed-package or other-platform pass is claimed by this review.
@@ -233,7 +233,7 @@ known vulnerabilities, then `pnpm test:e2e` ran **16 tests with 2 workers and
 passed in 31.2 s**. That run produced no failure artifacts because it passed.
 The Ubuntu desktop job in the same run failed earlier, in an unrelated flaky
 storage test (`storage::database::tests::concurrent_initialization_serializes_the_first_migration`,
-SQLite `DatabaseBusy`), which is recorded in the ledger and passed 25/25 locally;
+SQLite `DatabaseBusy`), a [known flake](automation.md#known-flaky-test) that passed 25/25 locally;
 it prevented the hosted Rust advisory steps from running, not the browser gate.
 
 ### Failure-artifact contract
@@ -571,7 +571,7 @@ claimed, and the GC probe is Chromium/source-level evidence only.
 
 A subsequent owner-requested review found a remaining model-size bypass: Monaco
 normalizes CR/LF/CRLF endings, so a raw 65,536-byte candidate can become a
-65,537-byte model. The [corrective plan and results](../plans/foundation-finish/s1-normalized-bounds-correction.md)
+65,537-byte model. The [corrective plan and results](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/s1-normalized-bounds-correction.md)
 record the acceptance criteria and execution. This supplements the historical
 S1/P2 evidence above rather than relabelling earlier runs as covering this case.
 
@@ -611,5 +611,6 @@ binary and verifying 67,079 symbols / 5 recorded advisories. The linked plan
 records exact commands, hashes, cleanup, retained failure/diagnostic logs and
 limits. The mixed-newline regressions are browser/source-module evidence;
 packaged native editor/diff/CSP/offline/cleanup rows are a fresh separate run,
-not a claim that the exact mixed-newline inputs ran natively. Hosted disposition
-for the pushed correction is recorded in the ledger.
+not a claim that the exact mixed-newline inputs ran natively. The pushed
+correction passed at `a8e9267`: Foundation [40225047390](https://github.com/agiledevel/talos-pilot/actions/runs/40225047390) and
+Security [40225047399](https://github.com/agiledevel/talos-pilot/actions/runs/40225047399).

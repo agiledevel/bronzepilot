@@ -1,0 +1,6 @@
+interface:
+  display_name: "Bronzepilot TypeScript"
+  short_description: "Develop strict TypeScript contracts with Oxc tooling"
+  default_prompt: "Use $bronzepilot-typescript to implement and verify the requested Bronzepilot change."
+policy:
+  allow_implicit_invocation: true

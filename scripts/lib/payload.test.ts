@@ -13,12 +13,12 @@ import {
 } from "./payload";
 
 const script = resolve("scripts/check-payload.ts");
-const main = "usr/bin/talos-pilot";
-const helper = "usr/lib/Talos Pilot/binaries/talos-pilot-helper";
+const main = "usr/bin/bronzepilot";
+const helper = "usr/lib/Bronzepilot/binaries/bronzepilot-helper";
 let fixture: string;
 
 beforeEach(() => {
-  fixture = mkdtempSync(join(tmpdir(), "talos-pilot-payload-"));
+  fixture = mkdtempSync(join(tmpdir(), "bronzepilot-payload-"));
 });
 afterEach(() => {
   rmSync(fixture, { recursive: true, force: true });
@@ -96,7 +96,7 @@ describe("packaged payload allowlists", () => {
     expect(() =>
       validatePayload(
         "linux-deb",
-        entries([main, true], [helper, true], ["usr/lib/Talos Pilot/binaries/wdio-driver", false]),
+        entries([main, true], [helper, true], ["usr/lib/Bronzepilot/binaries/wdio-driver", false]),
       ),
     ).toThrow("maintainer or test tool");
   });
@@ -111,7 +111,7 @@ describe("packaged payload allowlists", () => {
     expect(() =>
       validatePayload(
         "linux-deb",
-        entries([main, true], [helper, true], ["usr/lib/Talos Pilot/libsomething.so", true]),
+        entries([main, true], [helper, true], ["usr/lib/Bronzepilot/libsomething.so", true]),
       ),
     ).not.toThrow();
   });
@@ -130,8 +130,8 @@ describe("packaged payload allowlists", () => {
       validatePayload(
         "macos-app",
         entries(
-          ["Contents/MacOS/talos-pilot", true],
-          ["Contents/Resources/binaries/talos-pilot-helper", true],
+          ["Contents/MacOS/bronzepilot", true],
+          ["Contents/Resources/binaries/bronzepilot-helper", true],
           ["Contents/Frameworks/libfoo.1.dylib", true],
           ["Contents/Frameworks/libbar.dylib", true],
         ),
@@ -217,8 +217,8 @@ describe("packaged payload allowlists", () => {
 
   it("accepts the macOS app programs and rejects an undeclared one", () => {
     const app = entries(
-      ["Contents/MacOS/talos-pilot", true],
-      ["Contents/Resources/binaries/talos-pilot-helper", true],
+      ["Contents/MacOS/bronzepilot", true],
+      ["Contents/Resources/binaries/bronzepilot-helper", true],
     );
     expect(() => validatePayload("macos-app", app)).not.toThrow();
     expect(() =>
@@ -229,15 +229,15 @@ describe("packaged payload allowlists", () => {
 
 describe("ordinary release output exclusion", () => {
   it("requires exactly the application program, ignoring dep files", () => {
-    expect(releaseOutputProgram("x86_64-pc-windows-msvc")).toBe("talos-pilot.exe");
+    expect(releaseOutputProgram("x86_64-pc-windows-msvc")).toBe("bronzepilot.exe");
     expect(() =>
       validateReleaseOutput(
         "x86_64-unknown-linux-gnu",
-        entries(["talos-pilot", true], ["talos-pilot.d", false]),
+        entries(["bronzepilot", true], ["bronzepilot.d", false]),
       ),
     ).not.toThrow();
     expect(() =>
-      validateReleaseOutput("x86_64-pc-windows-msvc", entries(["talos-pilot.exe", true])),
+      validateReleaseOutput("x86_64-pc-windows-msvc", entries(["bronzepilot.exe", true])),
     ).not.toThrow();
   });
 
@@ -245,15 +245,15 @@ describe("ordinary release output exclusion", () => {
     expect(() =>
       validateReleaseOutput(
         "x86_64-unknown-linux-gnu",
-        entries(["talos-pilot", true], ["export_ipc_types", true], ["talos-pilot.d", false]),
+        entries(["bronzepilot", true], ["export_ipc_types", true], ["bronzepilot.d", false]),
       ),
     ).toThrow("maintainer or test tool");
     expect(() =>
       validateReleaseOutput(
         "x86_64-unknown-linux-gnu",
-        entries(["talos-pilot", true], ["another-program", true]),
+        entries(["bronzepilot", true], ["another-program", true]),
       ),
-    ).toThrow("must contain only talos-pilot");
+    ).toThrow("must contain only bronzepilot");
   });
 });
 
@@ -261,7 +261,7 @@ describe("payload CLI", () => {
   it("inspects an extracted DEB payload and fails the exporter case", () => {
     writeExecutable(main);
     writeExecutable(helper);
-    const legal = join(fixture, "usr/lib/Talos Pilot/legal/THIRD-PARTY-NOTICES.txt");
+    const legal = join(fixture, "usr/lib/Bronzepilot/legal/THIRD-PARTY-NOTICES.txt");
     mkdirSync(join(legal, ".."), { recursive: true });
     writeFileSync(legal, "notice");
     const check = () =>
@@ -279,9 +279,9 @@ describe("payload CLI", () => {
   });
 
   it("inspects a release output directory", () => {
-    writeExecutable("talos-pilot");
-    writeExecutable("binaries/talos-pilot-helper");
-    writeFileSync(join(fixture, "talos-pilot.d"), "deps");
+    writeExecutable("bronzepilot");
+    writeExecutable("binaries/bronzepilot-helper");
+    writeFileSync(join(fixture, "bronzepilot.d"), "deps");
     const check = () =>
       execFileSync(
         process.execPath,

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import type { Options } from "@wdio/types";
 import type { TauriCapabilities } from "@wdio/tauri-service";
 
-const executableName = process.platform === "win32" ? "talos-pilot.exe" : "talos-pilot";
+const executableName = process.platform === "win32" ? "bronzepilot.exe" : "bronzepilot";
 const application = resolve("src-tauri/target/release", executableName);
 const capabilities: TauriCapabilities[] = [
   {

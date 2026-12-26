@@ -1,11 +1,12 @@
 [package]
-name = "talos-pilot"
+name = "bronzepilot"
 version = "0.1.0"
 description = "Talos and Kubernetes desktop management"
 edition = "2024"
-rust-version = "1.99"
+license = "GPL-3.0-only"
+rust-version = "1.100"
 publish = false
-default-run = "talos-pilot"
+default-run = "bronzepilot"
 
 [features]
 default = []
@@ -17,40 +18,40 @@ native-test = [
 ]
 
 [build-dependencies]
-prost-build = "=0.14.4"
-tauri-build = { version = "=2.7.1", features = [] }
+prost-build = "=0.14.6"
+tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
-base64 = "=0.22.1"
-bytes = "=1.12.1"
+base64 = "=0.23.1"
+bytes = "=1.12.2"
 chacha20poly1305 = { version = "=0.11.0", features = ["zeroize"] }
-getrandom = "=0.4.3"
+getrandom = "=0.4.4"
 futures-util = { version = "=0.3.34", default-features = false, features = ["io"] }
-http = "=1.5.0"
+http = "=1.6.0"
 http-body = "=1.1.0"
-k8s-openapi = { version = "=0.28.0", default-features = false, features = ["v1_36"] }
-kube = { version = "=4.2.0", default-features = false, features = [
+k8s-openapi = { version = "=0.29.0", default-features = false, features = ["v1_36"] }
+kube = { version = "=5.3.0", default-features = false, features = [
   "client",
   "config",
   "ring",
   "rustls-tls",
   "runtime",
 ] }
-pem = "=3.0.6"
-prost = "=0.14.4"
-rcgen = { version = "=0.14.10", optional = true }
-rusqlite = { version = "=0.40.2", default-features = false, features = ["bundled"] }
+pem = "=4.0.1"
+prost = "=0.14.6"
+rcgen = { version = "=0.14.12", optional = true }
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 secrecy = "=0.10.3"
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
-serde-saphyr = { version = "=1.3.0", default-features = false, features = ["deserialize"] }
-tauri = { version = "=2.12.1", features = [] }
-tauri-plugin-dialog = "=2.8.1"
-tauri-plugin-wdio = { version = "=1.5.0", optional = true }
-tauri-plugin-wdio-webdriver = { version = "=1.5.0", optional = true }
-thiserror = "=2.0.21"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+serde-saphyr = { version = "=3.1.0", default-features = false, features = ["deserialize"] }
+tauri = { version = "=2.13.1", features = [] }
+tauri-plugin-dialog = "=2.9.0"
+tauri-plugin-wdio = { version = "=2.0.0", optional = true }
+tauri-plugin-wdio-webdriver = { version = "=2.0.0", optional = true }
+thiserror = "=2.0.24"
 tower = { version = "=0.5.3", default-features = false }
-tokio = { version = "=1.53.3", features = [
+tokio = { version = "=1.55.0", features = [
   "io-util",
   "macros",
   "net",
@@ -66,12 +67,12 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = [
   "tls12",
 ], optional = true }
 ts-rs = { version = "=12.0.1", features = ["serde-compat"] }
-url = "=2.5.8"
-zeroize = "=1.9.1"
+url = "=2.5.9"
+zeroize = "=1.9.2"
 
 [dev-dependencies]
-rcgen = "=0.14.10"
-sha2 = "=0.10.9"
+rcgen = "=0.14.12"
+sha2 = "=0.11.3"
 tempfile = "=3.27.0"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = [
   "logging",
@@ -102,3 +103,11 @@ unsafe_code = "forbid"
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+# File and line in backtraces are enough for the tests. Full debug information
+# for every dependency multiplies the size of `target` and slows each link.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

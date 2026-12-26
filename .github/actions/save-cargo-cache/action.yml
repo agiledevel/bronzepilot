@@ -1,0 +1,25 @@
+name: Save compiled Rust dependencies
+description: >-
+  Removes first-party output and saves the dependency build under the key that
+  setup-rust reported. Call it only after every target of the lane compiled.
+inputs:
+  key:
+    description: The cache-key output of setup-rust
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Drop first-party artifacts
+      shell: bash
+      run: |
+        cargo clean --manifest-path src-tauri/Cargo.toml --locked --package bronzepilot
+        cargo clean --manifest-path src-tauri/Cargo.toml --locked --package bronzepilot --release
+        rm -rf src-tauri/target/doc
+    - name: Save compiled dependencies
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          src-tauri/target
+        key: ${{ inputs.key }}

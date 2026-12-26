@@ -2,7 +2,7 @@ import * as monaco from "monaco-editor/editor/editor.api";
 import { editorRuntime } from "../../lib/state/editorRuntimeDiagnostics.svelte";
 
 /** Language identity registered for the synthetic YAML feasibility surface. */
-export const YAML_LANGUAGE_ID = "talos-pilot-yaml";
+export const YAML_LANGUAGE_ID = "bronzepilot-yaml";
 
 let environmentInstalled = false;
 let languageRegistered = false;
@@ -14,8 +14,8 @@ let languageRegistered = false;
  * WCAG AA contrast on Monaco's inserted-line diff background; the dark theme
  * keeps Monaco's dark base. Everything else inherits the built-in base theme.
  */
-const LIGHT_THEME = "talos-pilot-light";
-const DARK_THEME = "talos-pilot-dark";
+const LIGHT_THEME = "bronzepilot-light";
+const DARK_THEME = "bronzepilot-dark";
 
 /**
  * Installs the Monaco worker factory before any editor is created.
@@ -39,7 +39,7 @@ export function installMonacoEnvironment(): void {
     getWorker: () => {
       const worker = editorRuntime.trackWorker(
         new Worker(new URL("./monacoEditor.worker.ts", import.meta.url), {
-          name: "talos-pilot-monaco-worker",
+          name: "bronzepilot-monaco-worker",
           type: "module",
         }),
       );

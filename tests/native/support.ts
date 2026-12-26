@@ -274,6 +274,34 @@ export function expectBaseline(runtime: string): void {
 }
 
 /**
+ * Host that serves Tauri's IPC protocol where the WebView cannot use a custom
+ * scheme. Windows WebView2 maps `ipc://` to `http://ipc.localhost`, which the
+ * application's `connect-src` allows and which never leaves the process.
+ */
+const NATIVE_IPC_HOST = "ipc.localhost";
+
+/** Tells an application IPC request apart from an asset or network request. */
+function isNativeIpcUrl(resource: string, base: string): boolean {
+  const parsed = new URL(resource, base);
+  return parsed.protocol === "http:" && parsed.host === NATIVE_IPC_HOST;
+}
+
+/**
+ * Script URL that {@link expectCspDenial} injects. The packaged CSP must deny
+ * it, and its reserved `.invalid` host never resolves.
+ */
+const CSP_PROBE_URL = "https://example.invalid/bronzepilot-csp.js";
+
+/**
+ * Tells the two requests that are not assets apart from everything else a
+ * WebView lists: application IPC and the denied CSP probe. WebView2 lists a
+ * denied request too, and keeps it when the next spec file reuses the page.
+ */
+export function isExpectedNonAsset(resource: string, base: string): boolean {
+  return resource === CSP_PROBE_URL || isNativeIpcUrl(resource, base);
+}
+
+/**
  * Asserts that every observable asset came from the application origin.
  *
  * WebKitGTK exposes no Resource Timing entries, so the injected stylesheet and
@@ -284,7 +312,8 @@ export function expectLocalResources(snapshot: AppSnapshot): void {
   // The packaged app is served from a custom `tauri://` scheme, whose URL
   // `.origin` is the string "null"; compare protocol and host explicitly.
   const base = new URL(snapshot.origin);
-  for (const resource of [...snapshot.resources, ...snapshot.stylesheets, ...snapshot.scripts]) {
+  const requests = snapshot.resources.filter((url) => !isExpectedNonAsset(url, snapshot.origin));
+  for (const resource of [...requests, ...snapshot.stylesheets, ...snapshot.scripts]) {
     assert.equal(resource.startsWith("blob:"), false, `Unexpected blob asset: ${resource}`);
     const parsed = new URL(resource, snapshot.origin);
     assert.equal(
@@ -315,15 +344,17 @@ export async function installOfflineProbe(): Promise<string> {
     Reflect.set(globalThis, "__talosF7NetworkAttempts", attempts);
     document.addEventListener("securitypolicyviolation", (event) => {
       const directive: unknown = Reflect.get(event, "violatedDirective");
+      const blocked: unknown = Reflect.get(event, "blockedURI");
       if (typeof directive === "string" && violations.length < 32) {
-        violations.push(directive);
+        violations.push(`${directive} ${String(blocked)}`);
       }
     });
     const originalFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const parsed = new URL(url, location.href);
-      if (parsed.origin === location.origin) {
+      // The second origin is Tauri's IPC endpoint on Windows; see NATIVE_IPC_HOST.
+      if (parsed.origin === location.origin || parsed.origin === "http://ipc.localhost") {
         return originalFetch(input, init);
       }
       if (attempts.length < 32) {
@@ -340,11 +371,12 @@ export async function installOfflineProbe(): Promise<string> {
 }
 
 /**
- * Injects an inline and an unauthorized-origin script and waits for the CSP
- * denial, without accepting a successful load as a pass.
+ * Injects an inline and an unauthorized-origin script and requires a CSP denial
+ * for each of them, without accepting a successful load as a pass. Call
+ * {@link installOfflineProbe} first; it records the violations.
  */
 export async function expectCspDenial(): Promise<void> {
-  await browser.tauri.execute(() => {
+  await browser.tauri.execute((_tauri, probeUrl) => {
     const inline = document.createElement("script");
     inline.textContent = "globalThis.__talosF7InlineRan = true";
     document.body.append(inline);
@@ -352,35 +384,34 @@ export async function expectCspDenial(): Promise<void> {
     remote.addEventListener("load", () => {
       Reflect.set(globalThis, "__talosF7RemoteRan", true);
     });
-    remote.src = "https://example.invalid/talos-pilot-f7-csp.js";
+    remote.src = probeUrl;
     document.body.append(remote);
     inline.remove();
     remote.remove();
-  });
+  }, CSP_PROBE_URL);
+  // A WebView may report only the origin of a blocked cross-origin URL.
+  const probeOrigin = new URL(CSP_PROBE_URL).origin;
+  let violations: string[] = [];
+  const denied = (blocked: string): boolean =>
+    violations.some((entry) => entry.startsWith("script-src") && entry.includes(` ${blocked}`));
   await browser.waitUntil(
-    async () =>
-      await browser.tauri.execute(() => {
-        const violations: unknown = Reflect.get(globalThis, "__talosF7CspViolations");
-        return Array.isArray(violations) && violations.length > 0;
-      }),
-    { timeout: 5_000, timeoutMsg: "No packaged-CSP violation was observed." },
+    async () => {
+      const recorded: unknown = await browser.tauri.execute((): unknown =>
+        Reflect.get(globalThis, "__talosF7CspViolations"),
+      );
+      violations = asStringArray(recorded);
+      return denied("inline") && denied(probeOrigin);
+    },
+    {
+      timeout: 5_000,
+      timeoutMsg: "The packaged CSP did not deny both the inline and the remote script.",
+    },
   );
-  const result: unknown = await browser.tauri.execute(() => {
-    const violations: unknown = Reflect.get(globalThis, "__talosF7CspViolations");
-    return {
-      inlineRan: Reflect.get(globalThis, "__talosF7InlineRan") === true,
-      remoteRan: Reflect.get(globalThis, "__talosF7RemoteRan") === true,
-      violations,
-    };
-  });
-  assert.ok(isRecord(result));
-  assert.equal(result["inlineRan"], false, "An inline script executed under the packaged CSP.");
-  assert.equal(result["remoteRan"], false, "An unauthorized script origin executed.");
-  const violations = asStringArray(result["violations"]);
-  assert.ok(
-    violations.some((directive) => directive.startsWith("script-src")),
-    "No script-src security-policy violation was observed.",
-  );
+  const result: unknown = await browser.tauri.execute(() => ({
+    inlineRan: Reflect.get(globalThis, "__talosF7InlineRan") === true,
+    remoteRan: Reflect.get(globalThis, "__talosF7RemoteRan") === true,
+  }));
+  assert.deepEqual(result, { inlineRan: false, remoteRan: false }, "A denied script executed.");
 }
 
 /** Reads the recorded cross-origin network attempts. */

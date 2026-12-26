@@ -4,7 +4,7 @@ Date: 2026-10-13. Status: accepted by owner decision; the hosted timings are
 recorded in the [automation record](../verification/automation.md) once the
 first cached runs complete.
 
-**Amended on 2026-10-22 by [decision 0018](0018-ci-feedback-and-cache-budgets.md).** The original timings and owner choices below are historical. The current implementation uses per-domain executed evidence, a merge-base safeguard, renderer/CodeQL documentation reuse, v2 fallback dependency caches with bounded maintenance, and parallel release asset compilation. The desktop platform matrix and native qualification tiers are unchanged.
+**Amended on 2026-12-26 by [decision 0022](0022-parallel-ci-lanes-and-local-verification.md)**, which splits the desktop job into lanes. **Amended on 2026-10-22 by [decision 0018](0018-ci-feedback-and-cache-budgets.md).** The original timings and owner choices below are historical. The current implementation uses per-domain executed evidence, a merge-base safeguard, renderer/CodeQL documentation reuse, v2 fallback dependency caches with bounded maintenance, and parallel release asset compilation. The desktop platform matrix and native qualification tiers are unchanged.
 
 ## Context
 

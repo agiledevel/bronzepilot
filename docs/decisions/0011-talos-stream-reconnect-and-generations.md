@@ -106,7 +106,7 @@ The owner decided on 2026-10-12:
    recorded in the ledger as absent evidence, not as a pass.
 2. "Stall detection is out of scope for the v1 probe" no longer stands as a
    scope statement. Bounded stall detection is delivered by packet
-   [F1a](../plans/foundation-completion-flash.md#f1a--detect-a-stalled-talos-stream),
+   [F1a](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-completion-flash.md#f1a--detect-a-stalled-talos-stream),
    whose decision record
    ([0013](0013-talos-stream-stall-detection.md), 2026-10-12) fixes the
    mechanism and bounds and supersedes that

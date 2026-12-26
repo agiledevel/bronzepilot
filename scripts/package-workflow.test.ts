@@ -127,7 +127,7 @@ describe.skipIf(process.platform === "win32")("failed AppImage diagnostic bounds
     );
     mkdirSync(directory, { recursive: true });
     sizes.forEach((bytes, index) => {
-      const file = join(directory, `Talos Pilot ${index}.AppImage`);
+      const file = join(directory, `Bronzepilot ${index}.AppImage`);
       writeFileSync(file, "");
       truncateSync(file, bytes);
     });
@@ -160,7 +160,7 @@ describe.skipIf(process.platform === "win32")("RPM extraction boundary", () => {
     const tool = join(bin, "bsdtar");
     writeFileSync(tool, `#!/usr/bin/env bash\nset -euo pipefail\n${contents}\n`);
     chmodSync(tool, 0o755);
-    const packagePath = join(fixture, "Talos Pilot.rpm");
+    const packagePath = join(fixture, "Bronzepilot.rpm");
     writeFileSync(packagePath, "synthetic RPM transport input");
     const destination = join(fixture, "payload");
     mkdirSync(destination, { recursive: true });

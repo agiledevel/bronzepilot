@@ -868,7 +868,7 @@ mod tests {
     fn build_helper(test_name: &str) -> PathBuf {
         let helper_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../helper");
         let binary = std::env::temp_dir().join(format!(
-            "talos-pilot-helper-test-{}-{}{}",
+            "bronzepilot-helper-test-{}-{}{}",
             std::process::id(),
             test_name,
             std::env::consts::EXE_SUFFIX
@@ -876,7 +876,7 @@ mod tests {
         let result = Command::new("go")
             .args(["build", "-o"])
             .arg(&binary)
-            .arg("./cmd/talos-pilot-helper")
+            .arg("./cmd/bronzepilot-helper")
             .current_dir(helper_dir)
             .output();
         let output =
@@ -888,7 +888,7 @@ mod tests {
     fn build_delayed_helper() -> PathBuf {
         let helper_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../helper");
         let binary = std::env::temp_dir().join(format!(
-            "talos-pilot-delayed-helper-test-{}{}",
+            "bronzepilot-delayed-helper-test-{}{}",
             std::process::id(),
             std::env::consts::EXE_SUFFIX
         ));
@@ -912,7 +912,7 @@ mod tests {
         let unique = BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let helper_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../helper");
         let binary = std::env::temp_dir().join(format!(
-            "talos-pilot-probe-fixture-test-{}-{}{}",
+            "bronzepilot-probe-fixture-test-{}-{}{}",
             std::process::id(),
             unique,
             std::env::consts::EXE_SUFFIX
@@ -931,7 +931,7 @@ mod tests {
     fn build_end_race_fixture() -> PathBuf {
         let helper_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../helper");
         let binary = std::env::temp_dir().join(format!(
-            "talos-pilot-end-race-fixture-test-{}{}",
+            "bronzepilot-end-race-fixture-test-{}{}",
             std::process::id(),
             std::env::consts::EXE_SUFFIX
         ));

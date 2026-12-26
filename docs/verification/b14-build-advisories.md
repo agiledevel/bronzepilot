@@ -5,7 +5,7 @@ exception approved by the owner and implemented/hosted-verified**.
 See [decision 0021](../decisions/0021-temporary-build-advisory-applicability.md).
 No global ignore or protected-branch bypass is authorized.
 This record supplements [F9 evidence](f9-linux-packages.md) and
-[the ledger](../plans/foundation-finish/ledger.md).
+[the ledger](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/ledger.md).
 
 ## Fixed Go findings
 

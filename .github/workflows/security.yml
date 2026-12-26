@@ -42,7 +42,7 @@ jobs:
           ref: ${{ inputs.revision || github.event.pull_request.head.sha || github.sha }}
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       - id: scope
@@ -84,13 +84,13 @@ jobs:
           mode: security
       - name: Rust toolchain
         if: matrix.language == 'rust' && needs.scope.outputs.rust == 'true'
-        run: rustup toolchain install 1.99.1 --profile minimal
-      - uses: github/codeql-action/init@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: needs.scope.outputs[matrix.language] == 'true'
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-      - uses: github/codeql-action/analyze@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: needs.scope.outputs[matrix.language] == 'true'
         with:
           category: /language:${{ matrix.language }}
@@ -126,8 +126,8 @@ jobs:
       # The binary is pinned by digest; the trivy-action tags are not used.
       - name: Install pinned Trivy
         run: |
-          curl -fsSL --retry 3 --max-time 120 https://github.com/aquasecurity/trivy/releases/download/v0.74.0/trivy_0.74.0_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy.tar.gz"
-          echo "2ae6fe3ee734b7fdf11335663e18c75ea12dccc76062f09f164a3b0f8be4371a  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check
+          curl -fsSL --retry 3 --max-time 120 https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz -o "$RUNNER_TEMP/trivy.tar.gz"
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
           "$RUNNER_TEMP/trivy" --version
       - name: Scan once and retain the findings
@@ -135,7 +135,7 @@ jobs:
           "$RUNNER_TEMP/trivy" fs --cache-dir "$RUNNER_TEMP/trivy-cache" --scanners vuln,secret,misconfig
           --ignorefile .trivyignore.yaml --format sarif --output "$RUNNER_TEMP/trivy.sarif" .
       - if: ${{ !inputs.revision }}
-        uses: github/codeql-action/upload-sarif@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
           category: trivy

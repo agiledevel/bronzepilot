@@ -13,7 +13,7 @@ scans; those remain F9/document 10, and C7 stays in progress for them.
   produced on `5810c15` (the review-fix commit; `d5535f8`, `9aa03ae`,
   `0c93868` and `d3d277e` build up to it) and on `0bf8d75`, which differs from
   it only by documentation.
-- **Contract:** [document 07](../plans/foundation-finish/07-f8-dependencies-notices-security.md),
+- **Contract:** [document 07](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/07-f8-dependencies-notices-security.md),
   [dependencies](../dependencies.md#third-party-notices-and-redistribution),
   [decision 0020](../decisions/0020-dependency-notice-generation.md).
 - **Host:** openSUSE Tumbleweed, x86_64, WebKitGTK 605.1.15, private pinned

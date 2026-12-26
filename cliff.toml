@@ -10,7 +10,7 @@ body = """
 {% if version %}## {{ version }}{% else %}## Unreleased{% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags }}
-{% for commit in commits %}- {% if commit.breaking %}**BREAKING:** {% endif %}{% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message }} ([{{ commit.id | truncate(length=7, end="") }}](https://github.com/agiledevel/talos-pilot/commit/{{ commit.id }}))
+{% for commit in commits %}- {% if commit.breaking %}**BREAKING:** {% endif %}{% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message }} ([{{ commit.id | truncate(length=7, end="") }}](https://github.com/agiledevel/bronzepilot/commit/{{ commit.id }}))
 {% endfor %}{% endfor %}
 """
 trim = true

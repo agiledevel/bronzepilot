@@ -174,7 +174,7 @@ The helper has one pipe and one in-flight exchange, so a `get_helper_status`
 request issued while a Talos probe stream is active waits until that stream
 ends, bounded by the 256-event cap or the two-second cancellation deadline.
 No renderer feature polls helper status today; one that does must first resolve
-the follow-up recorded in the milestone 1 ledger.
+[TP11](../implementation-plan.md).
 
 ## Bounds and ownership
 
@@ -209,7 +209,7 @@ are formatted with the pinned Oxfmt tool and are never edited by hand. The
 generator is a Cargo example, not a `src/bin` target, so the bundler cannot
 install the maintainer tool in a package payload.
 
-The generator requires the Go toolchain recorded in `helper/go.mod` (1.27.3) and `protoc` 36.2 on `PATH`. The helper
+The generator requires the Go toolchain recorded in `helper/go.mod` (1.27.5) and `protoc` 37.1 on `PATH`. The helper
 module's `go.mod` pins the tool directive and protobuf runtime. The generator
 installs the exact Go plugin into a temporary directory, checks all tool
 versions, generates Go into a temporary directory, and compares generated
@@ -229,8 +229,8 @@ go build ./...
 ```
 
 The exact `protoc` archives and SHA-256 digests for Linux x86_64/arm64, macOS
-Intel/Apple Silicon, and Windows x86_64 are published on the [v36.2 release
-page](https://github.com/protocolbuffers/protobuf/releases/tag/v36.2). CI
+Intel/Apple Silicon, and Windows x86_64 are published on the [v37.1 release
+page](https://github.com/protocolbuffers/protobuf/releases/tag/v37.1). CI
 installs the matching archive through the local
 [`install-protoc`](../../.github/actions/install-protoc/action.yml) action,
 which verifies its digest, so `prost-build` compiles the schema on every

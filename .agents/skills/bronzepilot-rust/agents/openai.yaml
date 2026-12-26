@@ -1,0 +1,6 @@
+interface:
+  display_name: "Bronzepilot Rust"
+  short_description: "Build reliable Rust services and typed API boundaries"
+  default_prompt: "Use $bronzepilot-rust to implement and verify the requested Bronzepilot change."
+policy:
+  allow_implicit_invocation: true

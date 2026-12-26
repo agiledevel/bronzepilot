@@ -76,14 +76,17 @@ const licenseMarkers: readonly {
   { id: "0BSD", needles: ["permission to use, copy, modify, and/or distribute"] },
 ];
 
+/** Title line of a GNU license. Other licenses only mention these names inside a sentence. */
+const gnuTitle = /^\s*gnu (?:lesser |library |affero )?general public license\s*$/mu;
+
 /**
  * Names a license from its text using the markers above. More than one match,
- * or no match at all, returns `unknown` so a human reviews it rather than the
- * generator guessing an SPDX identifier.
+ * no match at all, or the text of a GNU license returns `unknown` so a human
+ * reviews it rather than the generator guessing an SPDX identifier.
  */
 export function classifyGoLicense(texts: readonly string[]): string {
   const haystack = texts.join("\n").toLowerCase();
-  if (haystack.trim().length === 0) {
+  if (haystack.trim().length === 0 || gnuTitle.test(haystack)) {
     return "unknown";
   }
   const matched = licenseMarkers

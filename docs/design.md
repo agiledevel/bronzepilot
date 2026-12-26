@@ -1,13 +1,13 @@
-# Talos Pilot — Product and Technical Design
+# Bronzepilot — Product and Technical Design
 
 - Date: 2026-10-08
 - Status: Locked implementation baseline v1, following the owner's instruction to lock the design.
-- Product name: Talos Pilot.
+- Product name: Bronzepilot.
 - Development model: A solo project directed by the owner and developed with LLM assistance. No release deadline.
 
 ## 1. Product direction and agreed decisions
 
-Talos Pilot is a desktop application for operating Talos Linux clusters and managing their Kubernetes workloads in one place. An operator can create a cluster on prepared machines, inspect both infrastructure and workloads, make changes, upgrade, back up, recover, and retire nodes through guided workflows.
+Bronzepilot is a desktop application for operating Talos Linux clusters and managing their Kubernetes workloads in one place. An operator can create a cluster on prepared machines, inspect both infrastructure and workloads, make changes, upgrade, back up, recover, and retire nodes through guided workflows.
 
 | Decision | Selection | Status |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ The stack in section 3, feature scope in section 5, guidelines in section 7, mil
 
 The references inform product behavior and architecture. This document defines a new implementation.
 
-| Reference | Findings | Application to Talos Pilot |
+| Reference | Findings | Application to Bronzepilot |
 | --- | --- | --- |
 | [Talos Dashboard](https://github.com/erelbi/talos-dashboard) | Cluster profiles, machine configuration, reusable patches, bootstrap, node actions, upgrades, and live output. Its backend wraps `talosctl`. | Use these workflows as the Talos feature baseline; connect through APIs in the bundled helper. |
 | [Talos documentation](https://docs.siderolabs.com/talos) | API-managed operating system, version-specific configuration, resources, maintenance access, and recovery procedures. | Use upstream clients, generators, validation, and lifecycle behavior as the authority. |
@@ -174,7 +174,7 @@ Planned package scripts:
 | `contracts:check` | Deterministic regeneration and comparison of DTO/Protobuf artifacts |
 | `check` | Formatting check, lint/type diagnostics, Svelte diagnostics, renderer tests, and frontend build |
 
-Configure the same checks for local development and CI from milestone 1. Verify the pinned tools against Svelte, Skeleton, Bits UI, Monaco workers, and the generated IPC types before accepting the foundation milestone. [Decision 0016](decisions/0016-ci-test-tiering.md) assigns deterministic checks and Playwright mock flows to required CI, native WebdriverIO to a manual/nightly reusable workflow and release qualification, and live fixtures, clean-VM package smoke, and performance measurement to local or explicit manual runs. The commands remain identical; only the required-check tier and trigger differ. [Decision 0018](decisions/0018-ci-feedback-and-cache-budgets.md) additionally permits fail-closed PR reuse of unchanged executed evidence, bounded dependency caches, and parallel release compilation without relaxing the final publication or native/fixture gates. Workers follow [FLASH pace](flash-pace.md) to avoid idle time and duplicate checks.
+Configure the same checks for local development and CI from milestone 1. Verify the pinned tools against Svelte, Skeleton, Bits UI, Monaco workers, and the generated IPC types before accepting the foundation milestone. [Decision 0016](decisions/0016-ci-test-tiering.md) assigns deterministic checks and Playwright mock flows to required CI, native WebdriverIO to a manual/nightly reusable workflow and release qualification, and live fixtures, clean-VM package smoke, and performance measurement to local or explicit manual runs. The commands remain identical; only the required-check tier and trigger differ. [Decision 0018](decisions/0018-ci-feedback-and-cache-budgets.md) additionally permits fail-closed PR reuse of unchanged executed evidence, bounded dependency caches, and parallel release compilation without relaxing the final publication or native/fixture gates. [Decision 0022](decisions/0022-parallel-ci-lanes-and-local-verification.md) splits CI into parallel lanes and adds `pnpm verify` as the local equivalent.
 
 ### Skeleton and Bits UI component foundation
 
@@ -210,7 +210,7 @@ The window is one fixed shell that fills the viewport. Its bars stay in place an
 | Activity panel | Active jobs and their progress | Collapsible, above the status bar; it arrives with the operation engine |
 | Status bar | Persistent context: cluster, namespace, Talos context with its live target and state, and credential storage; a trailing note for the build stage | Text along the bottom edge that reads the same from every view. It is not a live region and never the only place an error appears |
 
-Cluster names and namespace scope also remain visible in editors, terminals, and operation reviews. Work tabs remember their cluster; changing the global selection does not silently retarget an open tab.
+Cluster names and namespace scope also remain visible in editors, terminals, and operation reviews. Each cluster has its own workspace with its own tabs. The cluster switcher changes the whole workspace, so every visible tab belongs to the cluster in the status bar, and switching never retargets an open tab ([0023](decisions/0023-cluster-workspaces.md)).
 
 Navigation groups:
 
@@ -224,7 +224,7 @@ Navigation groups:
 | Storage | PVCs, PVs, StorageClasses, available CSI and snapshot resources |
 | Configuration and access | Namespaces, ConfigMaps, Secrets, RBAC, quotas, limits, autoscaling, policy |
 | Custom resources | CRDs and discovery-driven resource views |
-| Helm | Repositories, charts, releases, values, history |
+| Helm | Releases, charts, values, history |
 | Operations | Active jobs, results, backups, recovery workflows |
 | Settings | Connections, credentials, retention, updates; appearance is in the View menu |
 
@@ -232,29 +232,30 @@ The UI shows what the server provides and what the current user can access. Miss
 
 ## 5. Supported features
 
-All rows below belong to the completed first release unless explicitly marked as subsequent work. Specialized workflows require verification on the declared version matrix.
+All rows below belong to the completed first release unless explicitly marked as subsequent work. A read-only preview with the milestone 2 rows comes before it ([0024](decisions/0024-scope-from-user-needs.md)). Specialized workflows require verification on the declared version matrix.
 
 ### Talos lifecycle and diagnostics
 
 | Capability | v1 behavior |
 | --- | --- |
-| Cluster profiles | Import contexts, test connections, rename/tag profiles, select endpoints, inspect certificate expiry, export credentials explicitly |
+| Cluster profiles | Import contexts, test connections, rename/tag profiles, select endpoints, inspect certificate expiry, renew Talos access while it is valid, replace credentials in place, export credentials explicitly, and lock a cluster against changes |
 | Create cluster | Guided generation of cluster secrets and versioned per-node configs; inspect maintenance nodes and disks; apply; bootstrap one control-plane node; verify health |
 | Add nodes | Configure maintenance-mode workers or control-plane nodes with the existing cluster identity and appropriate node-specific settings |
-| Node inspection | Role, addresses, versions, stage, readiness, CPU, memory, disks, volumes, networking, extensions, services, and containers |
-| Live diagnostics | Service logs, kernel logs, node events, process/resource inspection, filtering, search, and explicit export |
-| Configuration | Guided forms for common settings and expert YAML; multi-document support; fetch, validate, diff, dry-run, apply, stage, and try with a countdown |
-| Reusable patches | Named templates; Talos strategic merge and JSON Patch; role-based target filters; per-node preview and results |
+| Node inspection | A plain reason when a node is unhealthy; role, addresses, versions, stage, readiness, CPU, memory, disks, volumes, networking, extensions, services, and containers |
+| Live diagnostics | Service logs, kernel logs, node events, resource inspection, filtering, search, and explicit export |
+| Configuration | Guided forms for common settings and expert YAML; multi-document support; fetch, validate, diff, compare with a saved file, dry-run, apply, stage, and try with a countdown |
+| Reusable patches | Named templates; Talos strategic merge; role-based target filters; per-node preview and results |
 | Node actions | Reboot, shutdown, service restart, Kubernetes cordon/drain/uncordon, and documented maintenance actions |
-| Talos upgrade | Choose an installer image, review compatibility and extensions, stage or execute, sequence nodes, follow progress, and verify versions/readiness |
+| Talos upgrade | Build the installer image from the node's schematic, platform and SecureBoot state, block a mismatch, review compatibility and extensions, stage or execute, sequence nodes, follow progress, verify versions/readiness, and explain an automatic rollback |
 | Kubernetes upgrade | Version-aware plan using upstream orchestration; component order, image preparation, health checks, and progress |
 | etcd operations | Member/status/alarm inspection, snapshot, and guided defragmentation; explicit member removal when appropriate |
 | Backups | On-demand etcd snapshots, integrity metadata, configuration/secret bundles, portable encrypted export, and import |
 | Recovery | Guided snapshot restore, replacement control-plane configuration, recovery bootstrap, and health verification |
 | Remove or reset nodes | Drain and membership checks, explicit partition/device selection, graceful departure where possible, wipe preview, and completion tracking |
+| Support and debugging | Talos support bundle with an explicitly chosen recipient; privileged debug container on a node, reviewed before it starts |
 | Activity history | Plans, target lists, timestamps, redacted output, warnings, and observed per-target results |
 
-Use Talos's strategic merge implementation rather than a generic YAML merge. JSON Patch follows upstream support, including its restrictions for multi-document configuration. Preserve unknown documents and fields when editing. [Configuration patches](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/patching).
+Use Talos's strategic merge implementation rather than a generic YAML merge. Preserve unknown documents and fields when editing. [Configuration patches](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/patching).
 
 In Talos 1.14, applying configuration does not implicitly reboot a node. Offer immediate apply, staged apply, and try mode, then a separate reviewed reboot when needed. Retain staged drafts because reading the current configuration does not reveal pending staged changes. Confirm a try-mode change by applying the intended configuration within the supported timeout; show loss of contact and automatic-revert status honestly. [Configuration modes](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/system-configuration/editing-machine-configuration).
 
@@ -264,22 +265,23 @@ Prefer the version's lifecycle service for install and upgrade; do not build aro
 
 | Capability | v1 behavior |
 | --- | --- |
-| Contexts and namespaces | Multiple profiles, favorites, namespace filters, connection health, kubeconfig import, and access inspection |
-| Resource browser | List/search/filter/sort built-in and discovered resources; details, conditions, owner references, events, and YAML |
-| Resource editing | Create, apply, patch, diff, export, and delete; server validation and dry-run where available; conflict handling |
+| Contexts and namespaces | Multiple profiles, favorites, a scope of one, several or all namespaces, connection health, kubeconfig import, and access inspection |
+| Resource browser | List/search/filter/sort built-in and discovered resources; chosen columns, including labels and fields; data age; details, conditions, owner references, events, and YAML |
+| Resource editing | Create, apply, patch, diff, export, and delete; separately reviewed force delete for a stuck Pod; server validation and dry-run where available; conflict handling |
 | Workload actions | Scale, rollout restart, deployment revision inspection/rollback, Job creation from CronJob, and CronJob suspend/resume |
-| Pod logs | Current/previous container logs; timestamps, follow, multi-container selection, bounded buffers, filtering, and export |
-| Pod terminals | Container selection, interactive exec, resize, stdin/stdout/stderr, exit state, and reconnect behavior |
+| Pod logs | One Pod or a whole workload across redeploys; current/previous container logs; line wrap and JSON formatting; timestamps, follow, multi-container selection, bounded buffers, filtering, and export |
+| Pod terminals | Container selection, interactive exec, resize, stdin/stdout/stderr, exit state, and reconnect behavior; debug containers for images without a shell |
+| File copy | Files to and from a container through native file dialogs, with a clear message when the image lacks `tar` |
 | Port forwarding | Pods and service-to-pod selection; loopback binding, port-conflict feedback, active-forward list, and explicit stop |
 | Nodes | Conditions, capacity/allocatable, pods, labels/taints, cordon, drain, uncordon, and links to matching Talos nodes |
 | Networking | Services, EndpointSlices, Ingress, NetworkPolicies, and discovery-driven Gateway API views |
 | Storage | PVCs, PVs, StorageClasses, attachments and CSI resources; snapshot views when the relevant APIs are installed |
-| Configuration | ConfigMaps, Secrets with explicit reveal, namespaces, resource quotas, limits, and metadata editing |
+| Configuration | ConfigMaps, Secrets with explicit reveal and editing as text, namespaces, resource quotas, limits, and metadata editing |
 | Policy and access | ServiceAccounts, Roles/ClusterRoles and bindings, PDBs, priority/runtime classes, webhooks, admission policy, and access checks |
 | Autoscaling | HPA views/actions; VPA through discovered APIs when installed |
 | Custom resources | CRD schemas, generic CRUD, scope-aware navigation, and custom columns from server definitions |
-| Metrics | Node/pod CPU and memory through metrics-server; historical charts when a configured Prometheus source is available |
-| Helm | Chart repositories and OCI sources; search, values/schema review, template preview, install, upgrade, rollback, uninstall, and release history |
+| Metrics | Node/pod CPU and memory through metrics-server, beside requests and limits; historical charts when a configured Prometheus source is available |
+| Helm | A named chart from a repository or OCI source; values/schema review, template preview, install, upgrade, rollback, uninstall, and release history |
 | Related resources | Owner/dependent and workload/service/pod navigation, including a lightweight topology view |
 | Bulk operations | Explicit selection, per-object plan/result, cancellation between targets, and clear partial completion |
 
@@ -291,7 +293,7 @@ Pod terminals execute in containers. Talos administration uses Talos APIs. Metri
 
 ### Subsequent work
 
-AI assistance, MCP access, third-party extensions, dedicated Argo CD/Flux dashboards, Omni authentication, corporate proxies, cloud/VM provisioning, unattended backup services, full CA rotation workflows, and specialized workload-data backup integrations follow v1. Existing Argo CD/Flux resources are still accessible through the v1 custom-resource browser.
+AI assistance, MCP access, third-party extensions, dedicated Argo CD/Flux dashboards, Omni authentication, corporate proxies, cloud/VM provisioning, unattended backup services, full CA rotation workflows, JSON Patch for Talos, a Talos process list, Helm repository search, and specialized workload-data backup integrations follow v1. Existing Argo CD/Flux resources are still accessible through the v1 custom-resource browser.
 
 v1's etcd backup protects Kubernetes control-plane state. Persistent volume contents require workload/storage-specific backups. Scheduled desktop backups, if later added, operate only while the application is running unless a separate service is designed.
 
@@ -346,6 +348,7 @@ Charts support an operational question. Overview cards summarize health; tables 
 | Keyboard conventions | Cmd on macOS and Ctrl elsewhere; menu bar traversal with the arrow keys, command palette, search, tab navigation, copy, and Escape |
 | Clear errors | Explain the failed action, affected target, known cause, and available next step |
 | Mutation review | Show a meaningful diff, targets, expected interruption, and per-target outcome |
+| Read-only lock | Imported clusters start locked. Rust rejects every change to a locked cluster; actions stay visible with the reason. Unlocking is per cluster |
 | Destructive confirmation | Name the cluster/node/resource and wipe scope; require typed identity for reset/restore/bulk deletion |
 | Secret handling | Redacted by default; reveal/copy/export are explicit and limited to the active view |
 | Live data control | Pause, follow, search, clear, and export logs; stop unused subscriptions |
@@ -373,12 +376,12 @@ Build in vertical increments with a runnable result at each step. Each task reco
 | --- | --- | --- |
 | 0. Design baseline — complete 2026-10-08 | Locked design, AGENTS.md, development skills, mandatory quality standards | Product scope, architecture, and v1 boundaries settled by the owner |
 | 1. Feasibility and foundation | Tauri/Svelte/Skeleton shell, Oxc development checks, packaged helper, typed IPC, secure storage, test harness | Launches on all three OSes; Oxlint/Oxfmt and `svelte-check` checks, Skeleton themes/CSP, helper handshake, mTLS Talos read/stream, Rust Kubernetes read/watch, editor workers, and vault behavior demonstrated |
-| 2. Connections and read views | Context import/linking, overview, Talos nodes/services/logs, Kubernetes discovery/browser | Invalid credentials, partial permissions, unavailable nodes, and reconnects produce usable states |
+| 2. Connections and read views | Context import/linking, overview, Talos nodes/services/logs and etcd health, Kubernetes discovery/browser and Pod logs; then the read-only preview | Invalid credentials, partial permissions, unavailable nodes, and reconnects produce usable states |
 | 3. Creation and configuration | Maintenance onboarding, generator, editor, patches, bootstrap/add-node workflows | Create a disposable cluster, join a node, preserve shared identity, apply/stage/try changes, and verify results |
-| 4. Kubernetes management | Resource CRUD, workloads, network/storage/access views, logs, exec, forwarding | Complete namespace-scoped operator workflow; editor conflicts, stream lifetimes, RBAC, and port cleanup verified |
-| 5. Safe lifecycle operations | Plan engine, Talos/Kubernetes upgrade, drain, node removal/reset, etcd maintenance | Sequential control-plane actions, disruption checks, partial failures, cancellation, and restart reconciliation verified |
+| 4. Kubernetes management | First workload logs, exec, forwarding, restart, scale, rollback and current CPU/memory; then resource CRUD, network/storage/access views, file copy and debug containers | Complete namespace-scoped operator workflow; editor conflicts, stream lifetimes, RBAC, and port cleanup verified |
+| 5. Safe lifecycle operations | On-demand etcd snapshot first, then plan engine, Talos/Kubernetes upgrade, drain, node removal/reset, etcd maintenance | Sequential control-plane actions, disruption checks, partial failures, cancellation, and restart reconciliation verified |
 | 6. Backup and recovery | Encrypted snapshots/config bundles and recovery wizard | Restore a deliberately broken disposable control plane and import a recovery bundle on a fresh desktop profile |
-| 7. Kubernetes completeness | Helm lifecycle, metrics integration, CRDs/custom columns, relationships/topology, bulk actions | Every Kubernetes feature row in section 5 has a verified path or an explicit missing-cluster-dependency state |
+| 7. Kubernetes completeness | Helm lifecycle, metrics history, CRDs/custom columns, relationships/topology, bulk actions | Every Kubernetes feature row in section 5 has a verified path or an explicit missing-cluster-dependency state |
 | 8. Release preparation | Installers, documentation, accessibility/performance checks, signing/update preparation | v1 matrix passes; every Talos feature row is verified; installers and bundled helper work on clean target systems |
 
 Implement the shared operation plan/journal primitives before the first mutation in milestone 3, then expand the engine in milestone 5. Implement basic CRD discovery in milestone 2; milestone 7 adds richer views. Platform builds run from milestone 1 onward so packaging issues surface early.
@@ -413,12 +416,12 @@ Linux ARM64 and Windows ARM64 follow the initial targets. Windows 11 is the v1 r
 
 The five requested areas are defined: tech stack (section 3), development course (section 9), frontend technology (section 4), supported features (section 5), and design guidelines (section 7).
 
-The owner has locked the design, including the name, Kubernetes 1.36 development baseline with 1.35–1.37 core tests, local credential model, Rust Kubernetes adapter plus Go Talos/Helm workflows, initial platform targets, and milestone order. Milestone 0 is complete. Milestone 1 is in progress; the current Linux completion path is the [foundation follow-up plan](plans/foundation-finish/follow-up-to-m2.md), with acceptance tracked in the [ledger](plans/foundation-finish/ledger.md).
+The owner has locked the design, including the name, Kubernetes 1.36 development baseline with 1.35–1.37 core tests, local credential model, Rust Kubernetes adapter plus Go Talos/Helm workflows, initial platform targets, and milestone order. Milestone 0 is complete. Milestone 1 is in progress; the [implementation plan](implementation-plan.md) holds the remaining work and its order.
 
 Milestone 1 resolves exact compatible toolchain/library pins, cross-platform secret-vault support, Skeleton and Bits UI styles and Monaco workers under the packaged CSP, helper packaging/signing, and native test harness integration. Implement and verify these within the selected architecture. The full lifecycle remains a release requirement.
 
 Routine implementation decisions, dependency patch updates, fixes, and verification proceed under this baseline. A material change to stack, architecture, release scope, security boundaries, or platform targets requires an owner-directed decision, with rationale and consequences recorded here or in a linked architecture decision record. Prepare concrete evidence and a proposed resolution when feasibility requires such a change; do not silently substitute technologies or shrink v1.
 
-All contributors must follow [AGENTS.md](../AGENTS.md), the [quality standards](quality.md), and the relevant [Rust](../.agents/skills/talos-pilot-rust/SKILL.md), [Svelte](../.agents/skills/talos-pilot-svelte/SKILL.md), [Tauri](../.agents/skills/talos-pilot-tauri/SKILL.md), and [TypeScript](../.agents/skills/talos-pilot-typescript/SKILL.md) skills.
+All contributors must follow [AGENTS.md](../AGENTS.md), the [quality standards](quality.md), and the relevant [Rust](../.agents/skills/bronzepilot-rust/SKILL.md), [Svelte](../.agents/skills/bronzepilot-svelte/SKILL.md), [Tauri](../.agents/skills/bronzepilot-tauri/SKILL.md), and [TypeScript](../.agents/skills/bronzepilot-typescript/SKILL.md) skills.
 
-This document is the locked design, not an implementation acceptance record. Foundation code, hosted builds, Linux native runs, and disposable-cluster evidence now exist; milestone 1 remains incomplete. See the [current stage](../README.md), [milestone checkpoint table](verification/milestone-1.md#checkpoint-status-and-acceptance-criteria), and [foundation ledger](plans/foundation-finish/ledger.md) for executed, failed, deferred, and unexecuted rows. No complete v1, installed-package matrix, or measured performance qualification is claimed.
+This document is the locked design, not an implementation acceptance record. Foundation code, hosted builds, Linux native runs, and disposable-cluster evidence now exist; milestone 1 remains incomplete. See the [implementation plan](implementation-plan.md) and [milestone checkpoint table](verification/milestone-1.md#checkpoint-status-and-acceptance-criteria) for executed, failed, deferred, and unexecuted rows. No complete v1, installed-package matrix, or measured performance qualification is claimed.

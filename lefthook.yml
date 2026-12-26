@@ -1,0 +1,25 @@
+# Git hooks, installed by `pnpm install`. Never bypass them with --no-verify or LEFTHOOK=0.
+# They repeat the fast checks only; `pnpm verify` runs everything a change can affect.
+pre-commit:
+  parallel: true
+  commands:
+    format:
+      glob: "*.{ts,js,svelte,json,jsonc,css,md,yaml,yml,html}"
+      run: pnpm exec oxfmt --no-error-on-unmatched-pattern {staged_files}
+      stage_fixed: true
+    rust-format:
+      glob: "*.rs"
+      run: rustfmt --edition 2024 {staged_files}
+      stage_fixed: true
+    go-format:
+      glob: "*.go"
+      run: gofmt -w {staged_files}
+      stage_fixed: true
+commit-msg:
+  commands:
+    convention:
+      run: node scripts/commit-message.ts {1}
+pre-push:
+  commands:
+    quick:
+      run: pnpm verify --only quick,docs

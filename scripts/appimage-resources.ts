@@ -8,7 +8,7 @@ const root = join(
   "release",
   "bundle",
   "appimage",
-  "Talos Pilot.AppDir",
+  "Bronzepilot.AppDir",
 );
 const required = new Set(["WebKitNetworkProcess", "WebKitWebProcess"]);
 let entries = 0;

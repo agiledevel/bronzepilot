@@ -29,24 +29,36 @@ export function parseWorkflowRuns(payload: unknown): WorkflowRunSummary[] {
   });
 }
 
+/** Runners every pull request executes; the Intel macOS runner is extra evidence. */
+const REQUIRED_RUNNERS = ["ubuntu-22.04", "macos-15", "windows-2022"] as const;
+/** Lanes of `check.yml` that run once per desktop runner. */
+const DESKTOP_LANES = ["helper", "rust", "package"] as const;
+const DESKTOP_JOB = /^(?:shared$|(?:helper|rust|package) \()/u;
+
 /**
- * Reports whether a run executed the desktop matrix and every desktop job passed.
+ * Reports whether a run executed every desktop lane and all of them passed.
  *
- * A run that skipped the matrix has no `desktop (<runner>)` job, so it is not
+ * A run that skipped the lanes reports them without a runner name, so it is not
  * evidence and never becomes the comparison base for a later change.
  */
 export function desktopJobsPassed(payload: unknown): boolean {
   if (!isRecord(payload) || !Array.isArray(payload.jobs)) {
     throw new Error("The workflow-jobs response has no jobs list.");
   }
+  const conclusions = new Map<string, unknown>();
   const jobs: unknown[] = payload.jobs;
-  const desktop = jobs.filter(
-    (job) => isRecord(job) && typeof job.name === "string" && job.name.startsWith("desktop ("),
-  );
+  for (const job of jobs) {
+    if (isRecord(job) && typeof job.name === "string" && DESKTOP_JOB.test(job.name)) {
+      conclusions.set(job.name, job.conclusion);
+    }
+  }
+  const required = [
+    "shared",
+    ...DESKTOP_LANES.flatMap((lane) => REQUIRED_RUNNERS.map((runner) => `${lane} (${runner})`)),
+  ];
   return (
-    ["ubuntu-22.04", "macos-15", "windows-2022"].every((os) =>
-      desktop.some((job) => isRecord(job) && job.name === `desktop (${os})`),
-    ) && desktop.every((job) => isRecord(job) && job.conclusion === "success")
+    required.every((name) => conclusions.has(name)) &&
+    [...conclusions.values()].every((conclusion) => conclusion === "success")
   );
 }
 

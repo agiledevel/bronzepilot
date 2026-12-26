@@ -7,7 +7,7 @@ Preparation branch: `ft-linux-package-qualification`.
 
 **Disposition:** F8/document 07 is accepted on Linux under its existing
 [evidence](f8-notices-security.md); S4/[document
-08](../plans/foundation-finish/08-f9-linux-packages.md) is the next planned
+08](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/08-f9-linux-packages.md) is the next planned
 implementation phase, READY but **not started**. Foundation milestone 1 and
 M2's Linux entry gate remain open. This is a source/evidence review and planning
 change, not a fresh implementation, security audit or runtime qualification.
@@ -30,8 +30,8 @@ change, not a fresh implementation, security audit or runtime qualification.
 
 Source/evidence authorities: [design](../design.md#9-development-course),
 [milestone checkpoints](milestone-1.md#checkpoint-status-and-acceptance-criteria),
-[series ledger](../plans/foundation-finish/ledger.md) and
-[follow-up sequence](../plans/foundation-finish/follow-up-to-m2.md).
+[series ledger](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/ledger.md) and
+[follow-up sequence](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/follow-up-to-m2.md).
 
 ## 2. Hosted evidence and its limits
 
@@ -70,7 +70,7 @@ These are planning findings, not reproduced runtime failures or vulnerabilities.
 The refined packet defines **S4-A shared artifacts → S4-B clean guest procedure
 → S4-C installed runtime/faults → S4-D final scans/review**, with F9-01–F9-10
 observable acceptance IDs. The [saved launch
-prompt](../plans/foundation-finish/s4-launch-prompt.md) starts S4-A only; it does
+prompt](https://github.com/agiledevel/talos-pilot/blob/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans/foundation-finish/s4-launch-prompt.md) starts S4-A only; it does
 not require one FLASH session to finish all VM work.
 
 ## 4. Review limits and handoff

@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Decides whether a pull request's change can affect the desktop matrix. The
+  # Decides whether a pull request's change can affect the desktop lanes. The
   # rules and their limits are in docs/decisions/0014-ci-scope-and-caching.md.
   scope:
     name: Decide desktop scope
@@ -34,6 +34,9 @@ jobs:
     outputs:
       desktop: ${{ steps.scope.outputs.desktop }}
       renderer: ${{ steps.scope.outputs.renderer }}
+      # Pull requests leave out the slow macos-15-intel runner. Pushes to main,
+      # release qualification, and manual runs execute all four.
+      runners: ${{ github.event_name == 'pull_request' && '["ubuntu-22.04", "macos-15", "windows-2022"]' || '["ubuntu-22.04", "macos-15", "macos-15-intel", "windows-2022"]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +45,7 @@ jobs:
           # without reading it.
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       - id: scope
@@ -69,22 +72,20 @@ jobs:
           curl -fsSL --retry 2 --max-time 60 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
           echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
-          curl -fsSL --retry 2 --max-time 60 https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz -o "$RUNNER_TEMP/shellcheck.tar.xz"
-          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check
-          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP" --strip-components=1 shellcheck-v0.11.0/shellcheck
+          curl -fsSL --retry 2 --max-time 60 https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz -o "$RUNNER_TEMP/shellcheck.tar.xz"
+          echo "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754  $RUNNER_TEMP/shellcheck.tar.xz" | sha256sum --check
+          tar -xJf "$RUNNER_TEMP/shellcheck.tar.xz" -C "$RUNNER_TEMP" --strip-components=1 shellcheck-v0.12.0/shellcheck
           PATH="$RUNNER_TEMP:$PATH" "$RUNNER_TEMP/actionlint"
           "$RUNNER_TEMP/shellcheck" scripts/ci-linux-prerequisites.sh
-      - name: Check documentation formatting
+      - name: Check documentation formatting and links
         if: needs.scope.outputs.renderer == 'false'
-        run: pnpm format:check
+        run: pnpm format:check && pnpm docs:check
       - name: Verify renderer
         if: needs.scope.outputs.renderer == 'true'
         run: pnpm check:ci
       - if: needs.scope.outputs.renderer == 'true'
         run: pnpm icons:check
       # Always refresh advisories, including on documentation-only pushes.
-      # Decision 0021 retains the full low-or-higher audit and fails closed
-      # except for the exact owner-approved temporary build-only finding.
       - run: pnpm audit:npm
       - name: Install browser system prerequisites
         if: needs.scope.outputs.renderer == 'true'
@@ -135,27 +136,153 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  desktop:
+  # Checks whose result does not depend on the runner. The Go vulnerability scan
+  # belongs here because the script covers every shipped target itself.
+  shared:
+    needs: scope
+    if: needs.scope.outputs.desktop == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+      - name: Install pinned cargo-audit
+        run: |
+          curl -fsSL --retry 3 --max-time 120 https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.22.2/cargo-audit-x86_64-unknown-linux-musl-v0.22.2.tgz -o "$RUNNER_TEMP/cargo-audit.tgz"
+          echo "7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/cargo-audit"
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP/cargo-audit" --strip-components=1
+          echo "$RUNNER_TEMP/cargo-audit" >> "$GITHUB_PATH"
+      - run: pnpm format:rust:check
+      - name: Verify Go formatting and module checksums
+        working-directory: helper
+        run: |
+          test -z "$(gofmt -l .)"
+          # Verification covers downloaded modules only, so fetch them all first.
+          go mod download
+          go mod verify
+      # Each scan reports on its own, so one finding does not hide another.
+      - run: cargo audit --file src-tauri/Cargo.lock
+      - if: ${{ !cancelled() }}
+        run: pnpm advisories:check
+      - if: ${{ !cancelled() }}
+        run: pnpm audit:go
+      - if: ${{ !cancelled() }}
+        run: pnpm inventory:check
+      # Tauri's beforeBuildCommand repeats this check in every package lane.
+      - if: ${{ !cancelled() }}
+        run: pnpm notices:check
+
+  # The three lanes below run on every desktop runner. They share no output, so
+  # they run side by side and the slowest one sets the feedback time.
+  helper:
     needs: scope
     if: needs.scope.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests leave out the slow macos-15-intel runner. Pushes to main,
-        # release qualification, and manual runs execute all four.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-22.04", "macos-15", "windows-2022"]' || '["ubuntu-22.04", "macos-15", "macos-15-intel", "windows-2022"]') }}
+        os: ${{ fromJSON(needs.scope.outputs.runners) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: helper
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      # Two inputs give this lane its own cache key. A key is written once, and
+      # the other lanes never build the race-detector objects this one needs.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: |
+            helper/go.mod
+            helper/go.sum
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./...
+      - run: go build ./...
+
+  rust:
+    needs: scope
+    if: needs.scope.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.scope.outputs.runners) }}
     runs-on: ${{ matrix.os }}
     env:
       RUSTDOCFLAGS: -D warnings
-      TALOS_PILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
+      BRONZEPILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
       # A clean runner recompiles every first-party crate, so incremental state
-      # is never reused. Line tables keep file and line in test backtraces while
-      # shrinking the cached dependency artifacts.
+      # is never reused.
       CARGO_INCREMENTAL: "0"
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
-    # The macos-15-intel runner needed up to about 57 minutes without a
-    # dependency cache. New toolchains still require that cold-build allowance.
+    # Without a dependency cache the macos-15-intel runner needs most of this.
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      # Supervisor tests build the real helper, so this lane needs Go as well.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+      - id: rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-family: rust
+          runner: ${{ matrix.os }}
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets --features native-test -- -D warnings
+      - name: Compile both test configurations
+        id: compile
+        shell: bash
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --no-run
+          cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --features native-test --no-run
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --features native-test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --doc
+      - run: cargo doc --manifest-path src-tauri/Cargo.toml --locked --no-deps
+      # The generated contracts do not depend on the platform, and the generator
+      # is an example of this crate, so the Linux lane already compiled it.
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-js
+      - if: runner.os == 'Linux'
+        run: pnpm install --frozen-lockfile
+      - if: runner.os == 'Linux'
+        run: pnpm contracts:check
+      # A failing test still leaves a complete dependency build worth keeping.
+      - if: ${{ !cancelled() && steps.compile.outcome == 'success' && steps.rust.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/save-cargo-cache
+        with:
+          key: ${{ steps.rust.outputs.cache-key }}
+
+  package:
+    needs: scope
+    if: needs.scope.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.scope.outputs.runners) }}
+    runs-on: ${{ matrix.os }}
+    env:
+      BRONZEPILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
+      CARGO_INCREMENTAL: "0"
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,104 +291,31 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-js
       - run: pnpm install --frozen-lockfile
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: helper/go.mod
           cache-dependency-path: helper/go.sum
-      - name: Linux native prerequisites
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/linux-prerequisites
+      - id: rust
+        uses: ./.github/actions/setup-rust
         with:
-          mode: native
-      - run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
-      - uses: ./.github/actions/install-protoc
-      # Dependency artifacts only. Fallback stays within the same runner and
-      # toolchain/configuration; Cargo revalidates fingerprints for the lockfile.
-      # First-party outputs are removed before saving a new exact entry.
-      - name: Restore the Cargo dependency cache
-        id: cargo-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            src-tauri/target
-          key: cargo-v2-${{ matrix.os }}-${{ hashFiles('rust-toolchain.toml', 'src-tauri/.cargo/config.toml') }}-${{ hashFiles('src-tauri/Cargo.lock') }}
-          restore-keys: |
-            cargo-v2-${{ matrix.os }}-${{ hashFiles('rust-toolchain.toml', 'src-tauri/.cargo/config.toml') }}-
-            ${{ hashFiles('src-tauri/.cargo/config.toml') == '' && format('cargo-v1-{0}-{1}', matrix.os, hashFiles('rust-toolchain.toml', 'src-tauri/Cargo.lock')) || '' }}
-      - run: pnpm format:rust:check
-      - name: Verify Go helper source and modules
-        working-directory: helper
-        shell: bash
-        run: |
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test ./...
-          go test -race ./...
-          go mod verify
-          go build ./...
-      # Tauri's beforeBuildCommand owns the frontend/helper production build.
-      - name: Verify pinned Go vulnerability scan
-        run: pnpm audit:go
-      - name: Verify the generated dependency inventory
-        if: runner.os == 'Linux'
-        run: pnpm inventory:check
-      # The legal artifacts are checked against the live locked graphs before
-      # the build below, so a bundle can never be produced from stale notices.
-      - name: Verify the generated third-party notices
-        run: pnpm notices:check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets --features native-test -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --all-targets --features native-test
-      - run: cargo doc --manifest-path src-tauri/Cargo.toml --locked --no-deps
-      - run: pnpm desktop:build
+          cache-family: package
+          runner: ${{ matrix.os }}
+      # Tauri's beforeBuildCommand checks the notices on this platform and owns
+      # the production build of the helper and the frontend.
+      - id: build
+        run: pnpm desktop:build
       - run: pnpm production:check
-      # The audit reads only Cargo.lock, which is the same file on every runner.
-      - if: runner.os == 'Linux'
-        run: cargo install cargo-audit --version 0.22.2 --locked
-      - if: runner.os == 'Linux'
-        run: cargo audit --file src-tauri/Cargo.lock
-      - name: Verify recorded advisory applicability
-        if: runner.os == 'Linux'
-        run: pnpm advisories:check
-      # Last on purpose: this check is cheap and platform-independent, while the
-      # steps above it are the platform's native, packaging, and advisory
-      # evidence. Placed earlier, a harness defect in it skipped every one of
-      # them on windows-2022 in run 38155107982.
-      - name: Verify generated contracts are current
-        run: pnpm contracts:check
-      # Saved only by a job that missed the cache and completed its own last
-      # build (`pnpm desktop:build`), so the entry for a lockfile is one complete
-      # dependency build. Daily/manual maintenance bounds retained lockfile
-      # entries; a later failing audit or test does not
-      # make the next run compile from scratch, and the native suite's separate
-      # cache is owned by `.github/workflows/native.yml`.
-      - name: Drop first-party artifacts before the cache save
-        id: cargo-prune
-        if: ${{ !cancelled() && steps.cargo-cache.outputs.cache-hit != 'true' && hashFiles('src-tauri/target/release/talos-pilot*') != '' }}
-        shell: bash
-        run: |
-          cargo clean --manifest-path src-tauri/Cargo.toml --locked --package talos-pilot
-          cargo clean --manifest-path src-tauri/Cargo.toml --locked --package talos-pilot --release
-          rm -rf src-tauri/target/doc
-      - name: Save the Cargo dependency cache
-        if: ${{ !cancelled() && steps.cargo-prune.outcome == 'success' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.rust.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/save-cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            src-tauri/target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+          key: ${{ steps.rust.outputs.cache-key }}
 
   # The one check to require in branch protection: matrix job names differ
   # between events, and a skipped matrix reports no per-runner check at all.
   result:
     name: Foundation checks result
     if: always()
-    needs: [scope, renderer, desktop]
+    needs: [scope, renderer, shared, helper, rust, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -271,15 +325,15 @@ jobs:
           DESKTOP_WANTED: ${{ needs.scope.outputs.desktop }}
           RENDERER: ${{ needs.renderer.result }}
           RENDERER_WANTED: ${{ needs.scope.outputs.renderer }}
-          DESKTOP: ${{ needs.desktop.result }}
+          DESKTOP: ${{ needs.shared.result }} ${{ needs.helper.result }} ${{ needs.rust.result }} ${{ needs.package.result }}
         run: |
-          echo "scope=$SCOPE desktop-wanted=$DESKTOP_WANTED renderer=$RENDERER desktop=$DESKTOP"
+          echo "scope=$SCOPE desktop-wanted=$DESKTOP_WANTED renderer=$RENDERER shared/helper/rust/package=$DESKTOP"
           test "$SCOPE" = success
           test "$RENDERER" = success
           case "$RENDERER_WANTED" in true|false) ;; *) exit 1 ;; esac
           if [ "$DESKTOP_WANTED" = true ]; then
-            test "$DESKTOP" = success
+            test "$DESKTOP" = "success success success success"
           else
             test "$DESKTOP_WANTED" = false
-            test "$DESKTOP" = skipped
+            test "$DESKTOP" = "skipped skipped skipped skipped"
           fi

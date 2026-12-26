@@ -7,10 +7,10 @@ describe("desktop scope path classification", () => {
   it("treats Markdown under docs, root Markdown, and agent guidance as documentation", () => {
     for (const path of [
       "docs/ci-release.md",
-      "docs/plans/foundation-finish/ledger.md",
+      "docs/verification/automation.md",
       "README.md",
       "CHANGELOG.md",
-      ".agents/skills/talos-pilot-rust/SKILL.md",
+      ".agents/skills/bronzepilot-rust/SKILL.md",
       ".agents/skills/svelte/agents/openai.yaml",
     ]) {
       expect([path, isDocumentationPath(path)]).toEqual([path, true]);
@@ -69,28 +69,36 @@ describe("GitHub API payload validation", () => {
     );
   });
 
-  it("counts a run as desktop evidence only when its desktop jobs ran and all passed", () => {
+  it("counts a run as desktop evidence only when every lane ran on every runner and passed", () => {
     const job = (name: string, conclusion: string | null) => ({ name, conclusion });
+    const complete = [
+      job("renderer", "success"),
+      job("shared", "success"),
+      ...["helper", "rust", "package"].flatMap((lane) =>
+        ["ubuntu-22.04", "macos-15", "windows-2022"].map((runner) =>
+          job(`${lane} (${runner})`, "success"),
+        ),
+      ),
+    ];
+    expect(desktopJobsPassed({ jobs: complete })).toBe(true);
+
+    for (const missing of complete.slice(1)) {
+      const jobs = complete.filter((entry) => entry !== missing);
+      expect([missing.name, desktopJobsPassed({ jobs })]).toEqual([missing.name, false]);
+      for (const conclusion of ["failure", "skipped", null]) {
+        const changed = [...jobs, job(missing.name, conclusion)];
+        expect([missing.name, desktopJobsPassed({ jobs: changed })]).toEqual([missing.name, false]);
+      }
+    }
+    // The Intel runner is optional, but its failure still disqualifies the run.
     expect(
-      desktopJobsPassed({
-        jobs: [
-          job("renderer", "success"),
-          job("desktop (ubuntu-22.04)", "success"),
-          job("desktop (macos-15)", "success"),
-          job("desktop (windows-2022)", "success"),
-        ],
-      }),
-    ).toBe(true);
-    expect(
-      desktopJobsPassed({
-        jobs: [job("desktop (ubuntu-22.04)", "success"), job("desktop (windows-2022)", "failure")],
-      }),
+      desktopJobsPassed({ jobs: [...complete, job("rust (macos-15-intel)", "failure")] }),
     ).toBe(false);
-    expect(desktopJobsPassed({ jobs: [job("desktop (ubuntu-22.04)", null)] })).toBe(false);
-    expect(desktopJobsPassed({ jobs: [job("desktop (ubuntu-22.04)", "success")] })).toBe(false);
-    // A skipped matrix is reported as one unexpanded `desktop` job.
+    // A skipped matrix is reported as one unexpanded job per lane.
     expect(
-      desktopJobsPassed({ jobs: [job("renderer", "success"), job("desktop", "skipped")] }),
+      desktopJobsPassed({
+        jobs: ["shared", "helper", "rust", "package"].map((name) => job(name, "skipped")),
+      }),
     ).toBe(false);
     expect(() => desktopJobsPassed({ message: "Not Found" })).toThrow("jobs list");
   });

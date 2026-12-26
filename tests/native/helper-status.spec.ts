@@ -211,12 +211,13 @@ describe("native Talos probe commands", () => {
     const result = await browser.tauri.execute(
       async ({ core }) => {
         const attempts: string[] = [];
-        for (const invocation of [
-          { command: "import_talosconfig", args: [] as unknown[] },
+        const invocations: readonly { command: string; args: Record<string, unknown>[] }[] = [
+          { command: "import_talosconfig", args: [] },
           { command: "start_talos_probe", args: [{ sessionId: "s", node: "10.79.0.2" }] },
           { command: "stop_talos_probe", args: [{ sessionId: "s" }] },
           { command: "close_talos_session", args: [{ sessionId: "s" }] },
-        ]) {
+        ];
+        for (const invocation of invocations) {
           try {
             await core.invoke(invocation.command, ...invocation.args);
             attempts.push(`${invocation.command}:allowed`);

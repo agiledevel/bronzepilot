@@ -126,9 +126,9 @@ fn close_talos_session(
 
 fn helper_executable(app: &tauri::AppHandle) -> Result<PathBuf, ApplicationErrorDto> {
     #[cfg(target_os = "windows")]
-    let file_name = "talos-pilot-helper.exe";
+    let file_name = "bronzepilot-helper.exe";
     #[cfg(not(target_os = "windows"))]
-    let file_name = "talos-pilot-helper";
+    let file_name = "bronzepilot-helper";
 
     let directory = if cfg!(debug_assertions) || cfg!(feature = "native-test") {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries")
@@ -1103,7 +1103,7 @@ pub fn run() {
                     "unauthorized",
                     WebviewUrl::App("index.html#native-test-unauthorized".into()),
                 )
-                .title("Talos Pilot native IPC permission test")
+                .title("Bronzepilot native IPC permission test")
                 .build()?;
             }
             Ok(())
@@ -1141,14 +1141,14 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 let sessions = handle.state::<Arc<KubernetesSessionStore>>();
                 if tauri::async_runtime::block_on(sessions.shutdown()).is_err() {
-                    eprintln!("Talos Pilot could not join all Kubernetes watches during shutdown.");
+                    eprintln!("Bronzepilot could not join all Kubernetes watches during shutdown.");
                 }
                 let service = handle.state::<HelperService>();
                 tauri::async_runtime::block_on(service.shutdown());
             }
         }),
         Err(_) => {
-            eprintln!("Talos Pilot could not start because its desktop configuration is invalid.");
+            eprintln!("Bronzepilot could not start because its desktop configuration is invalid.");
             std::process::exit(1);
         }
     }
@@ -1165,7 +1165,7 @@ fn open_storage_runtime(_app: &tauri::AppHandle) -> Result<StorageRuntime, Stora
 ///
 /// The native suite needs one imported credential to exercise the credential
 /// and session boundary without a picker or a cluster. When
-/// `TALOS_PILOT_NATIVE_TEST_KUBERNETES_DIR` names a directory holding a
+/// `BRONZEPILOT_NATIVE_TEST_KUBERNETES_DIR` names a directory holding a
 /// `kubeconfig.yaml`, that file is read through the same bounded bytes, the
 /// same validation, and the same store path a user import uses; nothing about
 /// it is special except that the harness supplied the file.
@@ -1182,7 +1182,7 @@ fn open_storage_runtime(_app: &tauri::AppHandle) -> Result<StorageRuntime, Stora
 fn seed_native_test_kubernetes_credential(
     runtime: &mut StorageRuntime,
 ) -> Result<(), StorageError> {
-    let Ok(directory) = std::env::var("TALOS_PILOT_NATIVE_TEST_KUBERNETES_DIR") else {
+    let Ok(directory) = std::env::var("BRONZEPILOT_NATIVE_TEST_KUBERNETES_DIR") else {
         return Ok(());
     };
     if directory.is_empty() {

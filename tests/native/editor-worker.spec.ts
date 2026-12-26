@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { browser } from "@wdio/globals";
 import { describe, it } from "mocha";
 
+import { expectCspDenial, installOfflineProbe, isExpectedNonAsset } from "./support";
+
 /*
  * These specs run against the Tauri release executable built by
  * `pnpm test:native`: its embedded production assets use `src-tauri/tauri.conf.json`'s
@@ -327,7 +329,8 @@ describe("native offline YAML editor under the packaged CSP", () => {
         const url =
           typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         const parsed = new URL(url, location.href);
-        if (parsed.origin === location.origin) {
+        // The second origin is Tauri's IPC endpoint on Windows; see NATIVE_IPC_HOST in support.ts.
+        if (parsed.origin === location.origin || parsed.origin === "http://ipc.localhost") {
           return originalFetch(input, init);
         }
         attempts.push(`fetch:${url}`);
@@ -364,6 +367,9 @@ describe("native offline YAML editor under the packaged CSP", () => {
     assert.doesNotMatch(opened.workerAssets, /blob:/u);
     for (const resource of opened.resources) {
       assert.equal(resource.startsWith("blob:"), false, `Unexpected blob asset: ${resource}`);
+      if (isExpectedNonAsset(resource, String(origin))) {
+        continue;
+      }
       assert.equal(
         new URL(resource, String(origin)).origin,
         origin,
@@ -463,41 +469,7 @@ describe("native offline YAML editor under the packaged CSP", () => {
 
   it("blocks an inline script and an unauthorized script origin under the packaged CSP", async () => {
     await openHome();
-    const result: unknown = await browser.tauri.execute(async () => {
-      const violations: string[] = [];
-      document.addEventListener("securitypolicyviolation", (event) => {
-        const directive: unknown = Reflect.get(event, "violatedDirective");
-        if (typeof directive === "string") {
-          violations.push(directive);
-        }
-      });
-      const inline = document.createElement("script");
-      inline.textContent = "globalThis.__talosInlineCspRan = true";
-      document.body.append(inline);
-      const remote = document.createElement("script");
-      remote.addEventListener("load", () => {
-        Reflect.set(globalThis, "__talosRemoteCspRan", true);
-      });
-      remote.src = "https://example.invalid/talos-pilot-csp.js";
-      document.body.append(remote);
-      await new Promise((resolve) => {
-        setTimeout(resolve, 250);
-      });
-      inline.remove();
-      remote.remove();
-      return {
-        inlineRan: Reflect.get(globalThis, "__talosInlineCspRan") === true,
-        remoteRan: Reflect.get(globalThis, "__talosRemoteCspRan") === true,
-        violations,
-      };
-    });
-    assert.ok(isRecord(result));
-    assert.equal(result["inlineRan"], false, "An inline script executed under the packaged CSP.");
-    assert.equal(result["remoteRan"], false, "An unauthorized script origin executed.");
-    assert.ok(asStringArray(result["violations"]).length > 0);
-    assert.ok(
-      asStringArray(result["violations"]).some((directive) => directive.startsWith("script-src")),
-      "No script-src security-policy violation was observed.",
-    );
+    await installOfflineProbe();
+    await expectCspDenial();
   });
 });

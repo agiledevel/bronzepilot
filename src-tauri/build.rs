@@ -31,14 +31,14 @@ fn main() {
 
     let build_identity = std::fs::read_to_string("helper-build-id.txt")
         .ok()
-        .or_else(|| std::env::var("TALOS_PILOT_BUILD_ID").ok())
+        .or_else(|| std::env::var("BRONZEPILOT_BUILD_ID").ok())
         .or_else(|| std::env::var("GITHUB_SHA").ok())
         .filter(|value| !value.is_empty())
         .map(|value| value.trim().to_owned())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
-    println!("cargo:rustc-env=TALOS_PILOT_BUILD_ID={build_identity}");
+    println!("cargo:rustc-env=BRONZEPILOT_BUILD_ID={build_identity}");
     println!("cargo:rerun-if-changed=helper-build-id.txt");
-    println!("cargo:rerun-if-env-changed=TALOS_PILOT_BUILD_ID");
+    println!("cargo:rerun-if-env-changed=BRONZEPILOT_BUILD_ID");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
 
     let generated = std::path::PathBuf::from(

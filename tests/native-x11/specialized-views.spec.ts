@@ -259,11 +259,11 @@ describe("native X11 specialized-view keyboard and rendered acceptance", () => {
     const display = process.env["DISPLAY"];
     assert.ok(display?.startsWith(":"), "Run on a private local Xvfb display.");
     assert.equal(
-      process.env["TALOS_PILOT_NATIVE_X11_DISPLAY"],
+      process.env["BRONZEPILOT_NATIVE_X11_DISPLAY"],
       display,
       "Explicitly identify the private display before sending native input.",
     );
-    const shotsDirectory = process.env["TALOS_PILOT_NATIVE_X11_SHOTS"];
+    const shotsDirectory = process.env["BRONZEPILOT_NATIVE_X11_SHOTS"];
     assert.ok(
       shotsDirectory !== undefined && shotsDirectory.startsWith("/tmp/"),
       "Name an owned /tmp screenshot directory.",
@@ -271,11 +271,11 @@ describe("native X11 specialized-view keyboard and rendered acceptance", () => {
     mkdirSync(shotsDirectory, { recursive: true });
 
     await browser.tauri.switchWindow("main");
-    const windows = x11(["search", "--onlyvisible", "--name", "^Talos Pilot$"]).split("\n");
+    const windows = x11(["search", "--onlyvisible", "--name", "^Bronzepilot$"]).split("\n");
     assert.equal(windows.length, 1, "The private display must have exactly one main window.");
     const main = windows[0];
     assert.ok(main !== undefined && /^\d+$/u.test(main));
-    assert.equal(x11(["getwindowname", main]), "Talos Pilot");
+    assert.equal(x11(["getwindowname", main]), "Bronzepilot");
     // Establish the OS input target once; never set DOM focus from script.
     x11(["windowfocus", "--sync", main]);
 

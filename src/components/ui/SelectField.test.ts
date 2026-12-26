@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/svelte";
+import { render, screen, waitFor } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import SelectField from "./SelectField.svelte";
@@ -81,7 +81,10 @@ describe("select field", () => {
     await screen.findByRole("listbox", POSITIONED_BY_LAYOUT);
     await user.keyboard("{Escape}");
 
-    expect(screen.queryByRole("listbox", POSITIONED_BY_LAYOUT)).not.toBeInTheDocument();
+    // Bits UI marks the list closed first and removes it once exit effects end.
+    await waitFor(() => {
+      expect(screen.queryByRole("listbox", POSITIONED_BY_LAYOUT)).not.toBeInTheDocument();
+    });
     expect(onChange).not.toHaveBeenCalled();
   });
 

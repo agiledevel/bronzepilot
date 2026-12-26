@@ -81,7 +81,7 @@ function renderHeader(collected: CollectedNotices): string {
     0,
   );
   return [
-    "TALOS PILOT THIRD-PARTY NOTICES",
+    "BRONZEPILOT THIRD-PARTY NOTICES",
     "================================",
     "",
     "Generated file. Do not edit it by hand; run `pnpm notices:generate` instead.",

@@ -15,8 +15,7 @@ use std::{
     time::Duration,
 };
 
-use serde::Deserialize;
-use talos_pilot::{
+use bronzepilot::{
     contracts::{
         ApplicationErrorDto, CredentialStorageModeDto, HelperCapability, HelperState,
         TalosProbeEventDto, TalosProbeState,
@@ -24,14 +23,15 @@ use talos_pilot::{
     helper::{service::HelperService, supervisor::TalosProbeInput},
     talos::{self, TalosSessionStore},
 };
+use serde::Deserialize;
 use zeroize::Zeroizing;
 
-const MANIFEST_ENV: &str = "TALOS_PILOT_FIXTURE_MANIFEST";
-const TALOSCONFIG_ENV: &str = "TALOS_PILOT_FIXTURE_TALOSCONFIG";
-const READER_TALOSCONFIG_ENV: &str = "TALOS_PILOT_FIXTURE_READER_TALOSCONFIG";
-const DENIED_TALOSCONFIG_ENV: &str = "TALOS_PILOT_FIXTURE_DENIED_TALOSCONFIG";
-const HELPER_ENV: &str = "TALOS_PILOT_FIXTURE_HELPER";
-const TALOSCTL_ENV: &str = "TALOS_PILOT_FIXTURE_TALOSCTL";
+const MANIFEST_ENV: &str = "BRONZEPILOT_FIXTURE_MANIFEST";
+const TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_TALOSCONFIG";
+const READER_TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_READER_TALOSCONFIG";
+const DENIED_TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_DENIED_TALOSCONFIG";
+const HELPER_ENV: &str = "BRONZEPILOT_FIXTURE_HELPER";
+const TALOSCTL_ENV: &str = "BRONZEPILOT_FIXTURE_TALOSCTL";
 const FIXTURE_ID: &str = "talos-pilot-c4-20261009";
 const FIRST_EVENT_DEADLINE: Duration = Duration::from_secs(30);
 /// Grace given to a second live projection before the harness cancels, so stream

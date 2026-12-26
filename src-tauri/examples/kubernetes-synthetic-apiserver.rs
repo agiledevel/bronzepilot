@@ -16,7 +16,7 @@
 
 use std::{path::PathBuf, process::ExitCode};
 
-use talos_pilot::kubernetes::synthetic::SyntheticApiserver;
+use bronzepilot::kubernetes::synthetic::SyntheticApiserver;
 
 fn main() -> ExitCode {
     let Some(directory) = parse_directory() else {
