@@ -11,11 +11,11 @@ node scripts/performance.ts measure < observations.json
 node scripts/performance.ts check < comparison.json
 ```
 
-Exit 0 means the supplied collection is complete or the supplied policy passes. Exit 1 means at least one budget overran. Exit 2 means invalid, incomplete or incomparable data, an I/O failure or the 30-second input deadline. Interrupt and termination exit 130 and 143 respectively. Diagnostics use fixed text on stderr. A document can contain up to 8 MiB, 16 levels of nesting, 8 series, 5 trials per series and 512 resource points per trial. Individual labels are limited to 128 characters. The result limit is 1 MiB.
+Exit 0 means the supplied records meet collection requirements or the comparison passes on those records. Exit 1 means at least one budget overran. Exit 2 means invalid, incomplete or incomparable data, an I/O failure or the 30-second input deadline. Interrupt and termination exit 130 and 143 respectively. Diagnostics use fixed text on stderr. A document can contain up to 8 MiB, 16 levels of nesting, 8 series, 5 trials per series and 512 resource points per trial. Individual labels are limited to 128 characters. The result limit is 1 MiB.
 
 ### Replay an invented example
 
-Run the following in a shell with pipeline failures enabled. The examples return full input documents, including every trial and resource point. The first command collects five invented trials per workload. The next compares identical distributions from two invented artifact identities using zero margins. The third adjusts only the candidate's last cold-ready marker and exits 1 with a 240 ms p95 against the original 140 ms ceiling.
+Run the following in a shell with pipeline failures enabled. Each invented workload supplies its own roster with `app`, `helper` and `webview` IDs, and each resource point includes all three. The final replay PSS point shares the timestamp of the last input, completion and drain in the invented data. The first command collects five trials per workload. The next compares identical distributions from two invented artifact identities using zero margins. The third adjusts only the candidate's last cold-ready marker and exits 1 with a 240 ms p95 against the original 140 ms ceiling.
 
 ```sh
 set -o pipefail
@@ -29,6 +29,18 @@ node --input-type=module -e '
   input.candidate.series[0].trials[4].launch.coldReady += 100;
   console.log(JSON.stringify(input));
 ' | node scripts/performance.ts check
+```
+
+Every report, including the overrun, contains this evidence field.
+
+```json
+{
+  "evidence": {
+    "basis": "declared-observations",
+    "acquisition": "unverified",
+    "packageQualification": "not-established"
+  }
+}
 ```
 
 ## Acquire observations for TP08b
@@ -48,7 +60,7 @@ Record one version 1 document per environment and run. Use the field names in th
 
 ### Linux resource fields
 
-In the authorized later capture, read from only the isolated application, helper and WebView process tree. Exclude the observer. Track each process privately by PID and start time to avoid PID reuse. Transcribe each distinct process once per point under a stable anonymous `id`. Reject changing or incomplete membership, ambiguous ownership, a disappeared counter or a counter reset. The CLI has no process access.
+In the authorized later capture, identify the full isolated application, helper and WebView process tree independently of the resource samples. Exclude the observer. Record a separate `roster` of `{ "id": "...", "role": "..." }` entries for each workload. Use the roles `application`, `helper` and `webview`, each represented at least once. Give each distinct process a unique anonymous ID. Keep the roster stable across the workload's trials, mapping private PID and start-time pairs to the declared IDs separately for each trial. Match every point, including tick zero, to the full roster with each ID appearing once. Reject changing or incomplete membership, ambiguous ownership, a disappeared counter or a counter reset. The CLI validates the supplied roster and samples offline.
 
 - For idle CPU, read user and system ticks from fields 14 and 15 of `/proc/PID/stat` after accounting for the parenthesized process name. Use field 22 for process start time. Read the clock tick frequency in ticks per second from `getconf CLK_TCK`. Store `cpuMs = (userTicks + systemTicks) × 1000 / ticksPerSecond` for each process, without adding child CPU that is already sampled independently.
 - For memory, read the `Pss` total in KiB from `/proc/PID/smaps_rollup`. Transcribe `pssBytes = Pss × 1024` per process for both idle and replay. Use the timestamped resource point to group counters read at the same tick. Reject a tick if timing or attribution is ambiguous.
@@ -57,7 +69,7 @@ Idle CPU uses the total CPU delta divided by elapsed time, times 100, so one bus
 
 ### Terminal replay trials
 
-From Settings → Diagnostics → Terminal, start ready with drained buffers and completion count 0. Take the initial PSS sample at that baseline with its time in `timeMs`, `inputMs`, `completionMs` and `drainMs`. Then press **Next sample** once per second for 300 s with one replacement outstanding at most, following the [observable replay flow](../../tests/native-x11/specialized-views.spec.ts). Record each input, observed completion and drain timestamp, advancing `completed`, confirmed `drained` and sampled PSS. Use the idle tick tolerance for sample and input times. Require the previous drain before the next input. Confirm a clean close using `replayClosed` and `replayCloseMs` after the last sample and drain. Replay metrics are signed final minus initial PSS, that difference per minute of actual elapsed time, and peak PSS.
+From Settings → Diagnostics → Terminal, start ready with drained buffers and completion count 0. Take the initial PSS sample at that baseline with its time in `timeMs`, `inputMs`, `completionMs` and `drainMs`. Then press **Next sample** once per second for 300 s with one replacement outstanding at most, following the [observable replay flow](../../tests/native-x11/specialized-views.spec.ts). Record each input, observed completion and drain timestamp, advancing `completed`, confirmed `drained` and sampled PSS. Use the idle tick tolerance for sample and input times. Require the previous drain before the next input. Take the final PSS sample after the last input completes and drains. A shared timestamp is valid at the declared clock resolution when the observer can establish that order. Treat the trial as incomplete if the final sample cannot meet the tick tolerance. Confirm a clean close using `replayClosed` and `replayCloseMs` after the last sample. Replay metrics are signed final minus initial PSS, that difference per minute of actual elapsed time, and peak PSS.
 
 Optional probe context records only anonymous subscription identity, observed sequence, status or replacement kind, and connection ordinal. Use one subscription from sequence 1, continue the sequence across reconnects and include replacements in the 256-event total. A count is supplemental evidence. The [application IPC protocol](../protocol/application-ipc.md#streaming-results) governs the stream itself.
 
@@ -65,6 +77,6 @@ Optional probe context records only anonymous subscription identity, observed se
 
 For each metric the report retains values in trial order and reports n, min, nearest-rank p50 and p95, and max. Nearest rank uses the one-based ceiling of probability times n. With five trials p95 is the maximum. The harness compares unrounded results. Missing load or environment classes appear explicitly, alongside TP29 gaps for profiles, multi-cluster activity, node and object scale, paginated queries, virtualized lists and logs. A represented count alone establishes no performance at scale.
 
-Supply a version 1 comparison containing `baseline`, `candidate` and a separately reviewed `policy`. Bind their revision and digest with `baselineRevision`, `baselineDigest`, `candidateRevision` and `candidateDigest`, plus `methodVersion` and `environment`. The two captures must agree on artifact format, complete environment and method metadata, isolated state label, load and counts. Use `scope: "invented"` for invented input, `"observed"` for a scoped observation comparison, or `"package"` for observed packaged-native comparisons. The package policy requires local and synthetic series with distinct rows. Independently verify the capture provenance before reviewing a real policy. These documents convey declared provenance and the program validates their consistency.
+Supply a version 1 comparison containing `baseline`, `candidate` and a separately reviewed `policy`. Bind their revision and digest with `baselineRevision`, `baselineDigest`, `candidateRevision` and `candidateDigest`, plus `methodVersion` and `environment`. The two captures must agree on artifact format, complete environment and method metadata, isolated state label, load and counts. Use `scope: "invented"` for invented input, `"observed"` for a scoped observation comparison, or `"package"` for declared observed packaged-native records. The package policy requires local and synthetic series with distinct rows. Treat every CLI result as conditional on the supplied data. TP08b independently reviews the actual acquisition, roster attribution and artifact provenance before accepting evidence for installed-package qualification.
 
 For each required metric and load in the baseline report, supply one `margins` row with `metric`, `load`, `unit`, a finite nonnegative absolute `margin` in that unit, and a concise written `reason` tied to the measured baseline. Both captures require local and terminal replay coverage. If imported cluster data is present, its rows remain separate and must be complete on both sides. The check recomputes both reports and uses baseline p95 plus the reviewed margin as each ceiling. Equality passes. Exit 1 reports all overruns with their workload, load, statistic, unit, value and ceiling.

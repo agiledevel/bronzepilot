@@ -1,4 +1,4 @@
-import { invalid, parseObservations } from "./observations.ts";
+import { invalid, observationEvidence, parseObservations } from "./observations.ts";
 import type { LocalTrial, ObservationDocument, ReplayTrial } from "./observations.ts";
 
 const MiB = 1024 * 1024;
@@ -17,7 +17,7 @@ function readings(unit: string, values: Record<string, number>): Reading[] {
   return Object.entries(values).map(([name, value]) => ({ name, unit, value }));
 }
 
-function resources(points: Point[], start: number, intervals: number) {
+function resources(points: Point[], start: number, intervals: number, roster: ReadonlySet<string>) {
   if (points.length !== intervals + 1) invalid("trace");
   let previousTime = -1;
   let previousMembers = new Map<string, number>();
@@ -25,8 +25,7 @@ function resources(points: Point[], start: number, intervals: number) {
     if (
       point.timeMs <= previousTime ||
       Math.abs(point.timeMs - start - index * cadenceMs) > toleranceMs ||
-      point.members.length === 0 ||
-      (index > 0 && point.members.length !== previousMembers.size)
+      point.members.length !== roster.size
     ) {
       invalid("trace");
     }
@@ -38,8 +37,9 @@ function resources(points: Point[], start: number, intervals: number) {
       const cpu = member.cpuMs ?? 0;
       const previousCpu = previousMembers.get(member.id);
       if (
+        !roster.has(member.id) ||
         members.has(member.id) ||
-        (index > 0 && (previousCpu === undefined || cpu < previousCpu))
+        (previousCpu !== undefined && cpu < previousCpu)
       ) {
         invalid("trace");
       }
@@ -56,10 +56,10 @@ function resources(points: Point[], start: number, intervals: number) {
 }
 
 // Completion and drain are independently observed before another replay is allowed.
-function replayReadings(trial: ReplayTrial): Reading[] {
+function replayReadings(trial: ReplayTrial, roster: ReadonlySet<string>): Reading[] {
   const start = trial.replay[0]?.timeMs;
   if (start === undefined) invalid("trace");
-  const samples = resources(trial.replay, start, 300);
+  const samples = resources(trial.replay, start, 300, roster);
   let drainedAt = start;
   for (const [index, point] of trial.replay.entries()) {
     if (
@@ -75,7 +75,9 @@ function replayReadings(trial: ReplayTrial): Reading[] {
   }
   const first = samples[0];
   const last = samples.at(-1);
-  if (!first || !last || trial.replayCloseMs <= Math.max(drainedAt, last.timeMs)) invalid("trace");
+  if (!first || !last || last.timeMs < drainedAt || trial.replayCloseMs <= last.timeMs) {
+    invalid("trace");
+  }
   const growth = last.memory - first.memory;
   return [
     ...readings("MiB", {
@@ -86,7 +88,7 @@ function replayReadings(trial: ReplayTrial): Reading[] {
   ];
 }
 
-function localReadings(trial: LocalTrial): Reading[] {
+function localReadings(trial: LocalTrial, roster: ReadonlySet<string>): Reading[] {
   const { coldRequest, coldReady, exit, warmRequest, warmReady } = trial.launch;
   if (
     coldRequest >= coldReady ||
@@ -111,7 +113,7 @@ function localReadings(trial: LocalTrial): Reading[] {
     return { name: `navigation-${step.destination}`, unit: "ms", value: step.frame - step.input };
   });
 
-  const samples = resources(trial.idle, ready, 60);
+  const samples = resources(trial.idle, ready, 60, roster);
   const first = samples[0];
   const last = samples.at(-1);
   if (!first || !last || first.timeMs !== ready) invalid("trace");
@@ -160,10 +162,11 @@ function probeCount(probe: LocalTrial["probe"]): number | null {
 
 function seriesReadings(series: Series, repetitions: number) {
   if (series.trials.length !== repetitions) invalid("trace");
+  const roster = new Set(series.roster.map((entry) => entry.id));
   return series.trials.map((trial, index) => {
     if (trial.index !== index) invalid("trace");
     return {
-      readings: "launch" in trial ? localReadings(trial) : replayReadings(trial),
+      readings: "launch" in trial ? localReadings(trial, roster) : replayReadings(trial, roster),
       probeEvents: probeCount(trial.probe),
     };
   });
@@ -239,6 +242,7 @@ export function measure(input: unknown) {
   return {
     version: 1,
     status: "collected",
+    evidence: observationEvidence,
     origin,
     environment: environment.kind,
     revision: source.revision,

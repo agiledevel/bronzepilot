@@ -79,6 +79,7 @@ export function checkBudgets(input: unknown) {
   return {
     version: 1,
     status: overruns.length === 0 ? "pass" : "overrun",
+    evidence: reference.evidence,
     scope: policy.scope,
     origin: reference.origin,
     environment: reference.environment,

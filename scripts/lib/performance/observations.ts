@@ -135,19 +135,24 @@ const replay = object({
   replayCloseMs: positive,
   probe: optional(probe),
 });
+const requiredRoles = ["application", "helper", "webview"] as const;
+const roster = list(object({ id: identifier, role: oneOf(...requiredRoles) }), 512);
 const localSeries = object({
   workload: oneOf("local"),
   load: oneOf("local"),
+  roster,
   trials: list(local, 5),
 });
 const clusterSeries = object({
   workload: oneOf("imported-cluster"),
   load: oneOf("real-cluster"),
+  roster,
   trials: list(local, 5),
 });
 const replaySeries = object({
   workload: oneOf("terminal-replay"),
   load: oneOf("synthetic"),
+  roster,
   trials: list(replay, 5),
 });
 type Validated<V> = V extends Validator<infer T> ? T : never;
@@ -172,6 +177,19 @@ export type ReplayTrial = Validated<typeof replay>;
 /** A versioned observation document with separate workload and evidence classes. */
 export type ObservationDocument = Validated<typeof observations>;
 
+/** Limits any report to the supplied evidence regardless of the declared environment. */
+export const observationEvidence = Object.freeze({
+  basis: "declared-observations",
+  acquisition: "unverified",
+  packageQualification: "not-established",
+});
+
+function completeRoster(entries: Series["roster"]): boolean {
+  const ids = new Set(entries.map((entry) => entry.id));
+  const roles = new Set(entries.map((entry) => entry.role));
+  return ids.size === entries.length && requiredRoles.every((role) => roles.has(role));
+}
+
 /** Reject a bad input with a fixed stage and no caller-provided values. */
 export function invalid(stage: "observations" | "trace" | "comparison"): never {
   throw new Error(`invalid performance ${stage}`);
@@ -183,6 +201,7 @@ export function parseObservations(input: unknown): ObservationDocument {
     !observations(input) ||
     input.series.length === 0 ||
     new Set(input.series.map((entry) => entry.workload)).size !== input.series.length ||
+    !input.series.every((entry) => completeRoster(entry.roster)) ||
     (input.origin === "observed" && input.environment.kind === "simulated")
   ) {
     invalid("observations");
