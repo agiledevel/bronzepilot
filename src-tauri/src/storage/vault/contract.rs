@@ -451,3 +451,62 @@ fn explicit_retry_recovers_from_provider_setup_failure() {
     assert_eq!(store.reads, 1);
     assert!(store.writes.is_empty());
 }
+
+#[test]
+fn linux_exact_target_ambiguity_fails_closed() {
+    let item = LinuxItem {
+        service: SERVICE,
+        account: ACCOUNT,
+        target: Some("default"),
+        default_collection: false,
+    };
+    assert_eq!(
+        seam::linux_lookup(&[item, item]),
+        Err(VaultError::Unavailable)
+    );
+}
+
+#[test]
+fn linux_default_collection_ambiguity_fails_closed() {
+    let item = LinuxItem {
+        service: SERVICE,
+        account: ACCOUNT,
+        target: None,
+        default_collection: true,
+    };
+    assert_eq!(
+        seam::linux_lookup(&[item, item]),
+        Err(VaultError::Unavailable)
+    );
+}
+
+#[test]
+fn linux_incomplete_exact_lookup_does_not_fall_back() {
+    let item = LinuxItem {
+        service: SERVICE,
+        account: ACCOUNT,
+        target: None,
+        default_collection: true,
+    };
+    assert_eq!(
+        seam::linux_lookup_with_failure(&[item], Some(super::provider::LinuxScope::ExactTarget),),
+        Err(VaultError::Unavailable)
+    );
+}
+
+#[test]
+fn linux_exact_match_does_not_visit_the_failing_fallback() {
+    let item = LinuxItem {
+        service: SERVICE,
+        account: ACCOUNT,
+        target: Some("default"),
+        default_collection: false,
+    };
+    assert_eq!(
+        seam::linux_lookup_with_failure(
+            &[item],
+            Some(super::provider::LinuxScope::DefaultCollection),
+        ),
+        Ok(Some(0))
+    );
+}
