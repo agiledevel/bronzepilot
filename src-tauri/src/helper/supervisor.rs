@@ -25,6 +25,10 @@ use super::protocol::{
     validate_envelope,
 };
 
+mod control;
+pub(super) use control::ProbeControl;
+use control::ProbeInput;
+
 const HELPER_PROTOCOL_MAJOR: u32 = 1;
 const STDERR_READ_BYTES: usize = 4096;
 const REQUIRED_CAPABILITY: &str = "status";
@@ -124,10 +128,10 @@ pub struct TalosProbeInput {
     pub session_id: String,
 }
 
-/// A single owned helper process with one outstanding exchange at a time.
+/// A single owned helper process with serialized writes and one frame reader.
 ///
-/// Mutable access serializes requests and bounds in-flight protocol work to
-/// one. Dropping the supervisor asks Tokio to kill the child; callers should
+/// The owner can route one status exchange during a probe. Dropping the
+/// supervisor asks Tokio to kill the child. Callers should
 /// use [`shutdown`](Self::shutdown) to await graceful exit and reaping.
 pub struct HelperSupervisor {
     child: Child,
@@ -255,39 +259,38 @@ impl HelperSupervisor {
         &mut self,
         deadline: Duration,
     ) -> Result<HelperStatus, SupervisorError> {
-        let request_id = match self.next_request_id() {
-            Ok(request_id) => request_id,
-            Err(error) => {
-                self.terminate().await;
-                return Err(error);
-            }
+        let refresh = async {
+            let request = self.status_request()?;
+            let request_id = request.request_id.clone();
+            let response = self.exchange(request, &request_id).await?;
+            self.checked_status(response)
         };
-        let request = Envelope {
+        let result = timeout(deadline, refresh)
+            .await
+            .map_err(|_| SupervisorError::Timeout)
+            .and_then(|result| result);
+        if result.is_err() {
+            self.terminate().await;
+        }
+        result
+    }
+
+    fn status_request(&mut self) -> Result<Envelope, SupervisorError> {
+        Ok(Envelope {
             protocol_major: HELPER_PROTOCOL_MAJOR,
             kind: MessageKind::StatusRequest as i32,
-            request_id: request_id.clone(),
+            request_id: self.next_request_id()?,
             payload: Some(envelope::Payload::StatusRequest(StatusRequest {})),
             ..Envelope::default()
-        };
-        let result = timeout(deadline, self.exchange(request, &request_id)).await;
-        let status = match result {
-            Ok(Ok(response)) => status_response(response).and_then(|status| {
-                if status.build_identity != self.status.build_identity {
-                    Err(SupervisorError::BuildMismatch)
-                } else {
-                    Ok(status)
-                }
-            }),
-            Ok(Err(error)) => Err(error),
-            Err(_) => Err(SupervisorError::Timeout),
-        };
-        match status {
-            Ok(status) => Ok(status),
-            Err(error) => {
-                self.terminate().await;
-                Err(error)
-            }
+        })
+    }
+
+    fn checked_status(&self, response: Envelope) -> Result<HelperStatus, SupervisorError> {
+        let status = status_response(response)?;
+        if status.build_identity != self.status.build_identity {
+            return Err(SupervisorError::BuildMismatch);
         }
+        Ok(status)
     }
 
     /// Reads Talos version and streams bounded MachineStatus projections until
@@ -304,18 +307,46 @@ impl HelperSupervisor {
     pub async fn talos_probe<F>(
         &mut self,
         request: TalosProbeInput,
-        mut cancellation: watch::Receiver<bool>,
-        mut on_event: F,
+        cancellation: watch::Receiver<bool>,
+        on_event: F,
         startup_deadline: Duration,
     ) -> Result<(), SupervisorError>
     where
         F: FnMut(TalosProbeEventDto) -> Result<(), ()>,
     {
+        self.probe_with_control(
+            request,
+            cancellation,
+            on_event,
+            startup_deadline,
+            &mut ProbeControl::standalone(),
+        )
+        .await
+    }
+
+    pub(super) async fn probe_with_control<F>(
+        &mut self,
+        request: TalosProbeInput,
+        mut cancellation: watch::Receiver<bool>,
+        mut on_event: F,
+        startup_deadline: Duration,
+        control: &mut ProbeControl<'_>,
+    ) -> Result<(), SupervisorError>
+    where
+        F: FnMut(TalosProbeEventDto) -> Result<(), ()>,
+    {
         let result = self
-            .talos_probe_inner(request, &mut cancellation, &mut on_event, startup_deadline)
+            .talos_probe_inner(
+                request,
+                &mut cancellation,
+                &mut on_event,
+                startup_deadline,
+                control,
+            )
             .await;
-        if result.is_err() {
+        if let Err(error) = &result {
             self.terminate().await;
+            control.fail_status(error);
         }
 
         result
@@ -326,7 +357,8 @@ impl HelperSupervisor {
         request: TalosProbeInput,
         cancellation: &mut watch::Receiver<bool>,
         on_event: &mut F,
-        startup_deadline: Duration,
+        startup_timeout: Duration,
+        control: &mut ProbeControl<'_>,
     ) -> Result<(), SupervisorError>
     where
         F: FnMut(TalosProbeEventDto) -> Result<(), ()>,
@@ -349,21 +381,44 @@ impl HelperSupervisor {
             })),
             ..Envelope::default()
         };
-        validate_envelope(&request)?;
+        let validation = validate_envelope(&request);
         let mut encoded = Zeroizing::new(Vec::with_capacity(256));
-        let encode_result = request.encode(&mut *encoded);
+        let encode_result = validation.map_err(SupervisorError::from).and_then(|_| {
+            request
+                .encode(&mut *encoded)
+                .map_err(SupervisorError::Encode)
+        });
         if let Some(envelope::Payload::TalosProbeRequest(payload)) = request.payload.as_mut() {
             payload.talos_config.zeroize();
         }
-        encode_result.map_err(SupervisorError::Encode)?;
-        write_async_frame(&mut self.stdin, encoded.as_slice()).await?;
+        drop(config);
+        encode_result?;
+        let startup_deadline = Instant::now() + startup_timeout;
+        timeout_at(
+            startup_deadline,
+            write_async_frame(&mut self.stdin, encoded.as_slice()),
+        )
+        .await
+        .map_err(|_| SupervisorError::Timeout)??;
         encoded.zeroize();
 
-        let initial = timeout(startup_deadline, read_envelope(&mut self.stdout)).await;
-        let initial = match initial {
-            Ok(Ok(response)) => response,
-            Ok(Err(error)) => return Err(error),
-            Err(_) => return Err(SupervisorError::Timeout),
+        let initial = loop {
+            match control
+                .next(self, Some(startup_deadline), None, true)
+                .await?
+            {
+                ProbeInput::Status(call) => {
+                    control
+                        .send_status(self, call, Some(startup_deadline))
+                        .await?
+                }
+                ProbeInput::Frame(response) if control.matches_status(&response) => {
+                    control.receive_status(self, response)?;
+                }
+                ProbeInput::Frame(response) => break response,
+                ProbeInput::Shutdown => return Err(SupervisorError::ChildExited),
+                ProbeInput::Cancel => return Err(SupervisorError::ResponseMismatch),
+            }
         };
         if initial.request_id != request_id {
             return Err(SupervisorError::ResponseMismatch);
@@ -399,84 +454,114 @@ impl HelperSupervisor {
         )
         .is_err();
 
-        let stdin = &mut self.stdin;
-        let stdout = &mut self.stdout;
-        let request_counter = &mut self.request_counter;
         let mut last_sequence = 0_u64;
-        // Generation of the projection presented as current. It advances only
-        // on a valid replacement snapshot while the stream is stale, and the
-        // sequence stays continuous across generations.
+        // The current generation advances only after a stale marker and a
+        // valid replacement snapshot. The sequence stays continuous.
         let mut generation = 1_u64;
         let mut stale = false;
         let mut cancel_request_id = None;
-        // Once a cancel is outstanding the stream finishes only when both the
-        // subscription's terminal frame and the cancel reply have arrived, in
-        // either order: a natural end can cross the cancel on the pipe.
         let mut cancel_replied = false;
-        let mut terminal: Option<Result<(), SupervisorError>> = None;
+        let mut terminal = None;
         let mut cancel_deadline = None;
-        if consumer_closed {
-            cancel_request_id = Some(send_talos_cancel(stdin, request_counter, &request_id).await?);
-            cancel_deadline = Some(Instant::now() + TALOS_CANCEL_ACK_DEADLINE);
-        }
-        // A frame read interrupted by cancellation must not lose bytes already
-        // consumed from the pipe: `FrameReader` keeps its progress across drops.
+        let mut cancel_needed = consumer_closed;
         loop {
-            tokio::select! {
-                changed = cancellation.changed(), if cancel_request_id.is_none() => {
-                    if changed.is_err() || *cancellation.borrow_and_update() {
-                        cancel_request_id = Some(send_talos_cancel(stdin, request_counter, &request_id).await?);
-                        cancel_deadline = Some(Instant::now() + TALOS_CANCEL_ACK_DEADLINE);
-                    }
+            // A natural end can cross a cancel. Drain both outcomes before
+            // reusing the pipe, even if a status response also crosses them.
+            if terminal.is_some() && (cancel_request_id.is_none() || cancel_replied) {
+                cancel_deadline = None;
+                if !control.has_status()
+                    && let Some(result) = terminal.take()
+                {
+                    return result;
                 }
-                received = read_probe_envelope(stdout, cancel_deadline) => {
-                    let response = received?;
-                    if Some(response.request_id.as_str()) == cancel_request_id.as_deref() {
-                        let unknown_subscription = matches!(
-                            &response.payload,
-                            Some(envelope::Payload::Error(error)) if error.code == "unknown_subscription"
-                        );
-                        if cancel_replied
-                            || (response.kind != MessageKind::TalosCancelResponse as i32
-                                && !unknown_subscription)
-                        {
-                            return Err(SupervisorError::ResponseMismatch);
-                        }
-                        cancel_replied = true;
-                        if let Some(result) = terminal.take() {
-                            return result;
-                        }
-                        continue;
+            }
+            if cancel_needed && cancel_request_id.is_none() && terminal.is_none() {
+                let deadline = Instant::now() + TALOS_CANCEL_ACK_DEADLINE;
+                let write_by = control.deadline(Some(deadline)).unwrap_or(deadline);
+                cancel_request_id = Some(
+                    timeout_at(
+                        write_by,
+                        send_talos_cancel(&mut self.stdin, &mut self.request_counter, &request_id),
+                    )
+                    .await
+                    .map_err(|_| SupervisorError::Timeout)??,
+                );
+                cancel_deadline = Some(deadline);
+            }
+
+            let cancel =
+                (cancel_request_id.is_none() && terminal.is_none()).then_some(&mut *cancellation);
+            let response = match control
+                .next(self, cancel_deadline, cancel, terminal.is_none())
+                .await?
+            {
+                ProbeInput::Status(call) => {
+                    control.send_status(self, call, cancel_deadline).await?;
+                    continue;
+                }
+                ProbeInput::Cancel | ProbeInput::Shutdown => {
+                    cancel_needed = true;
+                    continue;
+                }
+                ProbeInput::Frame(response) => response,
+            };
+            if control.matches_status(&response) {
+                control.receive_status(self, response)?;
+                continue;
+            }
+            if Some(response.request_id.as_str()) == cancel_request_id.as_deref() {
+                let unknown_subscription = matches!(
+                    &response.payload,
+                    Some(envelope::Payload::Error(error)) if error.code == "unknown_subscription"
+                );
+                if cancel_replied
+                    || (response.kind != MessageKind::TalosCancelResponse as i32
+                        && !unknown_subscription)
+                {
+                    return Err(SupervisorError::ResponseMismatch);
+                }
+                cancel_replied = true;
+                continue;
+            }
+            if terminal.is_some() || response.request_id != request_id {
+                return Err(SupervisorError::ResponseMismatch);
+            }
+            match response.payload {
+                Some(envelope::Payload::TalosStatusEvent(TalosStatusEvent {
+                    stage,
+                    ready,
+                    deleted,
+                    generation: frame_generation,
+                    snapshot,
+                })) => {
+                    let expected = last_sequence
+                        .checked_add(1)
+                        .ok_or(SupervisorError::TalosStreamInvalid)?;
+                    if response.kind != MessageKind::TalosStatusEvent as i32
+                        || response.sequence != expected
+                    {
+                        return Err(SupervisorError::TalosStreamInvalid);
                     }
-                    if terminal.is_some() {
-                        return Err(SupervisorError::ResponseMismatch);
+                    // A stale projection may only be closed by a
+                    // replacement snapshot under the next generation; a
+                    // current projection may only take events of its own
+                    // generation. Any other combination is a stale or
+                    // foreign frame and fails the subscription.
+                    let valid = if stale {
+                        snapshot && generation.checked_add(1) == Some(frame_generation)
+                    } else {
+                        !snapshot && frame_generation == generation
+                    };
+                    if !valid {
+                        return Err(SupervisorError::TalosStreamInvalid);
                     }
-                    if response.request_id != request_id {
-                        return Err(SupervisorError::ResponseMismatch);
-                    }
-                    match response.payload {
-                        Some(envelope::Payload::TalosStatusEvent(TalosStatusEvent { stage, ready, deleted, generation: frame_generation, snapshot })) => {
-                            let expected = last_sequence.checked_add(1).ok_or(SupervisorError::TalosStreamInvalid)?;
-                            if response.kind != MessageKind::TalosStatusEvent as i32 || response.sequence != expected {
-                                return Err(SupervisorError::TalosStreamInvalid);
-                            }
-                            // A stale projection may only be closed by a
-                            // replacement snapshot under the next generation; a
-                            // current projection may only take events of its own
-                            // generation. Any other combination is a stale or
-                            // foreign frame and fails the subscription.
-                            let valid = if stale {
-                                snapshot && generation.checked_add(1) == Some(frame_generation)
-                            } else {
-                                !snapshot && frame_generation == generation
-                            };
-                            if !valid {
-                                return Err(SupervisorError::TalosStreamInvalid);
-                            }
-                            last_sequence = expected;
-                            generation = frame_generation;
-                            stale = false;
-                            if !consumer_closed && emit_probe_event(on_event, TalosProbeEventDto {
+                    last_sequence = expected;
+                    generation = frame_generation;
+                    stale = false;
+                    if !consumer_closed
+                        && emit_probe_event(
+                            on_event,
+                            TalosProbeEventDto {
                                 session_id: session_id.clone(),
                                 state: TalosProbeState::Healthy,
                                 version: None,
@@ -486,29 +571,32 @@ impl HelperSupervisor {
                                 sequence: expected.to_string(),
                                 generation: frame_generation.to_string(),
                                 snapshot,
-                            }).is_err() {
-                                consumer_closed = true;
-                            }
-                            if expected >= MAX_TALOS_STATUS_EVENTS {
-                                consumer_closed = true;
-                            }
-                            if consumer_closed && cancel_request_id.is_none() {
-                                cancel_request_id = Some(send_talos_cancel(stdin, request_counter, &request_id).await?);
-                                cancel_deadline = Some(Instant::now() + TALOS_CANCEL_ACK_DEADLINE);
-                            }
-                        }
-                        Some(envelope::Payload::TalosStreamStale(TalosStreamStale {})) => {
-                            // A stale marker repeats the sequence of the
-                            // projection it invalidates, consumes no sequence,
-                            // and is legal exactly once per interruption.
-                            if response.kind != MessageKind::TalosStreamStale as i32
-                                || response.sequence != last_sequence
-                                || stale
-                            {
-                                return Err(SupervisorError::TalosStreamInvalid);
-                            }
-                            stale = true;
-                            if !consumer_closed && emit_probe_event(on_event, TalosProbeEventDto {
+                            },
+                        )
+                        .is_err()
+                    {
+                        consumer_closed = true;
+                    }
+                    if expected >= MAX_TALOS_STATUS_EVENTS {
+                        consumer_closed = true;
+                    }
+                    cancel_needed |= consumer_closed;
+                }
+                Some(envelope::Payload::TalosStreamStale(TalosStreamStale {})) => {
+                    // A stale marker repeats the sequence of the
+                    // projection it invalidates, consumes no sequence,
+                    // and is legal exactly once per interruption.
+                    if response.kind != MessageKind::TalosStreamStale as i32
+                        || response.sequence != last_sequence
+                        || stale
+                    {
+                        return Err(SupervisorError::TalosStreamInvalid);
+                    }
+                    stale = true;
+                    if !consumer_closed
+                        && emit_probe_event(
+                            on_event,
+                            TalosProbeEventDto {
                                 session_id: session_id.clone(),
                                 state: TalosProbeState::Stale,
                                 version: None,
@@ -518,41 +606,37 @@ impl HelperSupervisor {
                                 sequence: last_sequence.to_string(),
                                 generation: generation.to_string(),
                                 snapshot: false,
-                            }).is_err() {
-                                consumer_closed = true;
-                            }
-                            if consumer_closed && cancel_request_id.is_none() {
-                                cancel_request_id = Some(send_talos_cancel(stdin, request_counter, &request_id).await?);
-                                cancel_deadline = Some(Instant::now() + TALOS_CANCEL_ACK_DEADLINE);
-                            }
-                        }
-                        Some(envelope::Payload::TalosStreamEnded(TalosStreamEnded { code })) => {
-                            let expected = last_sequence.checked_add(1).ok_or(SupervisorError::TalosStreamInvalid)?;
-                            if response.kind != MessageKind::TalosStreamEnded as i32 || response.sequence != expected {
-                                return Err(SupervisorError::TalosStreamInvalid);
-                            }
-                            let result = match code.as_str() {
-                                "cancelled" | "stream_complete" => Ok(()),
-                                "stream_failed" => Err(SupervisorError::TalosProbeFailed(
-                                    TalosProbeFailure::General,
-                                )),
-                                _ => Err(SupervisorError::TalosStreamInvalid),
-                            };
-                            if cancel_request_id.is_none() || cancel_replied {
-                                return result;
-                            }
-                            terminal = Some(result);
-                        }
-                        Some(envelope::Payload::Error(error)) => {
-                            let result = Err(talos_probe_failure(error));
-                            if cancel_request_id.is_none() || cancel_replied {
-                                return result;
-                            }
-                            terminal = Some(result);
-                        }
-                        _ => return Err(SupervisorError::ResponseMismatch),
+                            },
+                        )
+                        .is_err()
+                    {
+                        consumer_closed = true;
                     }
+                    cancel_needed |= consumer_closed;
                 }
+                Some(envelope::Payload::TalosStreamEnded(TalosStreamEnded { code })) => {
+                    let expected = last_sequence
+                        .checked_add(1)
+                        .ok_or(SupervisorError::TalosStreamInvalid)?;
+                    if response.kind != MessageKind::TalosStreamEnded as i32
+                        || response.sequence != expected
+                    {
+                        return Err(SupervisorError::TalosStreamInvalid);
+                    }
+                    let result = match code.as_str() {
+                        "cancelled" | "stream_complete" => Ok(()),
+                        "stream_failed" => Err(SupervisorError::TalosProbeFailed(
+                            TalosProbeFailure::General,
+                        )),
+                        _ => Err(SupervisorError::TalosStreamInvalid),
+                    };
+                    terminal = Some(result);
+                }
+                Some(envelope::Payload::Error(error)) => {
+                    let result = Err(talos_probe_failure(error));
+                    terminal = Some(result);
+                }
+                _ => return Err(SupervisorError::ResponseMismatch),
             }
         }
     }
@@ -611,14 +695,8 @@ impl HelperSupervisor {
         request: Envelope,
         request_id: &str,
     ) -> Result<Envelope, SupervisorError> {
-        let mut encoded = Vec::with_capacity(128);
-        request
-            .encode(&mut encoded)
-            .map_err(SupervisorError::Encode)?;
-        write_async_frame(&mut self.stdin, &encoded).await?;
-        let bytes = self.stdout.read_frame().await?;
-        let response = Envelope::decode(bytes.as_slice()).map_err(SupervisorError::Decode)?;
-        validate_envelope(&response)?;
+        self.send_envelope(request).await?;
+        let response = read_envelope(&mut self.stdout).await?;
         if response.request_id != request_id {
             return Err(SupervisorError::ResponseMismatch);
         }
@@ -626,6 +704,14 @@ impl HelperSupervisor {
             return Err(SupervisorError::HandshakeRejected);
         }
         Ok(response)
+    }
+
+    async fn send_envelope(&mut self, request: Envelope) -> Result<(), SupervisorError> {
+        let mut encoded = Vec::with_capacity(128);
+        request
+            .encode(&mut encoded)
+            .map_err(SupervisorError::Encode)?;
+        write_async_frame(&mut self.stdin, &encoded).await
     }
 
     fn next_request_id(&mut self) -> Result<String, SupervisorError> {
@@ -755,24 +841,6 @@ async fn read_envelope(
     let response = Envelope::decode(bytes.as_slice()).map_err(SupervisorError::Decode)?;
     validate_envelope(&response)?;
     Ok(response)
-}
-
-/// Reads the next Talos stream envelope, bounding the wait after cancellation.
-///
-/// Once the parent has asked the helper to stop a subscription, both the
-/// cancellation acknowledgement and the stream-end marker must arrive within
-/// [`TALOS_CANCEL_ACK_DEADLINE`]; otherwise the caller reports a timeout and the
-/// supervisor terminates and reaps the child instead of waiting forever.
-async fn read_probe_envelope(
-    reader: &mut FrameReader<impl AsyncRead + Unpin>,
-    cancel_deadline: Option<Instant>,
-) -> Result<Envelope, SupervisorError> {
-    match cancel_deadline {
-        Some(deadline) => timeout_at(deadline, read_envelope(reader))
-            .await
-            .map_err(|_| SupervisorError::Timeout)?,
-        None => read_envelope(reader).await,
-    }
 }
 
 async fn send_talos_cancel(

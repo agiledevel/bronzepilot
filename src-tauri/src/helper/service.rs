@@ -1,35 +1,38 @@
 //! Application service for the single owned helper process.
 
-use std::{path::Path, sync::Mutex as StdMutex, time::Duration};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex as StdMutex},
+};
 
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, oneshot, watch};
 use zeroize::Zeroizing;
 
 use crate::contracts::{
     ApplicationErrorDto, HelperCapability, HelperState, HelperStatusDto, TalosProbeEventDto,
 };
 
-use super::supervisor::{HelperSupervisor, SupervisorError, TalosProbeFailure, TalosProbeInput};
+use super::{
+    owner::{ActiveProbe, Owner, ProbeCall, StatusCall},
+    supervisor::{SupervisorError, TalosProbeFailure, TalosProbeInput},
+};
 
-const HELPER_DEADLINE: Duration = Duration::from_secs(5);
-/// Parent bound for the helper's first probe answer.
-///
-/// The helper's own `probeStartDeadline` (12 s, `helper/cmd/bronzepilot-helper`)
-/// must stay strictly shorter so a slow probe is answered with a classified
-/// `talos_probe_timeout` instead of being killed by this deadline.
-const TALOS_PROBE_STARTUP_DEADLINE: Duration = Duration::from_secs(15);
+#[derive(Default)]
+struct Lifecycle {
+    owner: Option<Arc<Owner>>,
+    closed: bool,
+}
 
-/// Owns the helper used by read-only feasibility operations.
+/// Owns the lazy helper task and admits one status and one probe at a time.
 ///
-/// The supervisor is started on the first status request and remains owned by
-/// this application state until an exchange fails or the application shuts
-/// down. The mutex serializes status requests so the private protocol always
-/// has one in-flight exchange.
+/// Only the owner task uses the child pipes. Status requests (including live
+/// refreshes during a probe) and probes wait on independent admission gates.
 #[derive(Default)]
 pub struct HelperService {
-    supervisor: Mutex<Option<HelperSupervisor>>,
-    probe_gate: Mutex<()>,
-    active_probe: StdMutex<Option<(String, watch::Sender<bool>)>>,
+    lifecycle: StdMutex<Lifecycle>,
+    status_gate: Arc<Mutex<()>>,
+    probe_gate: Arc<Mutex<()>>,
+    active_probe: ActiveProbe,
 }
 
 impl HelperService {
@@ -42,35 +45,21 @@ impl HelperService {
     /// incompatible identity. The supervisor terminates and reaps failed
     /// processes before the error is returned.
     pub async fn status(&self, executable: &Path) -> Result<HelperStatusDto, ApplicationErrorDto> {
-        let mut owned = self.supervisor.lock().await;
-        if let Some(supervisor) = owned.as_mut() {
-            match supervisor.refresh_status(HELPER_DEADLINE).await {
-                Ok(status) => {
-                    return Ok(project_status(
-                        status.build_identity,
-                        status.protocol_major,
-                        &status.capabilities,
-                    ));
-                }
-                Err(error) => {
-                    owned.take();
-                    return Err(application_error(error));
-                }
-            }
-        }
-
-        let supervisor =
-            HelperSupervisor::start(executable, env!("BRONZEPILOT_BUILD_ID"), HELPER_DEADLINE)
-                .await
-                .map_err(application_error)?;
-        let status = supervisor.status();
-        let projection = project_status(
-            status.build_identity.clone(),
-            status.protocol_major,
-            &status.capabilities,
-        );
-        *owned = Some(supervisor);
-        Ok(projection)
+        let gate = self.status_gate.clone().lock_owned().await;
+        let owner = self.owner().map_err(|error| application_error(&error))?;
+        let (reply, result) = oneshot::channel();
+        owner
+            .status
+            .send(StatusCall {
+                executable: executable.to_owned(),
+                reply,
+                _gate: gate,
+            })
+            .await
+            .map_err(|_| application_error(&SupervisorError::ChildExited))?;
+        result
+            .await
+            .map_err(|_| application_error(&SupervisorError::ChildExited))?
     }
 
     /// Starts one authenticated Talos probe and forwards only bounded DTOs.
@@ -94,69 +83,34 @@ impl HelperService {
         on_event: F,
     ) -> Result<(), ApplicationErrorDto>
     where
-        F: FnMut(TalosProbeEventDto) -> Result<(), ()>,
+        F: FnMut(TalosProbeEventDto) -> Result<(), ()> + Send + 'static,
     {
-        let _probe_guard = self.probe_gate.lock().await;
-        let (cancel_sender, cancel_receiver) = watch::channel(false);
-        let owner_id = session_id.clone();
-        *self
-            .active_probe
-            .lock()
-            .map_err(|_| talos_probe_error(SupervisorError::ResponseMismatch))? =
-            Some((owner_id.clone(), cancel_sender));
-
-        let result = async {
-            let mut owned = self.supervisor.lock().await;
-            if owned.is_none() {
-                let supervisor = HelperSupervisor::start(
-                    executable,
-                    env!("BRONZEPILOT_BUILD_ID"),
-                    HELPER_DEADLINE,
-                )
-                .await
-                .map_err(talos_probe_error)?;
-                *owned = Some(supervisor);
-            }
-            let Some(supervisor) = owned.as_mut() else {
-                return Err(talos_probe_error(SupervisorError::ChildExited));
-            };
-            if !supervisor
-                .status()
-                .capabilities
-                .iter()
-                .any(|capability| capability == "talos_probe")
-            {
-                return Err(talos_probe_error(SupervisorError::CapabilityMissing));
-            }
-            match supervisor
-                .talos_probe(
-                    TalosProbeInput {
-                        config,
-                        endpoints,
-                        node,
-                        session_id,
-                    },
-                    cancel_receiver,
-                    on_event,
-                    TALOS_PROBE_STARTUP_DEADLINE,
-                )
-                .await
-            {
-                Ok(()) => Ok(()),
-                Err(error) => {
-                    owned.take();
-                    Err(talos_probe_error(error))
-                }
-            }
-        }
-        .await;
-        if let Ok(mut active) = self.active_probe.lock()
-            && active.as_ref().is_some_and(|(id, _)| *id == owner_id)
-        {
-            active.take();
-        }
-
+        let gate = self.probe_gate.clone().lock_owned().await;
+        let owner = self.owner().map_err(talos_probe_error)?;
+        let (cancel, cancellation) = watch::channel(false);
+        let (reply, result) = oneshot::channel();
+        let _cancel_on_drop = CancelOnDrop(cancel.clone());
+        owner
+            .probe
+            .send(ProbeCall {
+                executable: executable.to_owned(),
+                input: TalosProbeInput {
+                    config,
+                    endpoints,
+                    node,
+                    session_id,
+                },
+                on_event: Box::new(on_event),
+                cancel,
+                cancellation,
+                reply,
+                _gate: gate,
+            })
+            .await
+            .map_err(|_| talos_probe_error(SupervisorError::ChildExited))?;
         result
+            .await
+            .map_err(|_| talos_probe_error(SupervisorError::ChildExited))?
     }
 
     /// Cancels the Talos subscription owned by one backend session.
@@ -180,19 +134,42 @@ impl HelperService {
 
     /// Requests graceful helper shutdown and waits for process cleanup.
     pub async fn shutdown(&self) {
-        if let Ok(active) = self.active_probe.lock()
-            && let Some((_, cancel)) = active.as_ref()
-        {
-            let _ = cancel.send(true);
+        let owner = {
+            let Ok(mut lifecycle) = self.lifecycle.lock() else {
+                return;
+            };
+            lifecycle.closed = true;
+            lifecycle.owner.clone()
+        };
+        if let Some(owner) = owner {
+            owner.shutdown().await;
         }
-        let supervisor = self.supervisor.lock().await.take();
-        if let Some(supervisor) = supervisor {
-            let _ = supervisor.shutdown(HELPER_DEADLINE).await;
+    }
+
+    fn owner(&self) -> Result<Arc<Owner>, SupervisorError> {
+        let mut lifecycle = self
+            .lifecycle
+            .lock()
+            .map_err(|_| SupervisorError::ResponseMismatch)?;
+        if lifecycle.closed {
+            return Err(SupervisorError::ChildExited);
         }
+        Ok(lifecycle
+            .owner
+            .get_or_insert_with(|| Arc::new(Owner::start(self.active_probe.clone())))
+            .clone())
     }
 }
 
-fn talos_probe_error(error: SupervisorError) -> ApplicationErrorDto {
+struct CancelOnDrop(watch::Sender<bool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
+pub(super) fn talos_probe_error(error: SupervisorError) -> ApplicationErrorDto {
     let (code, message, retryable) = match error {
         SupervisorError::TalosProbeFailed(TalosProbeFailure::Unauthorized) => (
             "TALOS_UNAUTHORIZED",
@@ -249,7 +226,7 @@ fn talos_probe_error(error: SupervisorError) -> ApplicationErrorDto {
     }
 }
 
-fn project_status(
+pub(super) fn project_status(
     build_identity: String,
     protocol_major: u32,
     capabilities: &[String],
@@ -269,7 +246,7 @@ fn project_status(
     }
 }
 
-fn application_error(error: SupervisorError) -> ApplicationErrorDto {
+pub(super) fn application_error(error: &SupervisorError) -> ApplicationErrorDto {
     let retryable = matches!(
         error,
         SupervisorError::Timeout | SupervisorError::Pipe(_) | SupervisorError::ChildExited
@@ -308,7 +285,7 @@ mod tests {
 
     #[test]
     fn error_projection_redacts_private_process_causes() {
-        let error = application_error(SupervisorError::Pipe(io::Error::other(
+        let error = application_error(&SupervisorError::Pipe(io::Error::other(
             "synthetic-secret-marker",
         )));
         assert!(error.retryable);
