@@ -21,6 +21,8 @@ The owner wants real management of both products over their whole lifecycle, tig
 
 ## Rules for every packet
 
+They apply to the general editor and to workload actions too, so detection of managed objects comes before both.
+
 - A locked cluster refuses refresh, reconcile and sync too. They write to the cluster, and a reconcile can delete objects.
 - Never write a source that does not come from the application's own specification or history.
 - Before a sync or deletion, list what will be removed. Deleting an Argo CD application set or a Flux Kustomization can delete every workload it manages, so it needs the typed name.
@@ -41,11 +43,11 @@ The owner wants real management of both products over their whole lifecycle, tig
 
 | Question                                                                      | Recommendation                                                                            | Needed for |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ---------- |
-| Which versions are supported?                                                 | The newest three minor versions of each product. Older and unknown versions are read-only | TP100      |
+| Which versions are supported?                                                 | The newest three minor versions of each product. Older and unknown versions are read-only | TP50       |
 | How does the app install Flux?                                                | The Flux Operator by default, classic bootstrap also supported                            | TP110      |
 | May the app store Argo CD tokens and open local port 8085 for single sign-on? | Yes, in the vault, bound to one cluster and namespace                                     | TP110      |
 | May the app show the initial Argo CD admin password?                          | Once, after the app itself installed Argo CD                                              | TP110      |
-| Are server-side dry runs allowed on a locked cluster?                         | No. Show a comparison of manifests and say what is missing                                | TP110      |
+| Are server-side dry runs allowed on a locked cluster?                         | No. Show a comparison of manifests and say what is missing                                | TP50       |
 
 ## Consequences
 

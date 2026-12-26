@@ -40,18 +40,24 @@ Two things still apply. Never contact a VPN host in that range as part of fixtur
 
 ## Step 1: tools
 
-1. Provision the pinned toolchain with `node scripts/dev-toolchain.ts`.
-2. Confirm the pinned binary with `src-tauri/.local-tools/talosctl version --client`, which must report v1.14.2, and check that its SHA-256 matches the `talosctl-linux-amd64` entry in the v1.14.2 release's `sha256sum.txt`. On 2026-10-12 that value was `c6c9552b0e5f767352c595fa1c0af4f186f697488646872955057d23990a66c4`; verify it against the release, do not trust this line. **Never run `talosctl version` without `--client` here.** Without it the command also asks a server for its version, and on 2026-10-13 that loaded the ambient configuration and contacted the owner's node `10.0.10.79`.
-3. Set the ambient-configuration guard, in the shell that runs every later `talosctl` command, and keep it set for the whole session:
+1. Set the ambient-configuration guard first, because the next step already runs `talosctl`. Set it in the shell that runs every later `talosctl` command, and keep it set for the whole session:
 
    ```sh
    mkdir -p "$SCRATCH/talos-guard"
    (umask 077; printf 'context: ""\ncontexts: {}\n' > "$SCRATCH/talos-guard/talosconfig")
    export TALOSCONFIG="$SCRATCH/talos-guard/talosconfig"
-   src-tauri/.local-tools/talosctl config contexts
    ```
 
-   `$SCRATCH` is your session's scratch directory, outside the repository. The last command reads only the local file and must print the header row and nothing else. If it prints any context, the guard is not in effect: stop, and do not run another `talosctl` command.
+   `$SCRATCH` is your session's scratch directory, outside the repository.
+
+2. Provision the pinned toolchain in the assigned worktree with `node scripts/dev-toolchain.ts`. It checks the digest of `talosctl` and prints its absolute path. Use exactly that binary for the whole session, never one from another checkout:
+
+   ```sh
+   export TALOSCTL=<the absolute path that the script printed>
+   ```
+
+3. Confirm it with `"$TALOSCTL" version --client`, which must report v1.14.2, and check that its SHA-256 matches the `talosctl-linux-amd64` entry in the v1.14.2 release's `sha256sum.txt`. On 2026-10-12 that value was `c6c9552b0e5f767352c595fa1c0af4f186f697488646872955057d23990a66c4`; verify it against the release, do not trust this line. **Never run `talosctl version` without `--client` here.** Without it the command also asks a server for its version, and on 2026-10-13 that loaded the ambient configuration and contacted the owner's node `10.0.10.79`.
+4. Check the guard with `"$TALOSCTL" config contexts`. It reads only the local file and must print the header row and nothing else. If it prints any context, the guard is not in effect: stop, and do not run another `talosctl` command.
 
    The guard file must exist. With pinned `talosctl` v1.14.2, a `TALOSCONFIG` that names a missing file is ignored and the ambient `~/.talos/config` is loaded instead; this was observed on 2026-10-13. For the same reason, do not point the guard at `/tmp/tpc4/talosconfig`, which does not exist until step 4. With the guard set, a server command that lacks `--talosconfig` fails with `failed to determine endpoints` and contacts nothing.
 
@@ -110,7 +116,7 @@ sudo -n mkdir -p /tmp/tpc4
 sudo -n -E sh -c 'umask 077; cd /tmp/tpc4; \
   TALOSCONFIG=/tmp/tpc4/talosconfig \
   KUBECONFIG=/tmp/tpc4/kubeconfig \
-  /developer/ifjkt/talos-pilot/src-tauri/.local-tools/talosctl \
+  "$1" \
     --state /tmp/tpc4/state \
     cluster create qemu \
     --name talos-pilot-c4-20261009 \
@@ -120,7 +126,7 @@ sudo -n -E sh -c 'umask 077; cd /tmp/tpc4; \
     --controlplanes 3 \
     --workers 1 \
     --presets iso \
-    --talosconfig-destination /tmp/tpc4/talosconfig'
+    --talosconfig-destination /tmp/tpc4/talosconfig' sh "$TALOSCTL"
 ```
 
 This command runs for several minutes. Run it in the background and, while it runs, complete the remediation as the interfaces appear:
@@ -147,7 +153,7 @@ This command runs for several minutes. Run it in the background and, while it ru
 If `cluster create` times out on its own bootstrap wait while etcd is still starting, the fixture is healthy but unbootstrapped. Complete it once with:
 
 ```sh
-sudo -n -E /developer/ifjkt/talos-pilot/src-tauri/.local-tools/talosctl \
+sudo -n -E "$TALOSCTL" \
   --talosconfig /tmp/tpc4/talosconfig --nodes 10.79.0.2 bootstrap
 ```
 
@@ -158,10 +164,10 @@ and wait until `get members` lists the worker. Record that you needed this fallb
 1. Issue the reader and denied client configurations from the admin one:
 
    ```sh
-   sudo -n -E /developer/ifjkt/talos-pilot/src-tauri/.local-tools/talosctl \
+   sudo -n -E "$TALOSCTL" \
      --talosconfig /tmp/tpc4/talosconfig --nodes 10.79.0.2 \
      config new /tmp/tpc4/talosconfig.reader --roles os:reader --crt-ttl 24h
-   sudo -n -E /developer/ifjkt/talos-pilot/src-tauri/.local-tools/talosctl \
+   sudo -n -E "$TALOSCTL" \
      --talosconfig /tmp/tpc4/talosconfig --nodes 10.79.0.2 \
      config new /tmp/tpc4/talosconfig.etcdbackup --roles os:etcd:backup --crt-ttl 24h
    ```
@@ -174,7 +180,7 @@ and wait until `get members` lists the worker. Record that you needed this fallb
    - the Talos version each node reports is v1.14.2. Read it only with the fixture's own configuration, after sub-step 3 has made that file readable:
 
      ```sh
-     src-tauri/.local-tools/talosctl --talosconfig /tmp/tpc4/talosconfig \
+     "$TALOSCTL" --talosconfig /tmp/tpc4/talosconfig \
        --nodes 10.79.0.2,10.79.0.3,10.79.0.4,10.79.0.5 version
      ```
 
@@ -193,7 +199,7 @@ pnpm talos:fixture -- --manifest tests/fixtures/talos-c4.json \
   --talosconfig /tmp/tpc4/talosconfig \
   --reader-talosconfig /tmp/tpc4/talosconfig.reader \
   --denied-talosconfig /tmp/tpc4/talosconfig.etcdbackup \
-  --talosctl src-tauri/.local-tools/talosctl
+  --talosctl "$TALOSCTL"
 ```
 
 The script takes file references only. It rejects a talosconfig inside the repository, checks the manifest identity and allowlists, rebuilds the helper, and runs the ignored tests in `src-tauri/tests/talos_fixture.rs`. Keep its full output in your scratch directory and copy the result lines into the record. Earlier sessions lost their logs.
@@ -207,7 +213,7 @@ Do this at the end of every session, including one that failed or was interrupte
 1. Destroy only this fixture:
 
    ```sh
-   sudo -n -E /developer/ifjkt/talos-pilot/src-tauri/.local-tools/talosctl \
+   sudo -n -E "$TALOSCTL" \
      --state /tmp/tpc4/state \
      cluster destroy --name talos-pilot-c4-20261009 --force
    ```

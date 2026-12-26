@@ -365,7 +365,7 @@ Charts support an operational question. Overview cards summarize health; tables 
 | Clear errors | Explain the failed action, affected target, known cause, and available next step |
 | Mutation review | Show a meaningful diff, targets, expected interruption, and per-target outcome |
 | Read-only lock | Imported clusters start locked. Rust rejects every change to a locked cluster; actions stay visible with the reason. Unlocking is per cluster |
-| Destructive confirmation | Name the cluster/node/resource and wipe scope; require typed identity for reset/restore/bulk deletion |
+| Destructive confirmation | Name the cluster/node/resource and wipe scope; require typed identity for reset/restore/bulk deletion and for deleting an Argo CD application set or a Flux Kustomization |
 | Secret handling | Redacted by default; reveal/copy/export are explicit and limited to the active view |
 | Live data control | Pause, follow, search, clear, and export logs; stop unused subscriptions |
 | Empty states | Explain absent permissions, optional APIs, or metrics dependencies and show a useful next action |

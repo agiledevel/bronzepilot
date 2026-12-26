@@ -17,7 +17,7 @@ Block only for these reasons.
 - A failing check, or a claim whose evidence class cannot support it.
 - A locked test that asserts the wrong outcome, omits a criterion or cannot fail for the right reason.
 
-Style and event orders that the running app cannot reach are non-blocking. Report failed reproductions honestly. For each blocker add the smallest failing test as a new contract commit after pausing the implementer.
+Style and event orders that the running app cannot reach are non-blocking. Report failed reproductions honestly. For each blocker that a test can prove, describe the smallest failing test. The [contract author](contract.md) commits it after the implementer pauses. You change nothing in the repository.
 
 ## Verdict and recheck
 
