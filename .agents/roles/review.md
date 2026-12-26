@@ -4,7 +4,7 @@ Only the assigned formal reviewer posts the verdict. Use `~/.cache/bronzepilot-s
 
 ## Intermittent feedback
 
-A separate GPT-6.2 SOL **high** session answers one focused question at the first testable slice of a high-risk change or when an assumption fails. Skip it for routine changes. Give observations, reproduction and consequence to the implementer. It never replaces or overrules the junction review.
+A separate GPT-6.2 SOL **high** session, never the one that implements the issue, answers one focused question at the first testable slice of a high-risk change or when an assumption fails. Skip it for routine changes. Give observations, reproduction and consequence to the implementer. It never replaces or overrules the junction review.
 
 ## Junction review
 

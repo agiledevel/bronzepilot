@@ -1,40 +1,95 @@
 # Implementation plan
 
-This plan fixes the order and acceptance of the remaining work. It is not a progress log: live state and evidence belong to the GitHub issue `[TPnn] Outcome` and its pull request. Update a row only when its scope, order or dependency changes, and remove it when its result is recorded in the linked evidence.
+This is the work queue for the [orchestrator](../.agents/roles/orchestration.md). It fixes what is built, in which order, by whom, and what counts as done. It holds no progress: live state and evidence belong to the GitHub issue `[TPnn] Outcome` and its pull request.
 
-The [design](design.md) is the baseline, [milestone 1 evidence](verification/milestone-1.md#checkpoint-status-and-acceptance-criteria) holds the checkpoint criteria, and [milestone 2](milestone-2.md) defines the next features. The earlier planning documents and session ledger are in [Git history](https://github.com/agiledevel/talos-pilot/tree/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans).
+**How to use it**
 
-## Order
+1. Take the next row whose dependencies are merged, from the schedule of the current milestone. Fill two slots at most.
+2. Create the issue from the row: outcome, dependencies, acceptance and exclusions. Link the row; do not copy it.
+3. Use the implementer named in the table. The [routing rule](../.agents/roles/orchestration.md#choose-the-implementer) decides when a row changes hands.
+4. A row that exceeds its size budget is split into `TPnna`, `TPnnb` and so on. A row that names two implementers is split the same way. Every acceptance criterion stays on an open issue.
+5. If a row waits for the owner, ask once, park it and take the next one.
+6. Change a row only when its scope, order or dependency changes. Remove it when its result is recorded in the linked evidence.
 
-`TP01 → TP02 → (TP03 and TP04 in parallel) → TP05 → TP06 → TP07 → TP08 → TP09`, then milestone 2 in its own order. TP10 has no hardware. TP16 comes directly after TP01, by owner decision. TP17 finishes before TP06, so package evidence carries the final name and licence. TP11 to TP15 fill free slots.
+The [design](design.md) is the baseline. The earlier planning documents and session ledger are in [Git history](https://github.com/agiledevel/talos-pilot/tree/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans).
 
-| Key  | Outcome                                                           | Depends on              | Blocked by                          |
-| ---- | ----------------------------------------------------------------- | ----------------------- | ----------------------------------- |
-| TP01 | `main` builds and every scheduled workflow is green               | —                       | Owner merge of the revival change   |
-| TP02 | Talos 1.14 patch and fixture versions refreshed                   | TP01                    | Fixture session                     |
-| TP03 | Stalled Talos streams proved on a live node                       | TP02                    | Fixture session                     |
-| TP04 | Kubernetes 1.35, 1.36 and 1.37 qualified                          | TP02                    | Container tooling check             |
-| TP05 | Clean Ubuntu 22.04 and Fedora desktop guests                      | TP01                    | —                                   |
-| TP06 | Installed AppImage, DEB and RPM qualified                         | TP05                    | An external stream source           |
-| TP07 | Final Linux artifacts scanned and checked                         | TP06                    | —                                   |
-| TP08 | Performance harness and enforced budgets                          | TP01, final run on TP07 | —                                   |
-| TP09 | Foundation accepted on Linux                                      | TP02–TP08               | Owner review                        |
-| TP10 | Installed macOS and Windows packages qualified                    | TP07                    | No macOS or Windows machine         |
-| TP11 | Helper status never waits for a probe                             | TP01                    | Needed before TP24                  |
-| TP12 | Live cancellation during a reconnect attempt                      | TP02                    | Fixture session                     |
-| TP13 | First migration does not fail with `DatabaseBusy`                 | TP01                    | —                                   |
-| TP14 | Credential vault crate moved to keyring 4                         | TP01                    | Vault evidence on macOS and Windows |
-| TP15 | One release published end to end as a draft                       | TP07                    | Owner tag                           |
-| TP16 | Current shell shows only applied context and leaves room for data | TP01                    | Finish before TP09                  |
-| TP17 | Licence chosen and trademark search finished                      | TP01                    | Owner; the name is decided          |
+## Milestones
 
-The owner decided on 2026-10-12 that milestone 1 may stay open for the macOS and Windows rows without blocking milestone 2. Milestone 2 feature work starts after TP09.
+| #   | Milestone                  | Finished when                                                                    | Rows      | Plan                                                                  |
+| --- | -------------------------- | -------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------- |
+| 1   | Foundation                 | The owner accepts the foundation on Linux (TP09)                                 | TP01–TP17 | [Below](#milestone-1-foundation)                                      |
+| 2   | Connections and read views | An operator can connect, inspect and read logs, and the read-only preview is out | TP20–TP31 | [Below](#milestone-2-rows), details in [milestone 2](milestone-2.md)  |
+| 3   | Creation and configuration | A disposable cluster is created, extended and reconfigured from the app          | TP40–TP49 | [Outline](later-milestones.md#milestone-3-creation-and-configuration) |
+| 4   | Kubernetes management      | Daily work in a namespace needs no other tool                                    | TP50–TP59 | [Outline](later-milestones.md#milestone-4-kubernetes-management)      |
+| 5   | Safe lifecycle operations  | Upgrades, drains and resets are safe on three control planes                     | TP60–TP69 | [Outline](later-milestones.md#milestone-5-safe-lifecycle-operations)  |
+| 6   | Backup and recovery        | A deliberately broken control plane is restored                                  | TP70–TP74 | [Outline](later-milestones.md#milestone-6-backup-and-recovery)        |
+| 7   | Kubernetes completeness    | Every Kubernetes row of the design has a verified path                           | TP80–TP87 | [Outline](later-milestones.md#milestone-7-kubernetes-completeness)    |
+| 8   | Release preparation        | v1 installs and works on every target system                                     | TP90–TP96 | [Outline](later-milestones.md#milestone-8-release-preparation)        |
+
+Milestones run in this order. The exact completion criteria are in [section 9 of the design](design.md#9-development-course). The owner decided on 2026-10-12 that milestone 1 may stay open for its macOS and Windows rows without blocking milestone 2.
+
+## Owner actions
+
+Only the owner can do these. Agents prepare them and then wait.
+
+| Action                                                                                                                    | Needed for                         | Until then                        |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------------------- |
+| Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                        | TP01, and so every other row       | Nothing starts                    |
+| Register `bronzepilot.com` and `bronzepilot.dev`                                                                          | The bundle identifier              | Risk that someone else takes them |
+| Choose a licence (Apache-2.0 is recommended)                                                                              | TP17, then TP06 and TP31           | Other rows continue               |
+| Search the trademark registers for the name                                                                               | TP17, then TP31                    | No public package                 |
+| Accept or reject the foundation, in writing                                                                               | TP09, then milestone 2             | Foundation fixes continue         |
+| Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                | TP22                               | The design stays as it is         |
+| Decide between Talos 1.14 and 1.15 after TP09                                                                             | Milestone 2 fixtures               | Talos 1.14                        |
+| Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos)) | TP64                               | Upstream only                     |
+| Review the trust rules for kubeconfig exec plugins                                                                        | That part of TP23                  | Exec plugins stay rejected        |
+| Find two or three operators for a short test                                                                              | TP29                               | Milestone 2 stays open            |
+| Provide a Mac and a Windows 11 machine                                                                                    | TP10, TP14, v1                     | The preview covers Linux only     |
+| Review the specification of each new milestone                                                                            | TP40, TP50, TP60, TP70, TP80, TP90 | The milestone does not start      |
+| Push the test tag and the preview tag                                                                                     | TP15, TP31                         | Drafts only                       |
+| Provide signing credentials                                                                                               | TP93                               | Unsigned development packages     |
+
+## Milestone 1: foundation
+
+**Schedule.** Two slots. A step starts when its dependencies are merged; a slot does not wait for the other one.
+
+| Step | Slot A          | Slot B           | Reason for the order                                                   |
+| ---- | --------------- | ---------------- | ---------------------------------------------------------------------- |
+| 1    | TP16            | TP02             | The interface work and the Talos update share no files                 |
+| 2    | TP11            | TP05             | TP11 changes the helper pipes, so it comes before live stream evidence |
+| 3    | TP13            | TP03, then TP12  | One fixture session covers both live rows                              |
+| 4    | TP08, harness   | TP04             | Kubernetes 1.36 needs the fixture that step 3 releases                 |
+| 5    | TP17            | TP06, after TP17 | Package evidence must carry the final licence                          |
+| 6    | TP08, final run | TP07, first      | Budgets are measured on the final package                              |
+| 7    | TP09            | —                | Collects every result for the owner                                    |
+
+TP15 follows TP07 when the owner can push the tag. TP10 and TP14 wait for machines.
+
+| Key  | Outcome                                                       | Depends on                       | Implementer           | Reserves                              |
+| ---- | ------------------------------------------------------------- | -------------------------------- | --------------------- | ------------------------------------- |
+| TP01 | `main` builds and every scheduled workflow is green           | Owner merge                      | Orchestrator confirms | —                                     |
+| TP02 | Talos 1.14 patch and fixture versions refreshed               | TP01                             | SOL                   | Talos fixture                         |
+| TP03 | Stalled Talos streams proved on a live node                   | TP02, TP11                       | SOL                   | Talos fixture                         |
+| TP04 | Kubernetes 1.35, 1.36 and 1.37 qualified                      | TP02                             | SOL                   | Docker daemon; Talos fixture for 1.36 |
+| TP05 | Clean Ubuntu 22.04 and Fedora desktop guests                  | TP01                             | SOL                   | KVM                                   |
+| TP06 | Installed AppImage, DEB and RPM qualified                     | TP05, TP17                       | SOL                   | KVM, Talos fixture                    |
+| TP07 | Final Linux artifacts scanned and checked                     | TP06                             | Haiku                 | —                                     |
+| TP08 | Performance harness and enforced budgets                      | TP01; final run on TP07          | SOL                   | A quiet machine for the final run     |
+| TP09 | Foundation accepted on Linux                                  | TP02–TP08, TP11–TP13, TP16, TP17 | Haiku                 | Owner                                 |
+| TP10 | Installed macOS and Windows packages qualified                | TP07                             | SOL                   | Mac, Windows 11 machine               |
+| TP11 | Helper status never waits for a probe                         | TP01                             | SOL                   | Helper protocol                       |
+| TP12 | Live cancellation during a reconnect attempt                  | TP02, TP11                       | SOL                   | Talos fixture                         |
+| TP13 | First migration does not fail with `DatabaseBusy`             | TP01                             | SOL                   | —                                     |
+| TP14 | Credential vault crate moved to keyring 4                     | TP01                             | SOL                   | macOS and Windows vaults              |
+| TP15 | One release published end to end as a draft                   | TP07                             | Haiku                 | Owner tag                             |
+| TP16 | The shell shows only applied context and leaves room for data | TP01                             | Haiku                 | —                                     |
+| TP17 | Licence added and trademark search recorded                   | TP01                             | Haiku                 | Owner                                 |
 
 ## Foundation rows
 
 ### TP01 — Restore `main`
 
-The temporary build advisory exception expired on 2026-11-11, so `main` could not build. Accept when Foundation checks, Security scans and all four Native tests runners pass on `main` for one commit. The Windows native job had failed on every scheduled run; its two fixes are only proved by that run.
+The temporary build advisory exception expired on 2026-11-11, so `main` could not build. Accept when Foundation checks, Security scans and all four Native tests runners pass on `main` for one commit. The Windows native job had failed on every scheduled run. Its fixes passed [once on Windows](https://github.com/agiledevel/talos-pilot/actions/runs/51872267565) before the project was renamed, so confirm them on `main`.
 
 ### TP02 — Refresh Talos and the fixture
 
@@ -42,7 +97,7 @@ Move the Talos module, `talosctl`, the image and the fixture manifest together a
 
 ### TP03 — Prove stall detection live
 
-The harness is ready; no live case has run. Do not tune the retry policy, the 30-second window or the 15-second deadline to pass. Use only the worker, resolve its QEMU process by state directory and machine name, and never simulate a partition with firewall rules.
+The harness is ready; no live case has run. Run it after TP11, because TP11 changes the owner of the helper pipes that these streams use. Do not tune the retry policy, the 30-second window or the 15-second deadline to pass. Use only the worker, resolve its QEMU process by state directory and machine name, and never simulate a partition with firewall rules.
 
 1. A suspended worker produces a stale marker within 45 seconds.
 2. The same subscription ends `TALOS_UNAVAILABLE` within about 92 seconds and shows nothing as current after the marker.
@@ -56,7 +111,7 @@ Update decision 0013's unverified section and the C4 row.
 
 ### TP04 — Qualify the Kubernetes versions
 
-Kubernetes 1.36 runs inside the Talos fixture. 1.35 and 1.37 run on kind clusters named `bronzepilot-*` on the existing Docker daemon, with node images pinned by digest from primary sources. They prove Kubernetes behavior only. Never touch existing containers. If a tool needs a firewall, zone or bridge change, stop and ask.
+Kubernetes 1.36 runs inside the Talos fixture, so that part waits until TP03 and TP12 release it. 1.35 and 1.37 run on kind clusters named `bronzepilot-*` on the existing Docker daemon, with node images pinned by digest from primary sources. They prove Kubernetes behavior only. Never touch existing containers. If a tool needs a firewall, zone or bridge change, stop and ask.
 
 For each version: a real paginated list; an allowed and a restricted read; add, change, delete and recreate through the watch; prompt cancellation; recovery after a disconnect. Once: a wrong identity, a wrong server version and a wrong manifest are rejected, and cleanup succeeds after a partial setup and after a failed test. A version that cannot be provisioned stays pending with the missing resource named. Run the fixtures from an explicit workflow or locally, never as a required check ([decision 0016](decisions/0016-ci-test-tiering.md)).
 
@@ -68,7 +123,7 @@ QEMU with user-mode networking, no host firewall, bridge or zone change. Pin the
 
 ### TP06 — Installed packages on Linux
 
-Rows F9-02 to F9-07 in the [package evidence](verification/f9-linux-packages.md): clean install, launch, reinstall and uninstall with retained profile data; packaged helper handshake with no global tool; vault available, locked and unavailable, and a stored credential after a restart; editor, terminal and chart offline in each format; missing or wrong helper, crash, stalled startup, non-ASCII paths and quitting with an active stream, each with nothing left running. Do not disable the WebKit sandbox, run as root, or put test support into the installer.
+Rows F9-02 to F9-07 in the [package evidence](verification/f9-linux-packages.md): clean install, launch, reinstall and uninstall with retained profile data; packaged helper handshake with no global tool; vault available, locked and unavailable, and a stored credential after a restart; editor, terminal and chart offline in each format; missing or wrong helper, crash, stalled startup, non-ASCII paths and quitting with an active stream, each with nothing left running. The active stream needs a Talos endpoint that the guest can reach, so this row also reserves the Talos fixture. Do not disable the WebKit sandbox, run as root, or put test support into the installer.
 
 ### TP07 — Final Linux artifacts
 
@@ -86,35 +141,37 @@ Every milestone 1 criterion links to a result on the final revision or is listed
 
 Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows 11. A newer system does not prove the minimum ([decision 0010](decisions/0010-macos-minimum-webview.md)). Repeat TP06 and TP07 with the DMG and NSIS installers, Keychain and Credential Manager. Review whether macOS should mirror the View menu, as a proposal only. The `Win11 Jump` virtual machine is not a test target.
 
-### TP11 to TP16
+### TP11 to TP17
 
 - **TP11 (R3).** `status()` returns during a multi-event probe, with one owner of the helper pipes and no second helper ([limitation](protocol/helper-v1.md)). Required before any view polls status.
-- **TP12.** The remaining live cancellation shape in the [milestone record](verification/milestone-1.md).
+- **TP12.** Runs in the same fixture session as TP03. The remaining live cancellation shape in the [milestone record](verification/milestone-1.md).
 - **TP13.** `concurrent_initialization_serializes_the_first_migration` failed twice on hosted Ubuntu and passed 25 of 25 local runs. Find the cause; a retry in the test is not a fix.
 - **TP14.** keyring 4 restructures the credential backends. Accept with store, restart and failure evidence on each OS, and remove [decision 0017](decisions/0017-keyring-zbus-advisory-applicability.md)'s records if its unused crates leave the lockfile.
-- **TP15.** The parallel asset builds and the gated draft have only been linted. Do not push a tag to obtain test installers; use the qualification workflow.
-- **TP17.** The project is now Bronzepilot ([0025](decisions/0025-rename-to-bronzepilot.md)). Still open: a licence, a trademark search for the name, and control of `bronzepilot.dev`, which the bundle identifier assumes.
+- **TP15.** Must finish before the preview, TP31, which uses the same path. The parallel asset builds and the gated draft have only been linted. Do not push a tag to obtain test installers; use the qualification workflow.
 - **TP16.** Section 1 of the [UI and UX review](ux-review.md#1-correct-now), with its row counts as acceptance. The first item needs a regression test that edits the namespace during a live watch.
+- **TP17.** The project is now Bronzepilot ([0025](decisions/0025-rename-to-bronzepilot.md)). Still open: a licence, a trademark search for the name, and control of `bronzepilot.dev`, which the bundle identifier assumes.
 
 ## Milestone 2 rows
 
-| Key  | Packet                                                                                                                    |
-| ---- | ------------------------------------------------------------------------------------------------------------------------- |
-| TP20 | [M2.0](milestone-2.md#m20--accept-the-foundation-handoff-and-establish-the-evidence-record) Accept the handoff            |
-| TP21 | [M2.1](milestone-2.md#m21--deliver-backend-profiles-and-safe-multi-context-import) Profiles, multi-context import, export |
-| TP22 | [M2.2](milestone-2.md#m22--add-cluster-selection-namespace-scope-and-per-cluster-tabs) Cluster selection, routes, tabs    |
-| TP23 | [M2.3](milestone-2.md#m23--link-access-and-expose-independent-connection-states) Linked access and connection states      |
-| TP24 | [M2.4](milestone-2.md#m24--extend-the-helper-with-owned-talos-read-subscriptions) Talos read subscriptions                |
-| TP25 | [M2.5](milestone-2.md#m25--deliver-talos-nodes-services-and-bounded-live-diagnostics) Talos nodes, services, logs         |
-| TP26 | [M2.6](milestone-2.md#m26--add-a-bounded-overview-with-independent-health-summaries) Overview                             |
-| TP27 | [M2.7](milestone-2.md#m27--add-permission-aware-kubernetes-discovery-and-list-views) Kubernetes discovery and lists       |
-| TP28 | [M2.8](milestone-2.md#m28--add-safe-resource-details-events-and-read-only-yaml) Details, events, read-only YAML           |
-| TP29 | [M2.9](milestone-2.md#m29--qualify-the-milestone-and-prepare-the-creation-handoff) Qualification and handoff              |
-| TP30 | [M2.10](milestone-2.md#m210--add-read-only-pod-logs) Read-only Pod logs                                                   |
-| TP31 | [Read-only preview](decisions/0024-scope-from-user-needs.md) published by the owner, after TP17 and TP29                  |
+Starts after TP09. [Milestone 2](milestone-2.md) holds the full specification of each packet.
 
-Order: `TP20 → TP21 → TP22 → TP23 → (TP24 → TP25 and TP27 → TP28 → TP30 in parallel) → TP26 → TP29 → TP31`.
+**Schedule.** `TP20 → TP21 → TP22 → TP23`, then two slots: `TP24 → TP25` and `TP27 → TP28 → TP30`. Then `TP26 → TP29 → TP31`. TP30 also needs the log viewer from TP25. Both slots add commands to the generated IPC contract; the owner accepted that overlap, so the later merge rebases and generates it again.
+
+| Key  | Outcome                                       | Packet                                                                                      | Implementer                | Reserves                       |
+| ---- | --------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------ |
+| TP20 | Foundation handoff recorded                   | [M2.0](milestone-2.md#m20--accept-the-foundation-handoff-and-establish-the-evidence-record) | Haiku                      | —                              |
+| TP21 | Profiles, context import and export           | [M2.1](milestone-2.md#m21--deliver-backend-profiles-and-safe-multi-context-import)          | SOL backend, Haiku views   | Storage schema                 |
+| TP22 | Cluster selection, routes, tabs, shared list  | [M2.2](milestone-2.md#m22--add-cluster-selection-namespace-scope-and-per-cluster-tabs)      | Haiku                      | Shell state                    |
+| TP23 | Linked access and connection states           | [M2.3](milestone-2.md#m23--link-access-and-expose-independent-connection-states)            | SOL backend, Haiku views   | Talos fixture                  |
+| TP24 | Talos read subscriptions, including etcd      | [M2.4](milestone-2.md#m24--extend-the-helper-with-owned-talos-read-subscriptions)           | SOL                        | Helper protocol, Talos fixture |
+| TP25 | Talos nodes, services and logs                | [M2.5](milestone-2.md#m25--deliver-talos-nodes-services-and-bounded-live-diagnostics)       | Haiku                      | Talos fixture                  |
+| TP26 | Overview                                      | [M2.6](milestone-2.md#m26--add-a-bounded-overview-with-independent-health-summaries)        | Haiku                      | —                              |
+| TP27 | Kubernetes discovery and lists                | [M2.7](milestone-2.md#m27--add-permission-aware-kubernetes-discovery-and-list-views)        | SOL discovery, Haiku lists | Kubernetes fixture             |
+| TP28 | Details, events and read-only YAML            | [M2.8](milestone-2.md#m28--add-safe-resource-details-events-and-read-only-yaml)             | SOL redaction, Haiku views | Kubernetes fixture             |
+| TP30 | Read-only Pod logs                            | [M2.10](milestone-2.md#m210--add-read-only-pod-logs)                                        | Haiku                      | Kubernetes fixture             |
+| TP29 | Milestone qualified, handoff to TP40 recorded | [M2.9](milestone-2.md#m29--qualify-the-milestone-and-prepare-the-creation-handoff)          | SOL                        | All fixtures, owner            |
+| TP31 | Read-only preview published                   | [0024](decisions/0024-scope-from-user-needs.md)                                             | Haiku prepares             | TP15, TP17, owner tag          |
 
 ## Dates
 
-- **2027-02-28:** the one Trivy exception, [GO-2026-5932](ci-release.md#security-scans-codeql-and-trivy), expires. Repeat its proof, then renew or remove it. Never widen it.
+- **2027-02-28:** the one Trivy exception, [GO-2026-5932](ci-release.md#security-scans-codeql-and-trivy), expires. Open its issue by 2027-02-14. Repeat its proof, then renew or remove it. Never widen it.

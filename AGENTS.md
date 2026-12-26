@@ -4,7 +4,7 @@ Bronzepilot is a local desktop cockpit for Talos Linux and Kubernetes: Tauri 2 a
 
 ## Goal and scope
 
-Start with the [implementation plan](docs/implementation-plan.md) for an owner-launched delivery run. Otherwise work only on the assigned task. The [design](docs/design.md) is the locked baseline; read it before architecture or feature work. Check current `origin/main` first. GitHub issues and pull requests hold live plans, state and evidence; no ledger, status log or launch prompt is kept in the repository. Never start from a notification, an old plan in Git history or an unassigned pull request.
+Start with the [implementation plan](docs/implementation-plan.md) for an owner-launched delivery run; it is the work queue, and [milestones 3 to 8](docs/later-milestones.md) are outlined separately. Otherwise work only on the assigned task. The [design](docs/design.md) is the locked baseline; read it before architecture or feature work. Check current `origin/main` first. GitHub issues and pull requests hold live plans, state and evidence; no ledger, status log or launch prompt is kept in the repository. Never start from a notification, an old plan in Git history or an unassigned pull request.
 
 A material change to the stack, release scope, security boundaries or platform targets needs an owner decision, recorded in the design or a linked decision under `docs/decisions/`. Routine implementation, fixes, documentation and verification inside the assigned scope need no confirmation.
 
@@ -33,9 +33,9 @@ Use distinct sessions even when roles share a model. Check the actual model, pro
 | --- | --- | --- |
 | [Orchestrator](.agents/roles/orchestration.md) | GPT-6.3 ASTRA **medium** | Select eligible work, send forms, coordinate checks and merges. Never implement, approve or edit a verdict. |
 | [Planner](.agents/roles/planning.md) | GPT-6.3 ASTRA **high** | One detailed plan on the issue. No implementation or review. |
-| [Contract author](.agents/roles/contract.md) | GPT-6.1 TERRA **medium** | Lock and correct acceptance tests, diagnose repeated failures. Separate session even for a Terra implementation. |
-| [Implementer](.agents/skills/issue-runner/SKILL.md) | Claude Haiku 5.5 **high**, GPT-6.1 TERRA **medium** as fallback | One writer per issue. Runs its own checks, commits through hooks, prepares the pull request. Never changes locks, starts review or merges. |
-| [Intermittent reviewer](.agents/roles/review.md) | GPT-6.2 SOL **high** | One focused question at an integration point. |
+| [Contract author](.agents/roles/contract.md) | GPT-6.1 TERRA **medium** | Lock and correct acceptance tests, diagnose repeated failures. Never implements. |
+| [Implementer](.agents/skills/issue-runner/SKILL.md) | Claude Haiku 5.5 **high**; GPT-6.2 SOL **high** for [hard work](.agents/roles/orchestration.md#choose-the-implementer) | One writer per issue. Runs its own checks, commits through hooks, prepares the pull request. Never changes locks, starts review or merges. |
+| [Intermittent reviewer](.agents/roles/review.md) | GPT-6.2 SOL **high** | One focused question at an integration point, in a session that did not implement the issue. |
 | [Junction reviewer](.agents/roles/review.md) | GPT-6.3 ASTRA **high** | Independent formal verdict on each pull request. Never reviews work it planned, coordinated, contracted or implemented. |
 
 A single assigned session outside a delivery run follows the same steps and still gets a separate review pass over the final diff.

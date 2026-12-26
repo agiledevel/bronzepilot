@@ -17,7 +17,7 @@ A lock protects the requirement, not a mistake in the test.
 1. **Evidence.** Show with a trace, a controlled run or the cited design that the test is wrong and the app is right. If the app is wrong, the test stays.
 2. **Author.** Only the contract author edits the file. Change the setup, fixture, locator, timing or wrong expectation and nothing else.
 3. **Strength.** Every criterion stays at least as strictly tested. Removing a case needs an equal or stricter replacement in the same commit.
-4. **Confirmation.** A SOL session that did not write the test confirms the evidence and the diff.
+4. **Confirmation.** A SOL session that neither wrote the test nor implements the issue confirms the evidence and the diff.
 5. **Record.** Use a new `test(<scope>): contract for #N` commit. Name file, reason, evidence and confirming session on the issue and in the pull request.
 
 Ask the owner only if the correction would change an acceptance criterion or relax an expected outcome for security, privacy, target identity or a cluster mutation.

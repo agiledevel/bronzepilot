@@ -316,7 +316,7 @@ have distinct identities and bounded lifetimes; a diagnostic stream cannot
 indefinitely block helper control/status or another admitted read.
 
 1. Resolve the tracked R3 serialization limitation
-   ([TP11](implementation-plan.md#tp11-to-tp16)). Use one child
+   ([TP11](implementation-plan.md#tp11-to-tp17)). Use one child
    owner to route admitted requests/events/cancellation and prioritize control
    outcomes. Document numeric concurrency/queue limits; do not add competing
    readers of the same pipe or start a helper per table row.
@@ -458,7 +458,7 @@ affected cases on 1.35/1.37.
 
 ### M2.9 — Qualify the milestone and prepare the creation handoff
 
-**Prerequisite:** M2.0–M2.8 accepted. **Result:** milestone 2 has a recorded
+**Prerequisite:** M2.0–M2.8 and M2.10 accepted. **Result:** milestone 2 has a recorded
 acceptance decision and a concrete handoff to milestone 3.
 
 1. Run the final applicable suites and real fixture scenarios on the final
@@ -473,8 +473,12 @@ acceptance decision and a concrete handoff to milestone 3.
    supported versions, limitations, generated contracts and dependency notices.
 4. Review the matrix below with the owner, together with every section 8
    question still open and any untracked legacy-version rows. Update the implementation plan for
-   milestone 3 only after acceptance. Prepare the creation/configuration plan with durable
-   operation plans, locks, journaling and reconciliation before its first mutation.
+   milestone 3 only after acceptance. Two or three operators find a failing Pod and a node
+   with a stopped service without help; record where they hesitate. Record what TP40
+   needs to turn the
+   [milestone 3 outline](later-milestones.md#milestone-3-creation-and-configuration)
+   into a specification: durable operation plans, locks, journaling and
+   reconciliation come before its first mutation.
 
 ## 6. Verification
 

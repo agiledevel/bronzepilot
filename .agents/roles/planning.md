@@ -11,7 +11,7 @@ Start with `Plan [TPnn] · #N`, the planner session and the exact `origin/main` 
 3. Give ordered steps with paths, types, inputs, outputs, failure and cancellation behavior, ownership and affected consumers. State numeric limits for every new buffer, stream, task or cache.
 4. For rendered changes specify content, states, keyboard and pointer paths, focus return and the three window sizes.
 5. Map 3–10 observable acceptance checks to tests, their intended failure, commands and evidence class: deterministic, browser mock, native, or real cluster. Name fixtures and platforms that are missing.
-6. Give a size estimate against the 800-line warning, review risks, the intermittent review trigger and whether the change is core.
+6. Confirm the implementer that the implementation plan names, or give the [reason](orchestration.md#choose-the-implementer) to change it. Give a size estimate against the 800-line warning, review risks, the intermittent review trigger and whether the change is core.
 
 ## Decision form
 
