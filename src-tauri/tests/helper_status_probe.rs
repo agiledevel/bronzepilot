@@ -46,7 +46,6 @@ mod watcher_contract {
         RecoverySpawn,
         #[cfg(target_os = "linux")]
         RegistrationRollback,
-        Stub,
     }
 
     /// Terminal launch failure and the number of attempted spawns.
@@ -71,6 +70,44 @@ fn spawn_owned_watcher(path: &Path) -> std::io::Result<tokio::process::Child> {
         .arg("watch-stderr")
         .kill_on_drop(true)
         .spawn()
+}
+
+fn fixture_entries(directory: &Path) -> std::collections::BTreeSet<PathBuf> {
+    std::fs::read_dir(directory)
+        .unwrap_or_else(|e| panic!("read fixture entries: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("read fixture entry: {e}"))
+                .path()
+        })
+        .filter(|path| {
+            path.file_name()
+                .is_none_or(|name| name != "watcher-started")
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn assert_prepared_watcher(
+    peer: &Peer,
+    watcher: &Path,
+    baseline: &std::collections::BTreeSet<PathBuf>,
+    path: &Path,
+) {
+    use std::os::unix::fs::MetadataExt;
+    assert_eq!(path.parent(), Some(peer.dir.path()));
+    assert_ne!(path, watcher);
+    assert_ne!(path, peer.executable);
+    let metadata = std::fs::metadata(path).unwrap_or_else(|e| panic!("prepared watcher: {e}"));
+    assert!(metadata.is_file());
+    for original in [watcher, peer.executable.as_path()] {
+        let other =
+            std::fs::metadata(original).unwrap_or_else(|e| panic!("original executable: {e}"));
+        assert_ne!((metadata.dev(), metadata.ino()), (other.dev(), other.ino()));
+    }
+    let mut expected = baseline.clone();
+    assert!(expected.insert(path.to_owned()));
+    assert_eq!(fixture_entries(peer.dir.path()), expected);
 }
 
 const OVERLAP: Duration = Duration::from_secs(3);
@@ -931,14 +968,22 @@ async fn descendant_control_waits_for_real_exit_and_removes_executable() {
         .dir
         .path()
         .join(format!("watcher{}", std::env::consts::EXE_SUFFIX));
+    let initial_entries = fixture_entries(peer.dir.path());
+    let preparations = std::cell::Cell::new(0);
     let mut paths = Vec::new();
     let mut spawn = |path: &Path| {
         assert!(peer.dir.path().join("watcher-started").exists());
+        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
         paths.push(path.to_owned());
         spawn_owned_watcher(path)
     };
-    let launch = watcher_launch::launch(&peer.executable, &watcher, &mut || Ok(()), &mut spawn)
+    let mut before_copy = || {
+        preparations.set(preparations.get() + 1);
+        Ok(())
+    };
+    let launch = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
         .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e:?}"));
+    assert_eq!(preparations.get(), 0);
     assert_eq!(paths, vec![watcher.clone()]);
     assert_eq!(launch.attempts, 1);
     assert!(!launch.initial_busy);
@@ -1001,18 +1046,43 @@ async fn busy_watcher_recovers_on_a_distinct_executable() {
         .write(true)
         .open(&watcher)
         .unwrap_or_else(|e| panic!("hold watcher writer: {e}"));
+    let initial_entries = fixture_entries(peer.dir.path());
+    let initial_busy = std::cell::Cell::new(false);
+    let preparations = std::cell::Cell::new(0);
     let mut attempts = Vec::new();
     let mut spawn = |path: &Path| {
         assert!(peer.dir.path().join("watcher-started").exists());
+        if attempts.is_empty() {
+            assert_eq!(path, watcher);
+            assert_eq!(preparations.get(), 0);
+            assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        } else {
+            assert!(initial_busy.get());
+            assert_eq!(preparations.get(), 1);
+            assert_prepared_watcher(&peer, &watcher, &initial_entries, path);
+        }
         let result = spawn_owned_watcher(path);
+        if attempts.is_empty() {
+            initial_busy.set(result.as_ref().err().is_some_and(|e| {
+                e.kind() == std::io::ErrorKind::ExecutableFileBusy && e.raw_os_error() == Some(26)
+            }));
+        }
         attempts.push((
             path.to_owned(),
             result.as_ref().err().map(|e| (e.kind(), e.raw_os_error())),
         ));
         result
     };
-    let launch = watcher_launch::launch(&peer.executable, &watcher, &mut || Ok(()), &mut spawn)
+    let mut before_copy = || {
+        assert!(initial_busy.get());
+        assert_eq!(preparations.get(), 0);
+        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        preparations.set(preparations.get() + 1);
+        Ok(())
+    };
+    let launch = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
         .unwrap_or_else(|e| panic!("recover a busy watcher: {e:?}"));
+    assert_eq!(preparations.get(), 1);
     assert_eq!(attempts.len(), 2);
     assert_eq!(
         attempts[0],
@@ -1068,15 +1138,23 @@ async fn missing_watcher_reports_original_error_and_removes_fixture() {
         .spawn()
         .err()
         .unwrap_or_else(|| panic!("missing watcher must fail"));
+    let initial_entries = fixture_entries(peer.dir.path());
+    let preparations = std::cell::Cell::new(0);
     let mut paths = Vec::new();
     let mut spawn = |path: &Path| {
         assert!(peer.dir.path().join("watcher-started").exists());
+        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
         paths.push(path.to_owned());
         spawn_owned_watcher(path)
     };
-    let error = watcher_launch::launch(&peer.executable, &watcher, &mut || Ok(()), &mut spawn)
+    let mut before_copy = || {
+        preparations.set(preparations.get() + 1);
+        Ok(())
+    };
+    let error = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
         .err()
         .unwrap_or_else(|| panic!("missing watcher must not launch"));
+    assert_eq!(preparations.get(), 0);
     assert_eq!(paths, vec![watcher]);
     assert_eq!(error.attempts, 1);
     assert_eq!(
@@ -1137,18 +1215,38 @@ async fn recovery_failure_case(prepare: bool) {
         .write(true)
         .open(&watcher)
         .unwrap_or_else(|e| panic!("hold watcher writer: {e}"));
+    let initial_entries = fixture_entries(peer.dir.path());
+    let initial_busy = std::cell::Cell::new(false);
+    let preparations = std::cell::Cell::new(0);
     let mut paths = Vec::new();
     let mut spawn = |path: &Path| {
         assert!(peer.dir.path().join("watcher-started").exists());
+        if paths.is_empty() {
+            assert_eq!(path, watcher);
+            assert_eq!(preparations.get(), 0);
+            assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        } else {
+            assert!(initial_busy.get());
+            assert_eq!(preparations.get(), 1);
+            assert_prepared_watcher(&peer, &watcher, &initial_entries, path);
+        }
         paths.push(path.to_owned());
         if paths.len() == 2 {
             Err(std::io::Error::from_raw_os_error(26))
         } else {
-            spawn_owned_watcher(path)
+            let result = spawn_owned_watcher(path);
+            initial_busy.set(result.as_ref().err().is_some_and(|e| {
+                e.kind() == std::io::ErrorKind::ExecutableFileBusy && e.raw_os_error() == Some(26)
+            }));
+            result
         }
     };
     let mut copy_checked = false;
     let mut before_copy = || {
+        assert!(initial_busy.get());
+        assert_eq!(preparations.get(), 0);
+        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        preparations.set(preparations.get() + 1);
         copy_checked = true;
         if prepare {
             Err(std::io::Error::from_raw_os_error(5))
@@ -1161,6 +1259,7 @@ async fn recovery_failure_case(prepare: bool) {
         .unwrap_or_else(|| panic!("injected recovery failure must fail"));
     let expected_attempts = if prepare { 1 } else { 2 };
     assert!(copy_checked);
+    assert_eq!(preparations.get(), 1);
     assert_eq!(paths.len(), expected_attempts);
     assert_eq!(paths[0], watcher);
     if !prepare {

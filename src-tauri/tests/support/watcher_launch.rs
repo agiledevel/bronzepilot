@@ -15,7 +15,7 @@ pub(crate) fn launch(
     Err(LaunchError {
         attempts: 0,
         failures: vec![Failure {
-            stage: Stage::Stub,
+            stage: Stage::InitialSpawn,
             kind: io::ErrorKind::Unsupported,
             code: None,
         }],
