@@ -69,11 +69,12 @@ for (const length of [75, 98, 128] as const) {
       await selectWorkloads(page);
       await page.getByRole("button", { name: "Load saved contexts" }).click();
       await page.getByRole("button", { name: "Open Kubernetes session" }).click();
-      await page.getByRole("textbox", { name: "Namespace" }).fill("denied");
+      await page.getByRole("textbox", { name: "Namespace" }).fill("payments");
       await page.getByRole("button", { name: "List Pods" }).click();
       const alert = page.getByRole("alert");
       await expect(alert).toContainText(contextLabel);
       await expect(alert).toContainText("denied");
+      await expect(alert).toContainText("payments");
       await expect(alert).toContainText(/another namespace|another credential/iu);
       const geometry = await alert.evaluate((element) => {
         const card = element.getBoundingClientRect();
@@ -126,6 +127,7 @@ for (const length of [75, 98, 128] as const) {
       }
       await page.getByRole("textbox", { name: "Namespace" }).fill("draft-only");
       await expect(alert).toContainText("denied");
+      await expect(alert).toContainText("payments");
       await expect(alert).not.toContainText("draft-only");
     });
   }
