@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "images": [
+    {
+      "id": "bronzepilot-tp05-ubuntu-2204",
+      "distribution": "ubuntu",
+      "version": "22.04",
+      "architecture": "x86_64",
+      "imageUrl": "https://cloud-images.ubuntu.com/releases/jammy/release-20261213/ubuntu-22.04-server-cloudimg-amd64.img",
+      "checksumUrl": "https://cloud-images.ubuntu.com/releases/jammy/release-20261213/SHA256SUMS",
+      "retrievedAt": "2026-12-26T10:34:57Z",
+      "bytes": 704048128,
+      "format": "qcow2",
+      "sha256": "3b788f8261b332ecda073aae2d3eed458b54a824479c045a4902bc4861932143"
+    },
+    {
+      "id": "bronzepilot-tp05-fedora",
+      "distribution": "fedora",
+      "version": "45",
+      "architecture": "x86_64",
+      "imageUrl": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+      "checksumUrl": "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/Fedora-Cloud-45-1.4-x86_64-CHECKSUM",
+      "retrievedAt": "2026-12-26T10:34:57Z",
+      "bytes": 606732288,
+      "format": "qcow2",
+      "sha256": "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0"
+    }
+  ]
+}
