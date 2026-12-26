@@ -672,6 +672,26 @@ export function verifyScenario(
     inputs.recoveryEvidence ?? null,
   );
   const recovery = supervisor.kind === "refused" ? supervisor.recoveryOutcomes : undefined;
+  const outerReaped =
+    trace.outerExited === true &&
+    trace.outerReaped === true &&
+    (supervisor.kind === "complete" || recovery?.outerReaped === true);
+  const exitProved = trace.outerContained === true && outerReaped;
+  const outerComplete =
+    exitProved &&
+    trace.outerCleanup === "complete" &&
+    (supervisor.kind === "complete" || recovery?.outerCleanup === "complete");
+  const innerProved = supervisor.kind === "complete" || recovery?.innerCleanup === "orderly";
+  const innerFailed = trace.innerCleanup === "failed" || recovery?.innerCleanup === "failed";
+  const outcomes: CleanupOutcomes = {
+    inner: innerFailed
+      ? "failed"
+      : innerProved && trace.innerCleanup === "orderly"
+        ? "orderly"
+        : "ambiguous",
+    outer: outerComplete ? "complete" : "failed",
+    outerReaped,
+  };
   if (supervisor.kind !== "complete")
     return fail(
       "supervisor",
@@ -680,13 +700,7 @@ export function verifyScenario(
         : supervisor.reason === "ownership-ambiguous"
           ? "ambiguous-process-ownership"
           : `supervisor:${supervisor.reason}`,
-      recovery === undefined
-        ? undefined
-        : {
-            inner: recovery.innerDestroy === "completed" ? "orderly" : "ambiguous",
-            outer: recovery.outerCleanup === "complete" ? "complete" : "failed",
-            outerReaped: recovery.outerReaped,
-          },
+      recovery === undefined ? undefined : outcomes,
     );
 
   if (trace.talosVersion !== "v1.14.9") return fail("talos", "wrong-talos-version");
@@ -698,16 +712,9 @@ export function verifyScenario(
   if (trace.expectedUid !== expected.expectedUid || trace.resumedUid !== expected.expectedUid)
     return fail("watch", "watch-identity");
   if (trace.uidGuardedAbsence !== true) return fail("kubernetes", "missing-uid-guarded-absence");
-  const outerReaped = trace.outerExited === true && trace.outerReaped === true;
-  const exitProved = trace.outerContained === true && outerReaped;
-  const outcomes: CleanupOutcomes = {
-    inner: trace.innerCleanup === "orderly" ? "orderly" : "failed",
-    outer: exitProved && trace.outerCleanup === "complete" ? "complete" : "failed",
-    outerReaped,
-  };
   if (trace.forcedDisposal !== false || supervisor.forcedDisposal)
     return fail("cleanup", "forced-disposal", outcomes);
-  if (outcomes.inner === "failed") return fail("cleanup", "inner-cleanup-failed", outcomes);
+  if (outcomes.inner !== "orderly") return fail("cleanup", "inner-cleanup-failed", outcomes);
   if (!exitProved) return fail("cleanup", "outer-not-reaped", outcomes);
   if (outcomes.outer === "failed") return fail("cleanup", "outer-cleanup-failed", outcomes);
   const publication = trace.publication;

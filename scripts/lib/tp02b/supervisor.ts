@@ -12,6 +12,7 @@ export interface SupervisorExpectation {
 }
 type RecoveryOutcomes = {
   innerDestroy: "skipped" | "completed" | "untrusted";
+  innerCleanup: "orderly" | "failed" | "ambiguous";
   outerCleanup: "complete" | "retained";
   outerReaped: boolean;
 };
@@ -241,7 +242,6 @@ function recoveryReason(
     )
       return failure("ownership-ambiguous");
   }
-  if (type === "survivor-observation" && event.survivors !== 0) return failure("surviving-writer");
   if (type === "cleanup" && event.exact !== true) return failure("inexact-cleanup");
   return undefined;
 }
@@ -277,7 +277,12 @@ function recovery(
   const result: RecoveryResult = {
     failure: undefined,
     forced: termIndex !== -1,
-    outcomes: { innerDestroy: "untrusted", outerCleanup: "retained", outerReaped: false },
+    outcomes: {
+      innerDestroy: "untrusted",
+      innerCleanup: "ambiguous",
+      outerCleanup: "retained",
+      outerReaped: false,
+    },
   };
   const fail = (failure: Failure) => {
     result.failure ??= failure;
@@ -311,17 +316,27 @@ function recovery(
       const skipped = event.type === "inner-destroy-skipped";
       const identity = evidence === undefined ? undefined : recoveryIdentity(evidence);
       if (identity !== undefined) {
-        result.failure = { phase: "recovery", reason: identity };
+        result.failure ??= { phase: "recovery", reason: identity };
         if (skipped && isRecord(evidence) && evidence.innerDestroy === "skipped")
           result.outcomes.innerDestroy = "skipped";
       } else if (skipped || (isRecord(evidence) && evidence.innerDestroy !== "completed")) {
-        result.failure = { phase: "recovery", reason: "destroy-outcome" };
+        result.failure ??= { phase: "recovery", reason: "destroy-outcome" };
       }
     }
     const fault = recoveryReason(expected, type, event, event.at, limit);
     if (fault !== undefined) return fail(fault);
     if (type === "inner-destroy" && result.failure === undefined)
       result.outcomes.innerDestroy = "completed";
+    if (type === "survivor-observation") {
+      const failure = { phase: "recovery", reason: "surviving-writer" };
+      if (!natural(event.survivors)) return fail(failure);
+      if (event.survivors > 0) {
+        result.failure ??= failure;
+        result.outcomes.innerCleanup = "failed";
+      } else if (result.outcomes.innerDestroy === "completed") {
+        result.outcomes.innerCleanup = "orderly";
+      }
+    }
     if (type === "reap") result.outcomes.outerReaped = true;
     previous = natural(event.doneAt) ? event.doneAt : event.at;
   }
