@@ -17,7 +17,7 @@ selected theme and density are applied to the document root for as long as the
 shell is mounted, so popup content shares them, and removed on unmount.
 -->
 <script lang="ts">
-  import { QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
+  import { createQuery, QueryClient, QueryClientProvider } from "@tanstack/svelte-query";
   import { Navigation } from "@skeletonlabs/skeleton-svelte";
   import ClustersView from "../features/clusters/ClustersView.svelte";
   import WorkloadsView from "../features/kubernetes/WorkloadsView.svelte";
@@ -70,6 +70,11 @@ shell is mounted, so popup content shares them, and removed on unmount.
   const shell = $derived(new ShellState(transport));
   const probe = $derived(new TalosProbePanelState(transport));
   const workloads = $derived(new KubernetesWorkloadsState(transport));
+  // Keep the applied snapshot observed for the same lifetime as its live watch.
+  const podQuery = createQuery(
+    () => workloads.queryOptions(),
+    () => queryClient,
+  );
 
   const activeLabel = $derived(VIEWS.find((view) => view.id === activeView)?.label);
   // The Workloads title names the applied context and namespace once a list is applied.
@@ -198,7 +203,7 @@ shell is mounted, so popup content shares them, and removed on unmount.
         {:else if activeView === "talos"}
           <TalosProbePanel {probe} />
         {:else if activeView === "workloads"}
-          <WorkloadsView {workloads} />
+          <WorkloadsView {workloads} query={podQuery} />
         {:else}
           <SettingsView {shell} />
         {/if}

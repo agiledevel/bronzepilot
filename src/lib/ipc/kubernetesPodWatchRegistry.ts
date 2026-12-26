@@ -56,7 +56,10 @@ export interface KubernetesPodWatchLease {
   readonly done: Promise<KubernetesPodWatchEndDto>;
   /** Starts delivering events to this owner after its state is ready to validate them. */
   activate(): void;
-  /** Releases only this owner; the backend watch stops when the last owner leaves. */
+  /**
+   * Releases this owner. The final release requests a backend stop and rejects
+   * if that command fails. The query stays reserved until its channel ends.
+   */
   release(): Promise<void>;
 }
 
@@ -152,12 +155,12 @@ export async function acquireKubernetesPodWatch(
     finishConsumer("failed");
     throw new Error("The Kubernetes watch ended before this consumer joined.");
   }
-  let released = false;
+  let release: Promise<void> | undefined;
   return {
     identity,
     done,
     activate() {
-      if (released || current.terminal || consumer.activated) return;
+      if (release !== undefined || current.terminal || consumer.activated) return;
       consumer.activated = true;
       consumer.active = true;
       if (current.generation !== "" && current.staging === null) {
@@ -170,23 +173,9 @@ export async function acquireKubernetesPodWatch(
         if (current.consumers.size === 0) closeUnusedShared(current);
       }
     },
-    async release() {
-      if (released) return;
-      released = true;
-      current.consumers.delete(consumerId);
-      finishConsumer("stopped");
-      if (current.consumers.size === 0 && !current.terminal && !current.closing) {
-        current.closing = true;
-        const backendIdentity = await current.ready.catch(() => null);
-        if (backendIdentity !== null) {
-          await stopKubernetesPodWatch(
-            transport,
-            backendIdentity.session_id,
-            backendIdentity.subscription_id,
-          ).catch(() => false);
-        }
-        finishShared(current, "stopped");
-      }
+    release() {
+      release ??= releaseConsumer(current, consumerId, consumer);
+      return release;
     },
   };
 }
@@ -242,6 +231,7 @@ function distribute(shared: SharedWatch, event: KubernetesPodWatchEventDto): voi
       shared.consumers.delete(id);
       continue;
     }
+    if (!consumer.activated) continue;
     if (!consumer.active) {
       if (event.change === "snapshot_complete" && shared.generation !== "") {
         consumer.active = true;
@@ -249,11 +239,7 @@ function distribute(shared: SharedWatch, event: KubernetesPodWatchEventDto): voi
       }
       continue;
     }
-    if (event.change === "snapshot_complete") {
-      deliver(consumer, event);
-    } else {
-      deliver(consumer, event);
-    }
+    deliver(consumer, event);
     if (consumer.failed) shared.consumers.delete(id);
   }
   if (shared.consumers.size === 0 && !shared.terminal) {
@@ -349,24 +335,29 @@ function finishShared(shared: SharedWatch, end: KubernetesPodWatchEndDto): void 
   shared.resolveClosed();
 }
 
-function closeUnusedShared(shared: SharedWatch): void {
-  if (shared.terminal || shared.closing) return;
+async function releaseConsumer(shared: SharedWatch, id: symbol, consumer: Consumer): Promise<void> {
+  shared.consumers.delete(id);
+  try {
+    await stopUnusedShared(shared);
+    consumer.finish("stopped");
+  } catch (cause: unknown) {
+    consumer.finish("failed");
+    throw cause;
+  }
+}
+
+async function stopUnusedShared(shared: SharedWatch): Promise<void> {
+  if (shared.consumers.size !== 0 || shared.terminal || shared.closing) return;
   shared.closing = true;
-  const identity = shared.identity;
-  const stop =
-    identity === null
-      ? shared.ready.then((readyIdentity) =>
-          stopKubernetesPodWatch(
-            shared.transport,
-            readyIdentity.session_id,
-            readyIdentity.subscription_id,
-          ),
-        )
-      : stopKubernetesPodWatch(shared.transport, identity.session_id, identity.subscription_id);
-  void stop
-    .catch(() => false)
-    .then(() => finishShared(shared, "failed"))
-    .catch(() => finishShared(shared, "failed"));
+  // Only channel termination can evict this entry. A failed stop may leave the
+  // backend subscription streaming, so same-query acquisitions wait on closed.
+  const identity = await shared.ready;
+  await stopKubernetesPodWatch(shared.transport, identity.session_id, identity.subscription_id);
+}
+
+function closeUnusedShared(shared: SharedWatch): void {
+  // The consumer has already failed. The channel still owns registry cleanup.
+  void stopUnusedShared(shared).catch(() => undefined);
 }
 
 function removeShared(transport: IpcTransport, key: string, expected: SharedWatch): void {

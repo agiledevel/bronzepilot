@@ -79,7 +79,8 @@ export class KubernetesWorkloadsState {
   watchError = $state<string | null>(null);
 
   #queryKey = $state.raw<KubernetesPodQueryKey | null>(null);
-  #requestGeneration = $state(0);
+  #pendingList: KubernetesPodQueryKey | null = null;
+  #requestGeneration = 0;
   #watchIdentity: { sessionId: string; subscriptionId: string } | null = null;
   #watchLease: KubernetesPodWatchLease | null = null;
   #watchQuery: KubernetesPodQueryKey | null = null;
@@ -128,7 +129,7 @@ export class KubernetesWorkloadsState {
       queryFn: ({ queryKey: requestedKey }: { queryKey: KubernetesPodQueryKey }) =>
         this.#readSnapshot(requestedKey),
       retry: false,
-      staleTime: 0,
+      staleTime: Infinity,
       gcTime: 0,
     };
   }
@@ -178,6 +179,7 @@ export class KubernetesWorkloadsState {
     this.busy = true;
     this.actionError = null;
     this.#queryKey = null;
+    this.#pendingList = null;
     this.hasRequestedPods = false;
     this.#live.clear();
     this.watchPods = [];
@@ -217,9 +219,18 @@ export class KubernetesWorkloadsState {
     if (this.#transport === undefined || this.session === null || this.busy) {
       return;
     }
+    const pending = this.#pendingList;
+    if (
+      pending !== null &&
+      this.#sameQueryKey(pending, this.#makeQueryKey(this.session.session_id, pending[8]))
+    ) {
+      return;
+    }
     this.#requestGeneration =
       this.#requestGeneration === Number.MAX_SAFE_INTEGER ? 1 : this.#requestGeneration + 1;
-    this.#queryKey = this.#makeQueryKey(this.session.session_id, this.#requestGeneration);
+    const query = this.#makeQueryKey(this.session.session_id, this.#requestGeneration);
+    this.#pendingList = query;
+    this.#queryKey = query;
     this.hasRequestedPods = true;
     this.#live.clear();
     this.watchPods = [];
@@ -253,11 +264,13 @@ export class KubernetesWorkloadsState {
       const lease = await acquireKubernetesPodWatch(
         transport,
         { sessionId, namespace, labelSelector, fieldSelector },
-        (event) => this.#applyWatchEvent(event),
+        (event) => {
+          if (request === this.#watchRequest) this.#applyWatchEvent(event);
+        },
       );
       if (
         request !== this.#watchRequest ||
-        !this.#isCurrentWatchQuery(queryKey) ||
+        !this.#isAppliedQuery(queryKey) ||
         lease.identity.session_id !== sessionId
       ) {
         await this.#releaseWatch(lease, request);
@@ -268,13 +281,14 @@ export class KubernetesWorkloadsState {
         subscriptionId: lease.identity.subscription_id,
       };
       this.#watchLease = lease;
+      this.watchError = null;
       this.#watchQuery = queryKey;
       this.#watchSequence = 0n;
       this.#watchGeneration = 0n;
       this.#staging = null;
       lease.activate();
       const end = await lease.done;
-      if (this.#watchIdentity?.subscriptionId !== lease.identity.subscription_id) {
+      if (this.#watchLease !== lease) {
         return;
       }
       this.#watchIdentity = null;
@@ -343,7 +357,9 @@ export class KubernetesWorkloadsState {
       await lease.release();
     } catch (cause: unknown) {
       if (request === this.#watchRequest) {
-        this.watchError = safeActionError(cause, "The Kubernetes watch could not be stopped.");
+        this.watchStatus = "failed";
+        const detail = safeActionError(cause, "The Kubernetes watch could not be stopped.");
+        this.watchError = `${detail} You can close the Kubernetes session to cancel its watches.`;
       }
     }
   }
@@ -358,12 +374,11 @@ export class KubernetesWorkloadsState {
     this.busy = true;
     this.actionError = null;
     this.#queryKey = null;
+    this.#pendingList = null;
     this.hasRequestedPods = false;
     this.#live.clear();
     this.watchPods = [];
     await this.stopWatch();
-    this.watchStatus = "stopped";
-    this.watchError = null;
     this.watchStatus = "stopped";
     this.watchError = null;
     try {
@@ -381,11 +396,11 @@ export class KubernetesWorkloadsState {
     const transport = this.#transport;
     const session = this.session;
     const lease = this.#detachWatch();
-    const stop = lease === null ? Promise.resolve() : lease.release();
+    const stop = lease?.release().catch(() => undefined) ?? Promise.resolve();
     if (transport !== undefined && session !== null) {
-      stop.then(() => closeKubernetesSession(transport, session.session_id)).catch(() => undefined);
-    } else {
-      stop.catch(() => undefined);
+      void stop
+        .then(() => closeKubernetesSession(transport, session.session_id))
+        .catch(() => undefined);
     }
   }
 
@@ -412,24 +427,30 @@ export class KubernetesWorkloadsState {
     ) {
       throw new IpcContractError();
     }
-    const result = await listKubernetesPods(
-      transport,
-      sessionId,
-      namespace,
-      labelSelector,
-      fieldSelector,
-    );
-    if (result.session_id !== sessionId || result.namespace !== namespace) {
-      throw new IpcContractError();
+    try {
+      const result = await listKubernetesPods(
+        transport,
+        sessionId,
+        namespace,
+        labelSelector,
+        fieldSelector,
+      );
+      if (result.session_id !== sessionId || result.namespace !== namespace) {
+        throw new IpcContractError();
+      }
+      if (this.#isAppliedQuery(queryKey)) {
+        this.#live = new Map(result.items.map((pod) => [pod.uid, pod]));
+        this.watchPods = result.items;
+      }
+      return result;
+    } finally {
+      if (this.#pendingList !== null && this.#sameQueryKey(this.#pendingList, queryKey)) {
+        this.#pendingList = null;
+      }
     }
-    if (this.queryKey !== null && this.#sameQueryKey(this.queryKey, queryKey)) {
-      this.#live = new Map(result.items.map((pod) => [pod.uid, pod]));
-      this.watchPods = result.items;
-    }
-    return result;
   }
 
-  #isCurrentWatchQuery(queryKey: KubernetesPodQueryKey): boolean {
+  #isAppliedQuery(queryKey: KubernetesPodQueryKey): boolean {
     const current = this.queryKey;
     return current !== null && this.#sameQueryKey(current, queryKey);
   }
@@ -446,7 +467,7 @@ export class KubernetesWorkloadsState {
       queryKey === null ||
       event.session_id !== identity.sessionId ||
       event.subscription_id !== identity.subscriptionId ||
-      !this.#isCurrentWatchQuery(queryKey)
+      !this.#isAppliedQuery(queryKey)
     ) {
       throw new IpcContractError();
     }

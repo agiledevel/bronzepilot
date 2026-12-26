@@ -53,6 +53,9 @@ namespace or a credential that can read Pods. Authentication and authorization
 failures are not retried. A partial snapshot is labelled partial and cannot start
 a live watch.
 
+Navigation preserves the applied snapshot and any live updates. Submit the
+query again to request a fresh snapshot.
+
 ## Live watch
 
 **Start live watch** is available only for a complete snapshot. The watch belongs
@@ -60,6 +63,10 @@ to the applied query. Editing the draft leaves it running. A new submission
 replaces it: the old watch is stopped, its acquisition is abandoned, and a late
 result from the old query is released without being shown. Reconnect after a
 stale or failed watch starts from the same applied query.
+
+If the native stop fails, the app keeps ownership of that subscription until
+its channel ends. Reconnect for the same query waits for that cleanup. Use
+**Close Kubernetes session** to cancel watches owned by the session.
 
 ## Settings and Diagnostics
 

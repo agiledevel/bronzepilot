@@ -11,20 +11,22 @@ errors; the shell title names them. The Pod table is the only scrolling region,
 and its header stays visible while rows scroll.
 -->
 <script lang="ts">
-  import { createQuery } from "@tanstack/svelte-query";
+  import type { CreateQueryResult } from "@tanstack/svelte-query";
   import SelectField from "../../components/ui/SelectField.svelte";
   import StatusMessage from "../../components/ui/StatusMessage.svelte";
+  import type { KubernetesPodListDto } from "../../lib/ipc/generated/KubernetesPodListDto";
   import type { KubernetesWorkloadsState } from "../../lib/state/kubernetesWorkloads.svelte";
   import { kubernetesPodListError } from "../../lib/state/kubernetesWorkloads.svelte";
 
   interface Props {
     /** Kubernetes context state owned by the application shell. */
     workloads: KubernetesWorkloadsState;
+    /** Applied snapshot observed by the shell across navigation. */
+    query: CreateQueryResult<KubernetesPodListDto>;
   }
 
-  let { workloads }: Props = $props();
+  let { workloads, query }: Props = $props();
 
-  const query = createQuery(() => workloads.queryOptions());
   const credentials = $derived(
     workloads.credentials.map((credential) => ({
       value: credential.credential_handle,
@@ -44,11 +46,7 @@ and its header stays visible while rows scroll.
           .filter(Boolean)
           .join(" "),
   );
-  const displayedPods = $derived(
-    workloads.watchStatus === "live" || workloads.watchStatus === "stale"
-      ? workloads.watchPods
-      : (query.data?.items ?? []),
-  );
+  const displayedPods = $derived(workloads.watchPods);
   const readinessLabel = (readiness: string): string => readiness.replaceAll("_", " ");
 
   /** Escape abandons unsubmitted edits and restores the applied fields without listing. */
