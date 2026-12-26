@@ -12,11 +12,11 @@ and its header stays visible while rows scroll.
 -->
 <script lang="ts">
   import type { CreateQueryResult } from "@tanstack/svelte-query";
+  import { tick } from "svelte";
   import SelectField from "../../components/ui/SelectField.svelte";
   import StatusMessage from "../../components/ui/StatusMessage.svelte";
   import type { KubernetesPodListDto } from "../../lib/ipc/generated/KubernetesPodListDto";
   import type { KubernetesWorkloadsState } from "../../lib/state/kubernetesWorkloads.svelte";
-  import { kubernetesPodListError } from "../../lib/state/kubernetesWorkloads.svelte";
 
   interface Props {
     /** Kubernetes context state owned by the application shell. */
@@ -26,6 +26,8 @@ and its header stays visible while rows scroll.
   }
 
   let { workloads, query }: Props = $props();
+  let loadContextsButton: HTMLButtonElement | undefined = $state();
+  let openSessionButton: HTMLButtonElement | undefined = $state();
 
   const credentials = $derived(
     workloads.credentials.map((credential) => ({
@@ -33,21 +35,39 @@ and its header stays visible while rows scroll.
       label: `${credential.context_label} (${credential.storage_mode.replaceAll("_", " ")})`,
     })),
   );
-  const listError = $derived(query.isError ? kubernetesPodListError(query.error) : null);
-  // Names the applied context and namespace, never the draft fields.
-  const listErrorMessage = $derived(
-    listError === null
-      ? null
-      : [
-          `${listError.outcome} for ${workloads.session?.context_label ?? "this context"} in namespace ${workloads.appliedNamespace ?? "the applied namespace"}.`,
-          listError.message,
-          listError.nextStep ?? "",
-        ]
-          .filter(Boolean)
-          .join(" "),
+  const listErrorMessage = $derived(query.isError ? workloads.podListError(query.error) : null);
+  const canStopWatch = $derived(
+    workloads.watchStatus === "connecting" || workloads.watchStatus === "live",
+  );
+  const canReconnectWatch = $derived(
+    workloads.watchStatus === "stale" || workloads.watchStatus === "failed",
+  );
+  const watchActionText = $derived(
+    canStopWatch
+      ? "Stop live watch"
+      : canReconnectWatch
+        ? "Reconnect live watch"
+        : "Start live watch",
   );
   const displayedPods = $derived(workloads.watchPods);
   const readinessLabel = (readiness: string): string => readiness.replaceAll("_", " ");
+
+  /** Returns focus to the session controls after the focused Close button is removed. */
+  async function closeSession(button: HTMLButtonElement): Promise<void> {
+    const hadFocus = button === document.activeElement;
+    await workloads.closeSession();
+    await tick();
+    if (
+      hadFocus &&
+      (document.activeElement === document.body || document.activeElement === button)
+    ) {
+      const next =
+        workloads.session === null && openSessionButton?.disabled === false
+          ? openSessionButton
+          : (loadContextsButton ?? button);
+      next.focus();
+    }
+  }
 
   /** Adds a keyboard stop while the table has content outside its scroll area. */
   function makeTableScrollable(region: HTMLDivElement): () => void {
@@ -85,6 +105,7 @@ and its header stays visible while rows scroll.
       <p>No Kubernetes session is open.</p>
       <div class="flex flex-wrap items-end gap-2">
         <button
+          bind:this={loadContextsButton}
           type="button"
           class="btn preset-outlined-surface-500"
           disabled={!workloads.native || workloads.busy}
@@ -107,6 +128,7 @@ and its header stays visible while rows scroll.
             />
           </div>
           <button
+            bind:this={openSessionButton}
             type="button"
             class="btn preset-primary-action"
             disabled={!workloads.native || workloads.busy || workloads.selectedHandle === ""}
@@ -176,38 +198,24 @@ and its header stays visible while rows scroll.
             type="button"
             class="btn preset-outlined-surface-500"
             disabled={workloads.busy}
-            onclick={() => void workloads.closeSession()}
+            onclick={(event) => void closeSession(event.currentTarget)}
           >
             Close Kubernetes session
           </button>
           {#if query.data !== undefined}
-            {#if workloads.watchStatus === "stopped"}
-              <button
-                type="button"
-                class="btn preset-outlined-surface-500"
-                disabled={!workloads.native || !query.data.complete || query.isFetching}
-                onclick={() => void workloads.startWatch()}
-              >
-                Start live watch
-              </button>
-            {:else if workloads.watchStatus === "stale" || workloads.watchStatus === "failed"}
-              <button
-                type="button"
-                class="btn preset-primary-action"
-                disabled={!workloads.native || query.isFetching || !query.data.complete}
-                onclick={() => void workloads.startWatch()}
-              >
-                Reconnect live watch
-              </button>
-            {:else}
-              <button
-                type="button"
-                class="btn preset-outlined-surface-500"
-                onclick={() => void workloads.stopWatch()}
-              >
-                Stop live watch
-              </button>
-            {/if}
+            <button
+              type="button"
+              class={[
+                "btn",
+                canReconnectWatch ? "preset-primary-action" : "preset-outlined-surface-500",
+              ]}
+              disabled={
+                !canStopWatch && (!workloads.native || !query.data.complete || query.isFetching)
+              }
+              onclick={() => void (canStopWatch ? workloads.stopWatch() : workloads.startWatch())}
+            >
+              {watchActionText}
+            </button>
           {/if}
         </div>
       </form>

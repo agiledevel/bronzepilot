@@ -71,8 +71,9 @@ export interface KubernetesPodWatchLease {
  * @param transport Native IPC transport that owns the Kubernetes session.
  * @param query Validated query identity. The session, namespace, and selectors define sharing.
  * @param listener Applies one event to this consumer's projection.
+ * @param ownsRequest Rechecks ownership before joining or opening a subscription, including after a closing channel ends.
  * @returns An inactive lease. Call `activate` after storing its subscription identity.
- * @throws Transport or application errors returned while opening the watch.
+ * @throws Transport or application errors returned while opening the watch, or AbortError when superseded before dispatch.
  */
 export async function acquireKubernetesPodWatch(
   transport: IpcTransport,
@@ -83,6 +84,7 @@ export async function acquireKubernetesPodWatch(
     readonly fieldSelector: string | null;
   },
   listener: Listener,
+  ownsRequest: () => boolean = () => true,
 ): Promise<KubernetesPodWatchLease> {
   const key = JSON.stringify([
     query.sessionId,
@@ -98,6 +100,7 @@ export async function acquireKubernetesPodWatch(
 
   let shared: SharedWatch;
   while (true) {
+    if (!ownsRequest()) throw new DOMException("The watch request was superseded.", "AbortError");
     const existing = registry.get(key);
     if (existing?.closing || existing?.terminal) {
       await existing.closed;

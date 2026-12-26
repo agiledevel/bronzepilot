@@ -4,9 +4,8 @@ The status bar along the bottom edge of the window: a row of labelled context
 items and an optional trailing note.
 
 It states context in text only and is not a live region, so a view that
-announces a change keeps doing so once. A secondary value too long for its
-slot is truncated and remains available as the item's tooltip; a primary value
-keeps its width, and the trailing note is hidden below the desktop width.
+announces a change keeps doing so once. Context items wrap to fit the window,
+and long values wrap within their slot. The trailing note uses wide windows.
 -->
 <script lang="ts" module>
   /** One labelled piece of context shown in the status bar. */
@@ -15,8 +14,6 @@ keeps its width, and the trailing note is hidden below the desktop width.
     readonly label: string;
     /** Current value in words; never secret material. */
     readonly value: string;
-    /** Primary identity keeps its full width; other items shrink and truncate first. */
-    readonly primary?: boolean;
   }
 </script>
 
@@ -35,19 +32,19 @@ keeps its width, and the trailing note is hidden below the desktop width.
 
 <footer
   aria-label={label}
-  class="flex items-center gap-4 border-t border-surface-200-800 bg-surface-100-900 px-3 py-1 text-sm"
+  class="flex shrink-0 items-center gap-4 border-t border-surface-200-800 bg-surface-100-900 px-3 py-1 text-xs leading-5"
 >
-  <dl class="flex min-w-0 flex-1 items-center gap-5">
+  <dl class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-4">
     {#each items as item (item.label)}
-      <div class={["flex gap-1", item.primary ? "shrink-0" : "min-w-0"]}>
+      <div class="flex max-w-full min-w-0 items-baseline gap-1">
         <dt class="shrink-0 text-surface-700-300">{item.label}:</dt>
-        <dd class={item.primary ? "whitespace-nowrap" : "truncate"} title={item.value}>
+        <dd class="min-w-0 wrap-anywhere" title={item.value}>
           {item.value}
         </dd>
       </div>
     {/each}
   </dl>
   {#if note !== undefined}
-    <p class="hidden shrink-0 text-surface-700-300 lg:block">{note}</p>
+    <p class="hidden shrink-0 text-surface-700-300 xl:block">{note}</p>
   {/if}
 </footer>

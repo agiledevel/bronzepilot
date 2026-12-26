@@ -53,8 +53,9 @@ namespace or a credential that can read Pods. Authentication and authorization
 failures are not retried. A partial snapshot is labelled partial and cannot start
 a live watch.
 
-Navigation preserves the applied snapshot and any live updates. Submit the
-query again to request a fresh snapshot.
+Navigation preserves the applied snapshot and any live updates. Returning to
+the window or regaining a connection does not rerun a list. Submit the query
+again to request a fresh snapshot.
 
 ## Live watch
 
@@ -67,6 +68,7 @@ stale or failed watch starts from the same applied query.
 If the native stop fails, the app keeps ownership of that subscription until
 its channel ends. Reconnect for the same query waits for that cleanup. Use
 **Close Kubernetes session** to cancel watches owned by the session.
+Applying another query abandons a reconnect still waiting for its old channel.
 
 ## Settings and Diagnostics
 
@@ -79,10 +81,12 @@ settings** returns to Settings and returns focus to the Diagnostics button.
 
 Every control is reachable by Tab, and the Pod table is the only scrolling region
 in the view; its header stays visible. The title and status bar stay in place
-while rows scroll. The browser checks require at least 14 whole Pod rows at
+while rows scroll. The watch control keeps focus when its action changes, and
+closing a session returns focus to the session controls. The status bar wraps
+to keep the applied namespace, running Talos target, and credential mode visible.
+The browser checks require at least 14 whole Pod rows at
 1280×800 and 6 at 720×480 without scrolling the window; the 1024×700 count is
-recorded but not gated. The primary cluster and Kubernetes context values are
-never truncated at any checked width.
+recorded but not gated.
 
 See [application IPC](../protocol/application-ipc.md#kubernetes-credential-handles-and-sessions)
 for the backend contract and the [list probe evidence](../verification/milestone-1.md#f3-kubernetes-list-acceptance)

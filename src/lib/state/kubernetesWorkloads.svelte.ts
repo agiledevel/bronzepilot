@@ -119,6 +119,15 @@ export class KubernetesWorkloadsState {
     return this.queryKey?.[3] ?? null;
   }
 
+  /** Explains a list failure using only the applied target and a safe cause. */
+  podListError(cause: unknown): string {
+    const context = this.session?.context_label ?? "this context";
+    const namespace = this.appliedNamespace;
+    const target = namespace === null ? context : `${context} in namespace ${namespace}`;
+    const failure = kubernetesFailure(cause);
+    return `Could not list Pods for ${target}. ${failure.reason} ${failure.nextStep ?? "Try listing Pods again."}`;
+  }
+
   /** Returns reactive TanStack options for the current query identity. */
   queryOptions() {
     const currentKey = this.queryKey;
@@ -129,6 +138,9 @@ export class KubernetesWorkloadsState {
       queryFn: ({ queryKey: requestedKey }: { queryKey: KubernetesPodQueryKey }) =>
         this.#readSnapshot(requestedKey),
       retry: false,
+      retryOnMount: false,
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
       staleTime: Infinity,
       gcTime: 0,
     };
@@ -150,7 +162,8 @@ export class KubernetesWorkloadsState {
         this.selectedHandle = this.credentials[0]?.credential_handle ?? "";
       }
     } catch (cause: unknown) {
-      this.actionError = safeActionError(cause, "Saved Kubernetes contexts could not be loaded.");
+      const failure = kubernetesFailure(cause);
+      this.actionError = `Could not load saved Kubernetes contexts. ${failure.reason} ${failure.nextStep ?? "Try loading saved contexts again."}`;
     } finally {
       this.busy = false;
     }
@@ -166,13 +179,10 @@ export class KubernetesWorkloadsState {
   /** Opens the selected credential, closing the prior session before replacement. */
   async openSession(): Promise<void> {
     const transport = this.#transport;
-    const selected = this.selectedHandle;
-    if (
-      transport === undefined ||
-      selected === "" ||
-      !this.credentials.some((credential) => credential.credential_handle === selected) ||
-      this.busy
-    ) {
+    const selected = this.credentials.find(
+      ({ credential_handle }) => credential_handle === this.selectedHandle,
+    );
+    if (transport === undefined || selected === undefined || this.busy) {
       return;
     }
 
@@ -186,18 +196,21 @@ export class KubernetesWorkloadsState {
     await this.stopWatch();
     this.watchStatus = "stopped";
     this.watchError = null;
+    const previous = this.session;
     try {
-      const previous = this.session;
       if (previous !== null) {
         await closeKubernetesSession(transport, previous.session_id);
         this.session = null;
       }
-      const session = await openKubernetesSession(transport, selected);
+      const session = await openKubernetesSession(transport, selected.credential_handle);
       this.session = session;
       this.#live.clear();
       this.watchPods = [];
     } catch (cause: unknown) {
-      this.actionError = safeActionError(cause, "The Kubernetes session could not be opened.");
+      this.actionError =
+        this.session === previous && previous !== null
+          ? sessionError("close", previous.context_label, cause)
+          : sessionError("open", selected.context_label, cause);
     } finally {
       this.busy = false;
     }
@@ -230,13 +243,13 @@ export class KubernetesWorkloadsState {
       this.#requestGeneration === Number.MAX_SAFE_INTEGER ? 1 : this.#requestGeneration + 1;
     const query = this.#makeQueryKey(this.session.session_id, this.#requestGeneration);
     this.#pendingList = query;
+    const retired = this.#detachWatch();
     this.#queryKey = query;
     this.hasRequestedPods = true;
     this.#live.clear();
     this.watchPods = [];
-    // A replacement invalidates an active, acquiring, or late watch for the old
-    // key. The status is reset synchronously; a late acquisition releases itself.
-    this.stopWatch().catch(() => undefined);
+    // The retired watch's cleanup still belongs to the old registry entry.
+    void this.#releaseWatch(retired, null).catch(() => undefined);
     this.watchStatus = "stopped";
     this.watchError = null;
   }
@@ -255,8 +268,11 @@ export class KubernetesWorkloadsState {
     const request = this.#watchRequest;
     this.watchError = null;
     this.watchStatus = this.#live.size > 0 ? "stale" : "connecting";
-    await this.#releaseWatch(previous, request);
-    if (request !== this.#watchRequest) {
+    const target = watchTarget(session.context_label, queryKey[3]);
+    await this.#releaseWatch(previous, { request, target });
+    const ownsRequest = (): boolean =>
+      request === this.#watchRequest && this.#isAppliedQuery(queryKey);
+    if (!ownsRequest()) {
       return;
     }
     const [, , sessionId, namespace, , labelSelector, fieldSelector] = queryKey;
@@ -267,13 +283,14 @@ export class KubernetesWorkloadsState {
         (event) => {
           if (request === this.#watchRequest) this.#applyWatchEvent(event);
         },
+        ownsRequest,
       );
       if (
         request !== this.#watchRequest ||
         !this.#isAppliedQuery(queryKey) ||
         lease.identity.session_id !== sessionId
       ) {
-        await this.#releaseWatch(lease, request);
+        await this.#releaseWatch(lease, null);
         return;
       }
       this.#watchIdentity = {
@@ -299,14 +316,13 @@ export class KubernetesWorkloadsState {
         this.watchStatus = "stopped";
       } else if (end === "stale" || end === "queue_overflow" || end === "acknowledgement_timeout") {
         this.watchStatus = "stale";
-        this.watchError = watchEndMessage(end);
+        this.watchError = `${target}. ${watchEndMessage(end)}`;
       } else if (end === "channel_closed") {
         this.watchStatus = "stale";
-        this.watchError = "The live watch channel closed. Reconnect to refresh this projection.";
+        this.watchError = `${target}. The live watch channel closed. Reconnect to refresh this projection.`;
       } else {
         this.watchStatus = "failed";
-        this.watchError =
-          "The Kubernetes API could not continue this watch. Reconnect to try again.";
+        this.watchError = `${target}. The Kubernetes API could not continue this watch. Reconnect to try again.`;
       }
     } catch (cause: unknown) {
       // A superseded acquisition owns no state; its replacement or stop already
@@ -319,18 +335,29 @@ export class KubernetesWorkloadsState {
       this.#watchQuery = null;
       this.#staging = null;
       this.watchStatus = cause instanceof IpcContractError ? "failed" : "stale";
-      this.watchError = safeActionError(cause, "The Kubernetes watch could not be started.");
+      const failure = kubernetesFailure(cause);
+      this.watchError = `Could not start the ${target}. ${failure.reason} ${failure.nextStep ?? "Reconnect to try again."}`;
     }
   }
 
   /** Stops this view's watch while retaining its session and last projection. */
   async stopWatch(): Promise<void> {
+    const query = this.queryKey;
+    const context = this.session?.context_label;
     const lease = this.#detachWatch();
     const request = this.#watchRequest;
     if (this.watchStatus !== "stale" && this.watchStatus !== "failed") {
       this.watchStatus = "stopped";
     }
-    await this.#releaseWatch(lease, request);
+    await this.#releaseWatch(
+      lease,
+      query === null || context === undefined
+        ? null
+        : {
+            request,
+            target: watchTarget(context, query[3]),
+          },
+    );
   }
 
   /**
@@ -349,17 +376,19 @@ export class KubernetesWorkloadsState {
   }
 
   /** Releases a detached lease. A failure is shown only while its request is still current. */
-  async #releaseWatch(lease: KubernetesPodWatchLease | null, request: number): Promise<void> {
+  async #releaseWatch(
+    lease: KubernetesPodWatchLease | null,
+    owner: { readonly request: number; readonly target: string } | null,
+  ): Promise<void> {
     if (lease === null) {
       return;
     }
     try {
       await lease.release();
     } catch (cause: unknown) {
-      if (request === this.#watchRequest) {
+      if (owner?.request === this.#watchRequest) {
         this.watchStatus = "failed";
-        const detail = safeActionError(cause, "The Kubernetes watch could not be stopped.");
-        this.watchError = `${detail} You can close the Kubernetes session to cancel its watches.`;
+        this.watchError = `Could not stop the ${owner.target}. ${kubernetesFailure(cause).reason} Close the Kubernetes session to cancel its watches.`;
       }
     }
   }
@@ -385,7 +414,7 @@ export class KubernetesWorkloadsState {
       await closeKubernetesSession(transport, session.session_id);
       this.session = null;
     } catch (cause: unknown) {
-      this.actionError = safeActionError(cause, "The Kubernetes session could not be closed.");
+      this.actionError = sessionError("close", session.context_label, cause);
     } finally {
       this.busy = false;
     }
@@ -570,60 +599,140 @@ export class KubernetesWorkloadsState {
   }
 }
 
-/** A safe outcome label, message and next step for one Pod-list error state. */
-export interface KubernetesPodListError {
-  /** Distinct state suitable for visible text. */
-  readonly outcome: string;
-  /** Sanitized application message or a static fallback. */
-  readonly message: string;
-  /** Action the operator can take next, or `null` when none is known. */
-  readonly nextStep: string | null;
+interface KubernetesFailure {
+  readonly reason: string;
+  readonly nextStep?: string;
 }
 
-/** Maps stable backend error codes to distinct, user-facing list states. */
-export function kubernetesPodListError(cause: unknown): KubernetesPodListError {
+const KUBERNETES_FAILURES: ReadonlyMap<string, KubernetesFailure> = new Map([
+  [
+    "KUBERNETES_UNAUTHORIZED",
+    {
+      reason: "The Kubernetes API rejected the credential.",
+      nextStep: "Import a current kubeconfig in Settings, then open the context again.",
+    },
+  ],
+  [
+    "KUBERNETES_FORBIDDEN",
+    {
+      reason: "The Kubernetes API denied access for this credential.",
+      nextStep: "Choose another namespace, or open a context whose credential can read Pods here.",
+    },
+  ],
+  [
+    "KUBERNETES_API_UNSUPPORTED",
+    {
+      reason: "This Kubernetes API server does not provide the Pod API.",
+      nextStep: "Choose a context that supports the Pod API.",
+    },
+  ],
+  [
+    "KUBERNETES_NAMESPACE_NOT_FOUND",
+    {
+      reason: "The namespace was not found.",
+      nextStep: "Choose an existing namespace, then list again.",
+    },
+  ],
+  [
+    "KUBERNETES_QUERY_INVALID",
+    {
+      reason: "Kubernetes rejected the query.",
+      nextStep: "Correct the namespace or selector, then submit it again.",
+    },
+  ],
+  [
+    "KUBERNETES_CONTINUATION_EXPIRED",
+    {
+      reason: "The snapshot expired.",
+      nextStep: "List again to take a new snapshot.",
+    },
+  ],
+  [
+    "KUBERNETES_CERTIFICATE_INVALID",
+    {
+      reason: "The Kubernetes API certificate could not be verified.",
+      nextStep: "Check the kubeconfig and the server certificate before trying again.",
+    },
+  ],
+  [
+    "KUBERNETES_UNAVAILABLE",
+    {
+      reason: "The Kubernetes API is unavailable.",
+      nextStep: "Check the connection and try again.",
+    },
+  ],
+  ["KUBERNETES_CAPACITY_EXCEEDED", { reason: "The Kubernetes request limit was reached." }],
+  ["KUBERNETES_RESPONSE_INVALID", { reason: "The Kubernetes API returned an invalid response." }],
+  [
+    "KUBERNETES_CREDENTIAL_UNKNOWN",
+    {
+      reason: "The saved credential is no longer available.",
+      nextStep: "Load saved contexts again or reimport the kubeconfig in Settings.",
+    },
+  ],
+  [
+    "KUBERNETES_CREDENTIAL_INVALID",
+    {
+      reason: "The saved credential is not a supported kubeconfig.",
+      nextStep: "Import a valid kubeconfig in Settings.",
+    },
+  ],
+  [
+    "KUBERNETES_SESSION_UNKNOWN",
+    {
+      reason: "The Kubernetes session is no longer open.",
+      nextStep: "Open the context again.",
+    },
+  ],
+  [
+    "KUBERNETES_SESSION_UNAVAILABLE",
+    {
+      reason: "Kubernetes session state is unavailable.",
+      nextStep: "Restart the application and try again.",
+    },
+  ],
+  [
+    "KUBERNETES_SESSION_LIMIT",
+    {
+      reason: "The Kubernetes session limit was reached.",
+      nextStep: "Close a session before opening another.",
+    },
+  ],
+  [
+    "KUBERNETES_CLIENT_UNAVAILABLE",
+    {
+      reason: "The Kubernetes client could not be created for this credential.",
+      nextStep: "Check the kubeconfig or select another saved context.",
+    },
+  ],
+  ["KUBERNETES_WATCH_UNKNOWN", { reason: "The Kubernetes watch is no longer active." }],
+]);
+
+function kubernetesFailure(cause: unknown): KubernetesFailure {
   if (cause instanceof IpcApplicationError) {
-    const code = cause.detail.code;
-    return {
-      outcome: POD_ERROR_OUTCOMES[code] ?? "List failed",
-      message: cause.message,
-      nextStep: POD_NEXT_STEPS[code] ?? null,
-    };
+    return (
+      KUBERNETES_FAILURES.get(cause.detail.code) ?? {
+        reason: "The native application reported a Kubernetes error.",
+      }
+    );
   }
   if (cause instanceof IpcContractError) {
-    return {
-      outcome: "Invalid response",
-      message: "The Kubernetes API returned data that does not match the supported Pod summary.",
-      nextStep: null,
-    };
+    return { reason: "The native application returned invalid Kubernetes data." };
   }
   if (cause instanceof IpcTransportError) {
-    return { outcome: "Unavailable", message: cause.message, nextStep: null };
+    return { reason: "The connection to the native application failed." };
   }
-  return { outcome: "List failed", message: "The Pod list could not be loaded.", nextStep: null };
+  return { reason: "The native application could not complete the request." };
 }
 
-const POD_NEXT_STEPS: Readonly<Record<string, string>> = {
-  KUBERNETES_UNAUTHORIZED: "Import a current kubeconfig in Settings, then open the context again.",
-  KUBERNETES_FORBIDDEN:
-    "Choose another namespace, or open a context whose credential can read Pods here.",
-  KUBERNETES_NAMESPACE_NOT_FOUND: "Choose an existing namespace, then list again.",
-  KUBERNETES_QUERY_INVALID: "Correct the namespace or selector, then list again.",
-  KUBERNETES_CONTINUATION_EXPIRED: "List again to take a new snapshot.",
-};
+function sessionError(action: "open" | "close", context: string, cause: unknown): string {
+  const failure = kubernetesFailure(cause);
+  return `Could not ${action} the Kubernetes session for ${context}. ${failure.reason} ${failure.nextStep ?? `Try to ${action} the session again.`}`;
+}
 
-const POD_ERROR_OUTCOMES: Readonly<Record<string, string>> = {
-  KUBERNETES_UNAUTHORIZED: "Unauthorized",
-  KUBERNETES_FORBIDDEN: "Forbidden",
-  KUBERNETES_API_UNSUPPORTED: "Pod API unsupported",
-  KUBERNETES_NAMESPACE_NOT_FOUND: "Namespace not found",
-  KUBERNETES_CONTINUATION_EXPIRED: "Snapshot expired",
-  KUBERNETES_CERTIFICATE_INVALID: "TLS certificate invalid",
-  KUBERNETES_UNAVAILABLE: "Kubernetes unavailable",
-  KUBERNETES_CAPACITY_EXCEEDED: "Request capacity reached",
-  KUBERNETES_QUERY_INVALID: "Invalid list query",
-  KUBERNETES_RESPONSE_INVALID: "Invalid API response",
-};
+function watchTarget(context: string, namespace: string): string {
+  return `Pod watch for ${context} in namespace ${namespace}`;
+}
 
 function optionalSelector(value: string): string | null {
   const trimmed = value.trim();
@@ -650,17 +759,4 @@ function watchEndMessage(end: "stale" | "queue_overflow" | "acknowledgement_time
     case "acknowledgement_timeout":
       return "The live view did not acknowledge an update in time. Reconnect to refresh it.";
   }
-}
-
-function safeActionError(cause: unknown, fallback: string): string {
-  if (cause instanceof IpcApplicationError) {
-    return cause.message;
-  }
-  if (cause instanceof IpcContractError) {
-    return "The native application returned invalid Kubernetes data.";
-  }
-  if (cause instanceof IpcTransportError) {
-    return cause.message;
-  }
-  return fallback;
 }

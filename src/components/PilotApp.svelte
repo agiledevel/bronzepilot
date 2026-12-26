@@ -104,22 +104,20 @@ shell is mounted, so popup content shares them, and removed on unmount.
       ],
     },
   ]);
-  // Primary identity (cluster, applied Kubernetes context) comes first and never truncates.
+  // Show the cluster and applied Kubernetes context before the other status items.
   const statusItems = $derived([
-    { label: "Cluster", value: "none connected", primary: true },
+    { label: "Cluster", value: "none connected" },
     {
       label: "Kubernetes",
       value: kubernetesContextSummary({
         session: workloads.session,
         namespace: workloads.appliedNamespace,
       }),
-      primary: true,
     },
-    { label: "Talos", value: talosContextSummary(probe), primary: false },
+    { label: "Talos", value: talosContextSummary(probe) },
     {
       label: "Credentials",
       value: credentialStorageSummary(shell.storageMode, shell.native),
-      primary: false,
     },
   ]);
 
