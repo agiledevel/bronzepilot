@@ -30,7 +30,7 @@ func main() {
 	}
 	dir := filepath.Dir(exe)
 	if len(os.Args) == 2 && os.Args[1] == "hold-stderr" {
-		if mark(dir, "descendant-ready") != nil {
+		if os.WriteFile(filepath.Join(dir, "descendant-ready"), []byte(fmt.Sprint(os.Getpid())), 0600) != nil {
 			os.Exit(2)
 		}
 		wait(dir, "descendant-release")
@@ -314,6 +314,18 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 		case pb.MessageKind_MESSAGE_KIND_TALOS_CANCEL_REQUEST:
 			if q.GetTalosCancelRequest().SubscriptionRequestId != probeID {
 				return errors.New("wrong cancellation owner")
+			}
+			if scenario == "desc-cancel-only" {
+				if pending == "" {
+					return errors.New("status request missing")
+				}
+				if err = status(w, pending, buildIdentity); err != nil {
+					return err
+				}
+				if err = mark(dir, "cancel-received"); err != nil {
+					return err
+				}
+				continue
 			}
 			if scenario == "desc-cancel" {
 				if err = mark(dir, "cancel-received"); err != nil {

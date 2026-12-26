@@ -71,6 +71,80 @@ impl Peer {
             .filter(|e| e.file_name().to_string_lossy().starts_with("launch-"))
             .count()
     }
+
+    #[cfg(target_os = "linux")]
+    fn original_pid(&self) -> u32 {
+        let pids: Vec<u32> = std::fs::read_dir(self.dir.path())
+            .unwrap_or_else(|e| panic!("list launches: {e}"))
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                entry
+                    .file_name()
+                    .to_str()?
+                    .strip_prefix("launch-")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        assert_eq!(pids.len(), 1, "exactly one original helper must be running");
+        pids[0]
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn descendant_pid(&self) -> u32 {
+        let file = self.dir.path().join("descendant-ready");
+        timeout(OVERLAP, async {
+            loop {
+                if let Ok(value) = std::fs::read_to_string(&file)
+                    && let Ok(pid) = value.parse::<u32>()
+                {
+                    return pid;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("descendant PID must be observable"))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            stat.rsplit_once(") ")
+                .map(|(_, rest)| !rest.starts_with("Z "))
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_process_gone(pid: u32, allow_zombie: bool, bound: Duration) {
+    let path = format!("/proc/{pid}/stat");
+    timeout(bound, async {
+        loop {
+            match std::fs::read_to_string(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Ok(stat)
+                    if allow_zombie
+                        && stat
+                            .rsplit_once(") ")
+                            .is_some_and(|(_, rest)| rest.starts_with("Z ")) =>
+                {
+                    return;
+                }
+                _ => tokio::task::yield_now().await,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "owned process {pid} must {}",
+            if allow_zombie { "exit" } else { "be reaped" }
+        )
+    });
 }
 
 impl Drop for Peer {
@@ -514,6 +588,8 @@ async fn retained_stderr_case(scenario: &'static str) {
     let (probe, mut events) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
     next(&mut events).await;
     peer.marker("descendant-ready").await;
+    #[cfg(target_os = "linux")]
+    let (original_pid, descendant_pid) = (peer.original_pid(), peer.descendant_pid().await);
     let s = service.clone();
     let p = peer.executable.clone();
     let status = tokio::spawn(async move { s.status(&p).await });
@@ -532,11 +608,28 @@ async fn retained_stderr_case(scenario: &'static str) {
         assert!(service.stop_talos_probe("owner"));
         peer.marker("cancel-received").await;
     }
+    #[cfg(target_os = "linux")]
+    let reaped = tokio::spawn(wait_process_gone(
+        original_pid,
+        false,
+        Duration::from_secs(7),
+    ));
     let (status_result, probe_result, next_result) = tokio::join!(
         timeout(Duration::from_secs(7), status),
         timeout(Duration::from_secs(7), probe),
         timeout(Duration::from_secs(7), next_status),
     );
+    #[cfg(target_os = "linux")]
+    reaped
+        .await
+        .unwrap_or_else(|e| panic!("original helper reaping check: {e}"));
+    #[cfg(target_os = "linux")]
+    assert!(
+        process_running(descendant_pid),
+        "descendant must still be running after the helper was reaped"
+    );
+    #[cfg(target_os = "linux")]
+    println!("original helper was reaped while the descendant retained stderr");
     let status_result = status_result
         .unwrap_or_else(|_| panic!("status waiter must settle while descendant retains stderr"))
         .unwrap_or_else(|e| panic!("status task: {e}"));
@@ -558,7 +651,12 @@ async fn retained_stderr_case(scenario: &'static str) {
     std::fs::write(peer.dir.path().join("descendant-release"), b"")
         .unwrap_or_else(|e| panic!("release descendant: {e}"));
     peer.marker("descendant-exit").await;
+    #[cfg(target_os = "linux")]
+    wait_process_gone(descendant_pid, true, OVERLAP).await;
     service.shutdown().await;
+    std::fs::remove_file(&peer.executable)
+        .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
+    assert!(!peer.executable.exists(), "peer executable must be removed");
 }
 
 #[tokio::test]
@@ -638,4 +736,102 @@ async fn cancel_reply_first_does_not_wait_for_status() {
 #[tokio::test]
 async fn cancel_terminal_first_does_not_wait_for_status() {
     cancel_without_status_case("cancel-hold-terminal").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cancel_deadline_reaps_helper_while_descendant_keeps_stderr_open() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(
+        service.clone(),
+        peer.executable.clone(),
+        "desc-cancel-only",
+        "owner",
+    );
+    next(&mut events).await;
+    peer.marker("descendant-ready").await;
+    let original_pid = peer.original_pid();
+    let descendant_pid = peer.descendant_pid().await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(service.stop_talos_probe("owner"));
+    peer.marker("cancel-received").await;
+    let first_status = timeout(OVERLAP, status)
+        .await
+        .unwrap_or_else(|_| panic!("status reply must arrive before testing the cancel deadline"))
+        .unwrap_or_else(|e| panic!("status task: {e}"))
+        .unwrap_or_else(|e| panic!("status reply must be valid: {e:?}"));
+    assert_eq!(first_status.state, HelperState::Ready);
+    println!("the outstanding status completed before the cancellation deadline check");
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let next_status = tokio::spawn(async move { s.status(&p).await });
+    let bound = Duration::from_millis(3800);
+    let (reaping, probe_result, next_result) = tokio::join!(
+        tokio::spawn(wait_process_gone(original_pid, false, bound)),
+        timeout(bound, probe),
+        timeout(bound, next_status),
+    );
+    reaping.unwrap_or_else(|e| panic!("cancelled helper must be reaped: {e}"));
+    assert!(
+        process_running(descendant_pid),
+        "descendant must still be running after the helper was reaped"
+    );
+    println!("cancelled helper was reaped while the descendant retained stderr");
+    assert!(
+        probe_result
+            .unwrap_or_else(|_| panic!(
+                "probe must settle on the cancellation deadline, independently of status"
+            ))
+            .unwrap_or_else(|e| panic!("probe task: {e}"))
+            .is_err()
+    );
+    assert_eq!(
+        next_result
+            .unwrap_or_else(|_| panic!("next admission must settle on the cancellation deadline"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .unwrap_or_else(|e| panic!("fresh helper status: {e:?}"))
+            .state,
+        HelperState::Ready
+    );
+    assert!(!peer.dir.path().join("descendant-exit").exists());
+    std::fs::write(peer.dir.path().join("descendant-release"), b"")
+        .unwrap_or_else(|e| panic!("release descendant: {e}"));
+    peer.marker("descendant-exit").await;
+    wait_process_gone(descendant_pid, true, OVERLAP).await;
+    service.shutdown().await;
+    std::fs::remove_file(&peer.executable)
+        .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
+    assert!(!peer.executable.exists());
+}
+
+#[tokio::test]
+async fn descendant_control_waits_for_real_exit_and_removes_executable() {
+    let peer = Peer::build();
+    let mut child = tokio::process::Command::new(&peer.executable)
+        .arg("hold-stderr")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e}"));
+    peer.marker("descendant-ready").await;
+    assert!(
+        child
+            .try_wait()
+            .unwrap_or_else(|e| panic!("inspect descendant: {e}"))
+            .is_none()
+    );
+    std::fs::write(peer.dir.path().join("descendant-release"), b"")
+        .unwrap_or_else(|e| panic!("release descendant: {e}"));
+    let result = timeout(OVERLAP, child.wait())
+        .await
+        .unwrap_or_else(|_| panic!("descendant must actually exit after release"))
+        .unwrap_or_else(|e| panic!("wait for descendant: {e}"));
+    assert!(result.success());
+    peer.marker("descendant-exit").await;
+    std::fs::remove_file(&peer.executable)
+        .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
+    assert!(!peer.executable.exists());
 }
