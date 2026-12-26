@@ -1087,6 +1087,35 @@ describe("Formal R1: independently approved firmware inventory", () => {
       synthetic: true,
     });
   });
+  it("rejects changed metadata on an independently inventoried secondary candidate", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const selected = trace.launch.observed.code[0];
+    const candidate = trace.launch.observed.code[1];
+    if (!selected?.member || !candidate) throw new Error("synthetic probe invariant");
+    candidate.member = {
+      ...selected.member,
+      canonicalPath: candidate.path,
+      sha256: "f".repeat(64),
+    };
+    expected.launch.firmwareInventory.code.push(structuredClone(candidate));
+    trace.launch.expected.firmwareInventory.code.push(structuredClone(candidate));
+    const approved = structuredClone(expected.launch.firmwareInventory);
+    const selectedBefore = structuredClone(selected);
+    candidate.member.size += 1;
+    expect(candidate.path).toBe(approved.code[1]?.path);
+    expect(selected).toEqual(selectedBefore);
+    expect(expected.launch.firmwareInventory).toEqual(approved);
+    expect(trace.launch.expected.firmwareInventory).toEqual(approved);
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "firmware",
+      reason: "firmware:probe-inventory",
+      success: false,
+    });
+  });
   it.each([
     "ordinary-code",
     "code-size",
@@ -1436,6 +1465,54 @@ describe("Formal R1: recovery and independent cleanup outcomes", () => {
     "reports ambiguous %s recovery without claiming inner destruction",
     (fault) => {
       const { expected, trace, bindings } = ambiguous(fault);
+      const reason = fault === "provider" ? "provider-state-missing" : "recycled-interface";
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: "supervisor",
+        reason: `supervisor:${reason}`,
+        success: false,
+        cleanupOutcomes: { inner: "ambiguous", outer: "complete", outerReaped: true },
+      });
+    },
+  );
+  it.each(["provider", "interface"] as const)(
+    "refuses a claimed completed destroy with ambiguous %s while evaluating outer cleanup",
+    (fault) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      if (fault === "provider") bindings.recoveryEvidence.providerState = "missing";
+      else bindings.recoveryEvidence.observedInterface = "bridge:8:inc-2";
+      expect(bindings.recoveryEvidence.innerDestroy).toBe("completed");
+      expect(trace.supervisor.trace.events[11]?.type).toBe("inner-destroy");
+      const reason = fault === "provider" ? "provider-state-missing" : "recycled-interface";
+      expect(
+        advanceSupervisor(expected.supervisor, trace.supervisor.trace, bindings.recoveryEvidence),
+      ).toMatchObject({
+        kind: "refused",
+        synthetic: true,
+        run: expected.run,
+        target: expected.supervisor.process,
+        phase: "recovery",
+        reason,
+        dispatch: false,
+        cleanup: "retained",
+        reservation: "retained",
+        recoveryOutcomes: {
+          innerDestroy: "untrusted",
+          outerCleanup: "complete",
+          outerReaped: true,
+        },
+      });
+    },
+  );
+  it.each(["provider", "interface"] as const)(
+    "does not qualify a claimed completed destroy with ambiguous %s",
+    (fault) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      if (fault === "provider") bindings.recoveryEvidence.providerState = "missing";
+      else bindings.recoveryEvidence.observedInterface = "bridge:8:inc-2";
       const reason = fault === "provider" ? "provider-state-missing" : "recycled-interface";
       expect(verifyScenario(expected, trace, bindings)).toMatchObject({
         kind: "incomplete",

@@ -34,7 +34,7 @@ export type SupervisorDecision =
       cleanup: "complete" | "retained";
       reservation: "released" | "retained";
       recoveryOutcomes?: {
-        innerDestroy: "skipped" | "completed";
+        innerDestroy: "skipped" | "completed" | "untrusted";
         outerCleanup: "complete" | "retained";
         outerReaped: boolean;
       };
