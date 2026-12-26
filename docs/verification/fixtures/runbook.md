@@ -198,7 +198,7 @@ and wait until `get members` lists the worker. Record that you needed this fallb
 
    - the Kubernetes server version is v1.36.8. `pnpm kubernetes:fixture` reads it from the fixture API as its first request; do not read it any other way;
    - the context names are `bronzepilot-c4`, `reader@bronzepilot-c4`, and `etcd:backup@bronzepilot-c4`;
-   - all Talos contexts have endpoints `10.79.0.2`, `10.79.0.3`, `10.79.0.4` and nodes `10.79.0.2` through `10.79.0.5`. The negative endpoint is `10.79.0.250`.
+   - all Talos contexts have endpoints `10.79.0.2`, `10.79.0.3`, `10.79.0.4` and nodes `10.79.0.2` through `10.79.0.5`, in that order. The read-and-stream case probes the control plane at `10.79.0.2` first and the worker at `10.79.0.5` separately. The negative endpoint is `10.79.0.250`.
 
    If anything differs from the manifest, stop. Do not edit the manifest to match an unexpected fixture without understanding why it differs.
 

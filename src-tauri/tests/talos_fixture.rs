@@ -134,28 +134,35 @@ fn validate_identity(manifest: &FixtureManifest) {
         manifest.kubernetes_version, "v1.36.8",
         "C4 targets the pinned development Kubernetes baseline"
     );
-    assert!(
-        !manifest.allowed_endpoints.is_empty() && manifest.allowed_endpoints.len() <= 8,
-        "the endpoint allowlist must be present and bounded"
+    assert_eq!(
+        manifest.allowed_endpoints,
+        ["10.79.0.2", "10.79.0.3", "10.79.0.4"],
+        "fixture endpoints must follow the allowlisted order"
     );
-    assert!(
-        !manifest.allowed_nodes.is_empty() && manifest.allowed_nodes.len() <= 64,
-        "the node allowlist must be present and bounded"
+    assert_eq!(
+        manifest.allowed_nodes,
+        ["10.79.0.2", "10.79.0.3", "10.79.0.4", "10.79.0.5"],
+        "fixture nodes must follow the allowlisted order"
     );
-    for address in manifest
-        .allowed_endpoints
-        .iter()
-        .chain(&manifest.allowed_nodes)
-        .chain(std::iter::once(&manifest.negative_endpoint))
-    {
-        let parsed: std::net::IpAddr = address
-            .parse()
-            .unwrap_or_else(|_| panic!("{address} must be a literal fixture address"));
-        assert!(
-            parsed.is_ipv4() && !parsed.is_unspecified(),
-            "fixture addresses must be literal IPv4 host addresses"
-        );
-    }
+    let negative_endpoint: std::net::IpAddr = manifest
+        .negative_endpoint
+        .parse()
+        .unwrap_or_else(|_| panic!("the negative endpoint must be a literal fixture address"));
+    assert!(
+        negative_endpoint.is_ipv4() && !negative_endpoint.is_unspecified(),
+        "the negative endpoint must be a literal IPv4 host address"
+    );
+}
+
+#[test]
+#[should_panic(expected = "fixture nodes must follow the allowlisted order")]
+fn worker_first_manifest_is_rejected_at_the_rust_boundary() {
+    let mut manifest: FixtureManifest =
+        serde_json::from_str(include_str!("../../tests/fixtures/talos-c4.json"))
+            .unwrap_or_else(|_| panic!("checked fixture manifest must parse"));
+    validate_identity(&manifest);
+    manifest.allowed_nodes.rotate_right(1);
+    validate_identity(&manifest);
 }
 
 /// Imports a credential through the production session path and proves it stays

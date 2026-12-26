@@ -19,6 +19,7 @@ const BASELINE = [
   "fails_over_to_a_reachable_allowlisted_endpoint",
 ];
 const ENDPOINTS = ["10.79.0.2", "10.79.0.3", "10.79.0.4"];
+const NODES = [...ENDPOINTS, "10.79.0.5"];
 const MAX_CONFIG_BYTES = 64 * 1024;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 
@@ -229,6 +230,7 @@ function validateManifest(path: string): void {
     !Array.isArray(allowedEndpoints) ||
     allowedEndpoints.length !== ENDPOINTS.length ||
     !ENDPOINTS.every((endpoint, index) => allowedEndpoints[index] === endpoint) ||
+    !NODES.every((node, index) => checked.allowedNodes[index] === node) ||
     !isRecord(topology) ||
     topology.controlPlanes !== 3 ||
     topology.workers !== 1
