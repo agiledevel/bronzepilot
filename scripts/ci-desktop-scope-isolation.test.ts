@@ -1,0 +1,408 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, expect, it } from "vitest";
+import { fixtureEnvironment } from "./lib/ci-desktop-scope-fixture";
+
+const fixtureModule = fileURLToPath(new URL("./lib/ci-desktop-scope-fixture.ts", import.meta.url));
+const gitNames = execFileSync("git", ["rev-parse", "--local-env-vars"], {
+  cwd: tmpdir(),
+  env: { PATH: process.env.PATH },
+  encoding: "utf8",
+  timeout: 5000,
+  maxBuffer: 65536,
+})
+  .trim()
+  .split(/\r?\n/);
+
+interface Case {
+  root: string;
+  main: string;
+  linked: string;
+  sink: string;
+  temp: string;
+  env: NodeJS.ProcessEnv;
+  git: (cwd: string, ...args: string[]) => string;
+}
+
+function createCase(): Case {
+  const root = mkdtempSync(join(tmpdir(), "scope-isolation-"));
+  try {
+    const main = join(root, "main");
+    const linked = join(root, "linked");
+    const sink = join(root, "sink.git");
+    const temp = join(root, "temp");
+    const home = join(root, "home");
+    const template = join(root, "template");
+    for (const dir of [main, temp, home, template]) mkdirSync(dir);
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      HOME: home,
+      XDG_CONFIG_HOME: home,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: join(home, "config"),
+      GIT_TEMPLATE_DIR: template,
+      GIT_AUTHOR_NAME: "Fixture",
+      GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+      GIT_COMMITTER_NAME: "Fixture",
+      GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+      TMPDIR: temp,
+    };
+    const git = (cwd: string, ...args: string[]): string =>
+      execFileSync("git", args, {
+        cwd,
+        env,
+        encoding: "utf8",
+        timeout: 5000,
+        maxBuffer: 1024 * 1024,
+      }).trim();
+    git(main, "init", "-b", "main");
+    writeFileSync(join(main, "tracked"), "base\n");
+    git(main, "add", "tracked");
+    git(main, "commit", "-m", "base");
+    git(main, "worktree", "add", "-b", "linked", linked);
+    git(linked, "commit", "--allow-empty", "-m", "linked");
+    git(root, "init", "--bare", sink);
+    writeFileSync(join(main, "staged"), "main staged\n");
+    git(main, "add", "staged");
+    writeFileSync(join(main, "untracked"), "main untracked\n");
+    writeFileSync(join(linked, "staged"), "linked staged\n");
+    git(linked, "add", "staged");
+    writeFileSync(join(linked, "untracked"), "linked untracked\n");
+    for (const cwd of [main, linked]) {
+      for (const args of [
+        ["--show-toplevel"],
+        ["--absolute-git-dir"],
+        ["--git-common-dir"],
+        ["--git-path", "index"],
+      ]) {
+        const path = resolve(cwd, git(cwd, "rev-parse", ...args));
+        if (!path.startsWith(root + sep))
+          throw new Error("Synthetic Git path escaped the private root");
+      }
+    }
+    if (!resolve(sink).startsWith(root + sep))
+      throw new Error("Synthetic sink escaped the private root");
+    return { root, main, linked, sink, temp, env, git };
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function snapshot(c: Case): string {
+  const records: string[] = [];
+  let files = 0;
+  let bytes = 0;
+  const add = (path: string, label: string): void => {
+    if (!existsSync(path)) {
+      records.push(`${label}:missing`);
+      return;
+    }
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) {
+      for (const entry of readdirSync(path).sort()) add(join(path, entry), `${label}/${entry}`);
+      return;
+    }
+    if (!stat.isFile()) throw new Error(`Unexpected snapshot entry: ${label}`);
+    files += 1;
+    bytes += stat.size;
+    if (files > 128 || bytes > 2 * 1024 * 1024) throw new Error("Snapshot limit exceeded");
+    records.push(
+      `${label}:${String(stat.mode)}:${createHash("sha256").update(readFileSync(path)).digest("hex")}`,
+    );
+  };
+  for (const cwd of [c.main, c.linked]) {
+    const name = basename(cwd);
+    records.push(`${name}:head:${c.git(cwd, "rev-parse", "HEAD")}`);
+    records.push(`${name}:refs:${c.git(cwd, "show-ref")}`);
+    records.push(`${name}:bare:${c.git(cwd, "rev-parse", "--is-bare-repository")}`);
+    add(resolve(cwd, c.git(cwd, "rev-parse", "--git-path", "HEAD")), `${name}:HEAD`);
+    add(resolve(cwd, c.git(cwd, "rev-parse", "--git-path", "index")), `${name}:index`);
+    add(
+      resolve(cwd, c.git(cwd, "rev-parse", "--git-path", "config.worktree")),
+      `${name}:config.worktree`,
+    );
+    for (const entry of readdirSync(cwd)
+      .filter((entry) => entry !== ".git")
+      .sort())
+      add(join(cwd, entry), `${name}/${entry}`);
+  }
+  const common = resolve(c.main, c.git(c.main, "rev-parse", "--git-common-dir"));
+  add(join(common, "config"), "shared-config");
+  add(join(common, "hooks"), "hooks");
+  records.push(`sink:${c.git(c.sink, "for-each-ref", "--format=%(refname) %(objectname)")}`);
+  return records.join("\n");
+}
+
+function hookCase(
+  scenario: object,
+  linked: boolean,
+  direct = false,
+): {
+  before: string;
+  after: string;
+  marker: string;
+  expectedMarker: string;
+  result: string;
+  status: number;
+  remaining: string[];
+} {
+  const c = createCase();
+  try {
+    const cwd = linked ? c.linked : c.main;
+    const driver = join(c.root, "driver.mjs");
+    const marker = join(c.root, "marker");
+    const result = join(c.root, "result");
+    const moduleUrl = pathToFileURL(fixtureModule).href;
+    writeFileSync(
+      driver,
+      `import { scope } from ${JSON.stringify(moduleUrl)};\nimport { writeFileSync } from 'node:fs';\ntry { const value = await scope(${JSON.stringify(scenario)}); writeFileSync(${JSON.stringify(result)}, JSON.stringify(value)); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }\n`,
+    );
+    const common = resolve(c.main, c.git(c.main, "rev-parse", "--git-common-dir"));
+    const hook = join(common, "hooks", "pre-push");
+    mkdirSync(dirname(hook), { recursive: true });
+    writeFileSync(
+      hook,
+      `#!/bin/sh\n"${process.execPath}" -e 'require("node:fs").writeFileSync(process.argv[1], process.env.GIT_DIR || "main")' "${marker}"\n"${process.execPath}" "${driver}"\n`,
+    );
+    chmodSync(hook, 0o755);
+    const before = snapshot(c);
+    let status = 0;
+    try {
+      const command = direct ? process.execPath : "git";
+      const args = direct ? [driver] : ["push", "--dry-run", c.sink, "HEAD:refs/heads/test"];
+      const childEnv = direct
+        ? { ...c.env, GIT_DIR: c.git(cwd, "rev-parse", "--absolute-git-dir"), GIT_WORK_TREE: cwd }
+        : c.env;
+      if (direct) writeFileSync(marker, c.git(cwd, "rev-parse", "--absolute-git-dir"));
+      execFileSync(command, args, {
+        cwd,
+        env: childEnv,
+        encoding: "utf8",
+        timeout: 30_000,
+        maxBuffer: 1024 * 1024,
+      });
+    } catch (error) {
+      if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number")
+        throw error;
+      status = error.status;
+    }
+    return {
+      before,
+      after: snapshot(c),
+      marker: existsSync(marker) ? readFileSync(marker, "utf8") : "missing",
+      expectedMarker: linked ? c.git(cwd, "rev-parse", "--absolute-git-dir") : "main",
+      result: existsSync(result) ? readFileSync(result, "utf8") : "missing",
+      status,
+      remaining: readdirSync(c.temp),
+    };
+  } finally {
+    rmSync(c.root, { recursive: true, force: true });
+  }
+}
+
+function parseResult(text: string): { output: string; log: string; requests: number } {
+  const value: unknown = JSON.parse(text);
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("output" in value) ||
+    typeof value.output !== "string" ||
+    !("log" in value) ||
+    typeof value.log !== "string" ||
+    !("requests" in value) ||
+    typeof value.requests !== "number"
+  ) {
+    throw new Error("Invalid fixture result");
+  }
+  return { output: value.output, log: value.log, requests: value.requests };
+}
+
+function stopOwnedChild(pidFile: string): void {
+  if (!existsSync(pidFile)) return;
+  const pid = Number(readFileSync(pidFile, "utf8").trim());
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error("Invalid fixture child PID");
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
+  }
+}
+
+describe("CI scope fixture isolation", () => {
+  it("removes exactly Git local variables without mutating unrelated values", () => {
+    const source: NodeJS.ProcessEnv = { PATH: "/fixture/path", GIT_FIXTURE_CONTROL: "keep" };
+    for (const name of gitNames) source[name] = "sentinel";
+    const before = { ...source };
+    const result = fixtureEnvironment(source, gitNames);
+    expect(source).toEqual(before);
+    expect(result).toEqual({ PATH: "/fixture/path", GIT_FIXTURE_CONTROL: "keep" });
+    expect(result).not.toBe(source);
+  });
+
+  it("rejects empty or malformed discovery results", () => {
+    expect(() => fixtureEnvironment({}, [])).toThrow(/git.*(?:local|environment|discover)/i);
+    expect(() => fixtureEnvironment({}, ["GIT_DIR", "invalid name"])).toThrow(
+      /git.*(?:local|environment|discover)/i,
+    );
+    expect(() => fixtureEnvironment({}, ["GIT_WORK_TREE"])).toThrow(
+      /git.*(?:local|environment|discover)/i,
+    );
+  });
+
+  for (const output of ["", "invalid name\n"]) {
+    it(`stops before init on invalid discovery ${JSON.stringify(output)}`, () => {
+      const root = mkdtempSync(join(tmpdir(), "scope-discovery-"));
+      try {
+        const bin = join(root, "bin");
+        const temp = join(root, "temp");
+        const marker = join(root, "init");
+        const result = join(root, "result");
+        const driver = join(root, "driver.mjs");
+        mkdirSync(bin);
+        mkdirSync(temp);
+        const git = join(bin, "git");
+        writeFileSync(
+          git,
+          `#!/bin/sh\nif [ "$1" = init ]; then : > "${marker}"; fi\nprintf %s ${JSON.stringify(output)}\n`,
+        );
+        chmodSync(git, 0o755);
+        writeFileSync(
+          driver,
+          `import { scope } from ${JSON.stringify(pathToFileURL(fixtureModule).href)}; import { writeFileSync } from 'node:fs'; try { await scope(); writeFileSync(${JSON.stringify(result)}, 'success'); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }`,
+        );
+        let status = 0;
+        try {
+          execFileSync(process.execPath, [driver], {
+            cwd: root,
+            env: { PATH: bin, HOME: root, TMPDIR: temp },
+            timeout: 10_000,
+            maxBuffer: 1024 * 1024,
+          });
+        } catch (error) {
+          if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number")
+            throw error;
+          status = error.status;
+        }
+        expect(status).not.toBe(0);
+        expect(readFileSync(result, "utf8")).toMatch(/git.*(?:local|environment|discover)/i);
+        expect(existsSync(marker)).toBe(false);
+        expect(readdirSync(temp)).toEqual([]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it("reaps a timed-out Git child and removes its private directory", () => {
+    const root = mkdtempSync(join(tmpdir(), "scope-timeout-"));
+    try {
+      const bin = join(root, "bin");
+      const temp = join(root, "temp");
+      const pidFile = join(root, "pid");
+      const result = join(root, "result");
+      const driver = join(root, "driver.mjs");
+      mkdirSync(bin);
+      mkdirSync(temp);
+      const realGit = execFileSync("which", ["git"], {
+        env: { PATH: process.env.PATH },
+        encoding: "utf8",
+        timeout: 5000,
+      }).trim();
+      const git = join(bin, "git");
+      writeFileSync(
+        git,
+        `#!/bin/sh\nif [ "$1" = init ]; then echo $$ > "${pidFile}"; exec "${process.execPath}" -e 'setInterval(() => {}, 1000)'; fi\nexec "${realGit}" "$@"\n`,
+      );
+      chmodSync(git, 0o755);
+      writeFileSync(
+        driver,
+        `import { scope } from ${JSON.stringify(pathToFileURL(fixtureModule).href)}; import { writeFileSync } from 'node:fs'; try { await scope(); writeFileSync(${JSON.stringify(result)}, 'success'); } catch (error) { writeFileSync(${JSON.stringify(result)}, String(error)); process.exitCode = 1; }`,
+      );
+      let status = 0;
+      try {
+        execFileSync(process.execPath, [driver], {
+          cwd: root,
+          env: {
+            PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
+            HOME: root,
+            TMPDIR: temp,
+            GIT_CONFIG_NOSYSTEM: "1",
+            GIT_CONFIG_GLOBAL: join(root, "config"),
+            GIT_TEMPLATE_DIR: root,
+          },
+          timeout: 15_000,
+          maxBuffer: 1024 * 1024,
+        });
+      } catch (error) {
+        if (!(error instanceof Error) || !("status" in error) || typeof error.status !== "number")
+          throw error;
+        status = error.status;
+      }
+      expect(status).not.toBe(0);
+      expect(readFileSync(result, "utf8")).toMatch(/(?:timed? ?out|ETIMEDOUT)/i);
+      expect(existsSync(pidFile)).toBe(true);
+      const pid = Number(readFileSync(pidFile, "utf8").trim());
+      expect(Number.isInteger(pid) && pid > 0).toBe(true);
+      expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
+      expect(readdirSync(temp)).toEqual([]);
+    } finally {
+      stopOwnedChild(join(root, "pid"));
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  for (const [name, scenario, linked, rust] of [
+    ["main checkout", {}, false, false],
+    ["linked checkout", {}, true, false],
+    ["Rust then documentation", { paths: ["src-tauri/src/lib.rs", "docs/ledger.md"] }, true, true],
+  ] as const) {
+    it(`preserves ${name} and uses fixture evidence`, () => {
+      const run = hookCase(scenario, linked);
+      expect(run.after).toBe(run.before);
+      expect(run.marker).toBe(run.expectedMarker);
+      expect(run.remaining).toEqual([]);
+      expect(run.status).toBe(0);
+      const result = parseResult(run.result);
+      expect(result.output).toContain(`rust=${String(rust)}`);
+      expect(result.output).toContain("javascript-typescript=false");
+      expect(result.log).toContain("REUSE (not a fresh execution)");
+      expect(result.requests).toBe(2);
+    }, 60_000);
+  }
+
+  it("isolates a direct invocation with synthetic linked Git variables", () => {
+    const run = hookCase({}, true, true);
+    expect(run.after).toBe(run.before);
+    expect(run.marker).toBe(run.expectedMarker);
+    expect(run.remaining).toEqual([]);
+    expect(run.status).toBe(0);
+    const result = parseResult(run.result);
+    expect(result.output).toContain("rust=false");
+    expect(result.log).toContain("REUSE (not a fresh execution)");
+    expect(result.requests).toBe(2);
+  }, 60_000);
+
+  it("propagates setup failure and cleans up without changing either checkout", () => {
+    const run = hookCase({ paths: ["obstruction", "obstruction/child"] }, true);
+    expect(run.after).toBe(run.before);
+    expect(run.marker).toBe(run.expectedMarker);
+    expect(run.remaining).toEqual([]);
+    expect(run.status).not.toBe(0);
+    expect(run.result).toMatch(/ENOTDIR|not a directory/i);
+  }, 60_000);
+});
