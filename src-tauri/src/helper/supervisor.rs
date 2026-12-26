@@ -128,6 +128,9 @@ pub struct TalosProbeInput {
     pub session_id: String,
 }
 
+/// A validated probe outcome, independent of the status exchange.
+struct ProbeTerminal(Result<(), SupervisorError>);
+
 /// A single owned helper process with serialized writes and one frame reader.
 ///
 /// The owner can route one status exchange during a probe. Dropping the
@@ -188,9 +191,13 @@ impl HelperSupervisor {
             .kill_on_drop(true)
             .spawn()
             .map_err(SupervisorError::Spawn)?;
-        let stdin = child.stdin.take().ok_or(SupervisorError::MissingPipe)?;
-        let stdout = child.stdout.take().ok_or(SupervisorError::MissingPipe)?;
-        let stderr = child.stderr.take().ok_or(SupervisorError::MissingPipe)?;
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(SupervisorError::MissingPipe);
+        };
         let stderr_drain = tokio::spawn(drain_stderr(stderr));
         let mut supervisor = Self {
             child,
@@ -360,7 +367,7 @@ impl HelperSupervisor {
     where
         F: FnMut(TalosProbeEventDto) -> Result<(), ()>,
     {
-        let result = self
+        let outcome = self
             .talos_probe_inner(
                 request,
                 &mut cancellation,
@@ -369,12 +376,19 @@ impl HelperSupervisor {
                 control,
             )
             .await;
-        if let Err(error) = &result {
-            self.terminate().await;
-            control.fail_status(error);
+        match outcome {
+            Ok(ProbeTerminal(result)) => {
+                if result.is_err() && !control.has_status() {
+                    self.terminate().await;
+                }
+                result
+            }
+            Err(error) => {
+                self.terminate().await;
+                control.fail_status(&error);
+                Err(error)
+            }
         }
-
-        result
     }
 
     async fn talos_probe_inner<F>(
@@ -384,7 +398,7 @@ impl HelperSupervisor {
         on_event: &mut F,
         startup_timeout: Duration,
         control: &mut ProbeControl<'_>,
-    ) -> Result<(), SupervisorError>
+    ) -> Result<ProbeTerminal, SupervisorError>
     where
         F: FnMut(TalosProbeEventDto) -> Result<(), ()>,
     {
@@ -459,7 +473,7 @@ impl HelperSupervisor {
         })) = initial.payload
         else {
             if let Some(envelope::Payload::Error(error)) = initial.payload {
-                return Err(talos_probe_failure(error));
+                return Ok(ProbeTerminal(Err(talos_probe_failure(error))));
             }
             return Err(SupervisorError::ResponseMismatch);
         };
@@ -490,15 +504,12 @@ impl HelperSupervisor {
         let mut cancel_deadline = None;
         let mut cancel_needed = consumer_closed;
         loop {
-            // A natural end can cross a cancel. Drain both outcomes before
-            // reusing the pipe, even if a status response also crosses them.
-            if terminal.is_some() && (cancel_request_id.is_none() || cancel_replied) {
-                cancel_deadline = None;
-                if !control.has_status()
-                    && let Some(result) = terminal.take()
-                {
-                    return result;
-                }
+            // A natural end can cross a cancel. The probe completes once both
+            // outcomes arrive, and the owner drains any status still in flight.
+            if (cancel_request_id.is_none() || cancel_replied)
+                && let Some(result) = terminal.take()
+            {
+                return Ok(ProbeTerminal(result));
             }
             if cancel_needed && cancel_request_id.is_none() && terminal.is_none() {
                 let deadline = Instant::now() + TALOS_CANCEL_ACK_DEADLINE;
@@ -514,12 +525,9 @@ impl HelperSupervisor {
                 cancel_deadline = Some(deadline);
             }
 
-            let cancel =
-                (cancel_request_id.is_none() && terminal.is_none()).then_some(&mut *cancellation);
-            let response = match control
-                .next(self, cancel_deadline, cancel, terminal.is_none())
-                .await?
-            {
+            let active = cancel_request_id.is_none() && terminal.is_none();
+            let cancel = active.then_some(&mut *cancellation);
+            let response = match control.next(self, cancel_deadline, cancel, active).await? {
                 ProbeInput::Status(call) => {
                     control.send_status(self, call, cancel_deadline).await?;
                     continue;
@@ -653,7 +661,7 @@ impl HelperSupervisor {
                         "stream_failed" => Err(SupervisorError::TalosProbeFailed(
                             TalosProbeFailure::General,
                         )),
-                        _ => Err(SupervisorError::TalosStreamInvalid),
+                        _ => return Err(SupervisorError::TalosStreamInvalid),
                     };
                     terminal = Some(result);
                 }
@@ -701,7 +709,7 @@ impl HelperSupervisor {
         };
         match timeout(deadline, graceful).await {
             Ok(Ok(())) => {
-                let _ = self.stderr_drain.await;
+                self.stop_stderr_drain().await;
                 Ok(())
             }
             Ok(Err(error)) => {
@@ -756,6 +764,13 @@ impl HelperSupervisor {
         }
         #[cfg(not(test))]
         let _ = waited;
+        self.stop_stderr_drain().await;
+    }
+
+    async fn stop_stderr_drain(&mut self) {
+        // A descendant can inherit the pipe and keep it open after reaping.
+        // The asynchronous drain is cancel-safe and retains no diagnostic text.
+        self.stderr_drain.abort();
         let _ = (&mut self.stderr_drain).await;
     }
 }

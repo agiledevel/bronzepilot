@@ -50,8 +50,14 @@ impl<'a> ProbeControl<'a> {
         }
     }
 
-    pub(super) fn has_status(&self) -> bool {
+    pub(in crate::helper) fn has_status(&self) -> bool {
         self.status.is_some()
+    }
+
+    pub(in crate::helper) fn is_stopping(&self) -> bool {
+        self.stopping
+            .as_ref()
+            .is_some_and(|signal| *signal.borrow() || signal.has_changed().is_err())
     }
 
     pub(super) fn deadline(&self, phase: Option<Instant>) -> Option<Instant> {
@@ -139,6 +145,38 @@ impl<'a> ProbeControl<'a> {
         if let Some(status) = self.status.take() {
             status.call.finish(Err(error));
         }
+    }
+
+    /// Settles the remaining status exchange after the probe has returned.
+    /// Returns whether the child can still serve another request.
+    pub(in crate::helper) async fn drain_status(
+        &mut self,
+        supervisor: &mut HelperSupervisor,
+        retire: bool,
+    ) -> bool {
+        let Some(status) = self.status.take() else {
+            return !retire;
+        };
+        let read = async {
+            let response = read_envelope(&mut supervisor.stdout).await?;
+            if status.request_id.as_deref() != Some(response.request_id.as_str()) {
+                return Err(SupervisorError::ResponseMismatch);
+            }
+            supervisor.checked_status(response)
+        };
+        let result = timeout_at(status.deadline, read)
+            .await
+            .map_err(|_| SupervisorError::Timeout)
+            .and_then(|result| result);
+        let reusable = !retire && result.is_ok();
+        if !reusable {
+            supervisor.terminate().await;
+        }
+        match result {
+            Ok(reply) => status.call.finish(Ok(reply)),
+            Err(error) => status.call.finish(Err(&error)),
+        }
+        reusable
     }
 }
 

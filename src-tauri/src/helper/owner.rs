@@ -156,14 +156,15 @@ async fn probe(
     } else {
         false
     };
+    let mut control = ProbeControl::new(statuses, stopping);
     let result = if registered {
-        let mut control = ProbeControl::new(statuses, stopping);
         let result = probe_on_child(
             child,
             &call.executable,
             call.input,
             call.cancellation,
             call.on_event,
+            &call.reply,
             &mut control,
         )
         .await;
@@ -174,7 +175,14 @@ async fn probe(
     } else {
         Err(SupervisorError::ResponseMismatch)
     };
+    let retire = result.is_err();
     let _ = call.reply.send(result.map_err(talos_probe_error));
+    if control.has_status()
+        && let Some(supervisor) = child.as_mut()
+        && !control.drain_status(supervisor, retire).await
+    {
+        child.take();
+    }
 }
 
 async fn probe_on_child(
@@ -183,6 +191,7 @@ async fn probe_on_child(
     input: TalosProbeInput,
     cancellation: watch::Receiver<bool>,
     on_event: ProbeEvents,
+    reply: &oneshot::Sender<Result<(), ApplicationErrorDto>>,
     control: &mut ProbeControl<'_>,
 ) -> Result<(), SupervisorError> {
     if child.is_none() {
@@ -191,6 +200,9 @@ async fn probe_on_child(
     let Some(supervisor) = child.as_mut() else {
         return Err(SupervisorError::ChildExited);
     };
+    if reply.is_closed() || control.is_stopping() {
+        return Err(SupervisorError::ChildExited);
+    }
     if !supervisor
         .status()
         .capabilities
@@ -208,7 +220,7 @@ async fn probe_on_child(
             control,
         )
         .await;
-    if result.is_err() {
+    if result.is_err() && !control.has_status() {
         child.take();
     }
     result
