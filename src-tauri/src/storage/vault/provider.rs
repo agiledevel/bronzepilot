@@ -1,8 +1,8 @@
 //! Selects the vault provider and resolves the application's credential identity.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
-use keyring_core::Entry;
+use keyring_core::{CredentialStore, Entry};
 
 use super::VaultError;
 
@@ -112,19 +112,39 @@ pub(super) fn native_entry(service: &str, account: &str) -> Result<Entry, VaultE
         "windows" => Platform::Windows,
         _ => return Err(VaultError::Unavailable),
     };
-    // TP14 connects native stores after the candidate-connected contract is locked.
-    entry_with(platform, service, account, |_| -> Result<NativeStore, _> {
-        Err(VaultError::Unavailable)
-    })
+    entry_with(platform, service, account, |_| open_native())
 }
 
-enum NativeStore {}
+struct NativeStore(Arc<CredentialStore>);
+
+#[cfg(target_os = "macos")]
+fn open_native() -> Result<NativeStore, VaultError> {
+    let store =
+        apple_native_keyring_store::keychain::Store::new().map_err(|_| VaultError::Unavailable)?;
+    Ok(NativeStore(store))
+}
+
+#[cfg(target_os = "windows")]
+fn open_native() -> Result<NativeStore, VaultError> {
+    let store = windows_native_keyring_store::Store::new().map_err(|_| VaultError::Unavailable)?;
+    Ok(NativeStore(store))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn open_native() -> Result<NativeStore, VaultError> {
+    // The pinned Linux store cannot resolve the default collection alias through
+    // its public API. Keep lookups unavailable until that scope can be proven.
+    Err(VaultError::Unavailable)
+}
 
 impl Store for NativeStore {
     type Handle = Entry;
 
-    fn specifier(&self, _identity: &Identity<'_>) -> Result<Entry, VaultError> {
-        match *self {}
+    fn specifier(&self, identity: &Identity<'_>) -> Result<Entry, VaultError> {
+        // The Windows default builder derives the legacy target and retains the
+        // account in the credential. An explicit target modifier omits it.
+        Entry::new_in_store(&self.0, identity.service, identity.account)
+            .map_err(|_| VaultError::Unavailable)
     }
 
     fn visit_linux(
@@ -133,6 +153,6 @@ impl Store for NativeStore {
         _scope: LinuxScope,
         _visit: impl FnMut(LinuxCandidate<'_, Entry>) -> Result<(), VaultError>,
     ) -> Result<(), VaultError> {
-        match *self {}
+        Err(VaultError::Unavailable)
     }
 }
