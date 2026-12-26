@@ -98,6 +98,8 @@ function withFixture(run: (root: string, argv: string[]) => void): void {
 
 const ok: TalosFixtureResult = { status: 0, signal: null, stdout: "" };
 const listing = names.map((name) => `${name}: test`).join("\n") + "\n";
+const resultFor = (name: string) =>
+  `running 1 test\ntest ${name} ... synthetic-sensitive-output\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s\n`;
 
 describe("Talos baseline contract", () => {
   it("resolves the five file references and suite with the pnpm separator", () =>
@@ -241,15 +243,17 @@ describe("Talos baseline contract", () => {
       const completed = runTalosFixture(args, (call) => {
         calls.push(call);
         const selected = names.find((name) => call.args.includes(name));
-        return call.output === "capture"
-          ? { ...ok, stdout: selected === undefined ? listing : `${selected}: test\n` }
+        if (call.args.includes("--list"))
+          return { ...ok, stdout: selected === undefined ? listing : `${selected}: test\n` };
+        return call.command === "cargo" && selected !== undefined
+          ? { ...ok, stdout: resultFor(selected) }
           : ok;
       });
       expect(completed).toEqual(names);
       expect(calls[0]?.command).toBe("pnpm");
       expect(calls[0]?.args).toEqual(["helper:build"]);
       const cargo = calls.slice(1);
-      const preflights = cargo.filter((call) => call.output === "capture");
+      const preflights = cargo.filter((call) => call.args.includes("--list"));
       expect(preflights).toHaveLength(4);
       expect(
         preflights.every(
@@ -263,18 +267,22 @@ describe("Talos baseline contract", () => {
       expect(preflights.map((call) => names.find((name) => call.args.includes(name)))).toEqual(
         names,
       );
-      expect(cargo.findLastIndex((call) => call.output === "capture")).toBeLessThan(
-        cargo.findIndex((call) => call.output === "inherit"),
+      expect(cargo.findLastIndex((call) => call.args.includes("--list"))).toBeLessThan(
+        cargo.findIndex((call) => !call.args.includes("--list")),
       );
       expect(
         cargo
-          .filter((call) => call.output === "capture")
+          .filter((call) => call.args.includes("--list"))
           .every((call) => call.maxOutputBytes === 65536),
       ).toBe(true);
-      const live = cargo.filter((call) => call.output === "inherit");
+      const live = cargo.filter((call) => !call.args.includes("--list"));
       expect(live).toHaveLength(4);
       for (const call of live) {
         expect(call.command).toBe("cargo");
+        expect(call.output).toBe("capture");
+        expect(Number.isSafeInteger(call.maxOutputBytes)).toBe(true);
+        expect(call.maxOutputBytes).toBeGreaterThan(0);
+        expect(call.maxOutputBytes).toBeLessThanOrEqual(64 * 1024 * 1024);
         expect(call.cwd).toBe(root);
         expect(call.environment).toMatchObject({
           BRONZEPILOT_FIXTURE_MANIFEST: args.manifestPath,
@@ -302,6 +310,35 @@ describe("Talos baseline contract", () => {
         ]),
       );
     }));
+  it("does not disclose live test output when reporting successful cases", () =>
+    withFixture((root, argv) => {
+      const args = {
+        suite: "baseline" as const,
+        repositoryRoot: root,
+        manifestPath: argv[6] ?? "",
+        talosconfigPath: argv[8] ?? "",
+        readerTalosconfigPath: argv[10] ?? "",
+        deniedTalosconfigPath: argv[12] ?? "",
+        talosctlPath: argv[14] ?? "",
+      };
+      const output = ["log", "info", "warn", "error"] as const;
+      const spies = output.map((method) => vi.spyOn(console, method).mockImplementation(() => {}));
+      try {
+        const completed = runTalosFixture(args, (call) => {
+          const selected = names.find((name) => call.args.includes(name));
+          if (call.args.includes("--list")) return { ...ok, stdout: `${selected ?? ""}: test\n` };
+          return call.command === "cargo" && selected !== undefined
+            ? { ...ok, stdout: resultFor(selected) }
+            : ok;
+        });
+        expect(completed).toEqual(names);
+        expect(JSON.stringify(spies.flatMap((spy) => spy.mock.calls))).not.toContain(
+          "synthetic-sensitive-output",
+        );
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+    }));
   it.each(["missing", "extra", "failure", "signal", "start failure"])(
     "does not report success for %s",
     (kind) =>
@@ -319,7 +356,7 @@ describe("Talos baseline contract", () => {
         const run = () =>
           runTalosFixture(args, (call) => {
             if (kind === "start failure") throw new Error("synthetic secret");
-            if (call.output === "capture") {
+            if (call.args.includes("--list")) {
               const selected = names.find((name) => call.args.includes(name));
               const valid = selected === undefined ? listing : `${selected}: test\n`;
               return {
@@ -331,7 +368,10 @@ describe("Talos baseline contract", () => {
             if (call.command === "cargo") live += 1;
             if (live === 1 && kind === "failure") return { ...ok, status: 1 };
             if (live === 1 && kind === "signal") return { ...ok, status: null, signal: "SIGTERM" };
-            return ok;
+            const selected = names.find((name) => call.args.includes(name));
+            return call.command === "cargo" && selected !== undefined
+              ? { ...ok, stdout: resultFor(selected) }
+              : ok;
           });
         let error: unknown;
         try {
@@ -346,5 +386,112 @@ describe("Talos baseline contract", () => {
         expect(error instanceof Error ? error.message : "").not.toContain("synthetic secret");
         expect(live).toBe(kind === "failure" || kind === "signal" ? 1 : 0);
       }),
+  );
+  it.each(names)(
+    "rejects a zero-test execution for %s even after earlier cases passed",
+    (missing) =>
+      withFixture((root, argv) => {
+        const args = {
+          suite: "baseline" as const,
+          repositoryRoot: root,
+          manifestPath: argv[6] ?? "",
+          talosconfigPath: argv[8] ?? "",
+          readerTalosconfigPath: argv[10] ?? "",
+          deniedTalosconfigPath: argv[12] ?? "",
+          talosctlPath: argv[14] ?? "",
+        };
+        const executions: string[] = [];
+        let caught: unknown;
+        try {
+          runTalosFixture(args, (call) => {
+            const selected = names.find((name) => call.args.includes(name));
+            if (call.args.includes("--list")) return { ...ok, stdout: `${selected ?? ""}: test\n` };
+            if (call.command === "cargo" && selected !== undefined) {
+              executions.push(selected);
+              return {
+                ...ok,
+                stdout:
+                  selected === missing
+                    ? "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s\n"
+                    : resultFor(selected),
+              };
+            }
+            return ok;
+          });
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught).toBeInstanceOf(Error);
+        expect(executions).toEqual(names.slice(0, names.indexOf(missing) + 1));
+      }),
+  );
+  it.each([
+    [
+      "zero tests",
+      "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s\n",
+    ],
+    [
+      "wrong test",
+      "running 1 test\ntest another_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n",
+    ],
+    [
+      "ignored test",
+      `running 1 test\ntest ${names[0]} ... ignored\n\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 8 filtered out; finished in 0.00s\n`,
+    ],
+    [
+      "two tests",
+      `running 2 tests\ntest ${names[0]} ... ok\ntest unexpected ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s\n`,
+    ],
+    [
+      "failed test with zero exit",
+      `running 1 test\ntest ${names[0]} ... FAILED\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s\n`,
+    ],
+    ["missing summary", `running 1 test\ntest ${names[0]} ... ok\n`],
+    ["oversized output", "synthetic-sensitive-output"],
+  ])("rejects %s after successful preflight without disclosing output", (_kind, executionOutput) =>
+    withFixture((root, argv) => {
+      const args = {
+        suite: "baseline" as const,
+        repositoryRoot: root,
+        manifestPath: argv[6] ?? "",
+        talosconfigPath: argv[8] ?? "",
+        readerTalosconfigPath: argv[10] ?? "",
+        deniedTalosconfigPath: argv[12] ?? "",
+        talosctlPath: argv[14] ?? "",
+      };
+      let executions = 0;
+      let executionLimit = 0;
+      let caught: unknown;
+      try {
+        runTalosFixture(args, (call) => {
+          const selected = names.find((name) => call.args.includes(name));
+          if (call.args.includes("--list")) return { ...ok, stdout: `${selected ?? ""}: test\n` };
+          if (call.command === "cargo") {
+            executions += 1;
+            executionLimit = call.maxOutputBytes;
+            const stdout =
+              _kind === "oversized output"
+                ? `${resultFor(selected ?? "")}${executionOutput}${"x".repeat(Math.min(call.maxOutputBytes, 64 * 1024 * 1024))}`
+                : executionOutput;
+            return { ...ok, stdout };
+          }
+          return ok;
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught instanceof Error ? caught.message : "").toMatch(
+        _kind === "oversized output"
+          ? /size|limit|bound|buffer|large|exceed/iu
+          : /baseline|stage|test|result|output/iu,
+      );
+      expect(caught instanceof Error ? caught.message : "").not.toContain(
+        "synthetic-sensitive-output",
+      );
+      expect(executions).toBe(1);
+      expect(executionLimit).toBeGreaterThan(0);
+      expect(executionLimit).toBeLessThanOrEqual(64 * 1024 * 1024);
+    }),
   );
 });

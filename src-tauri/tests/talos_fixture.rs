@@ -1430,3 +1430,103 @@ async fn live_cancellation_during_reconnect_ends_promptly() {
     wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
     service.shutdown().await;
 }
+
+#[cfg(test)]
+mod reader_credential_contract {
+    use std::{panic::AssertUnwindSafe, path::PathBuf};
+
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+    use zeroize::Zeroizing;
+
+    use super::{Fixture, FixtureManifest, import};
+
+    fn synthetic_config(role: Option<&str>) -> Zeroizing<Vec<u8>> {
+        let mut params = CertificateParams::new(Vec::new())
+            .unwrap_or_else(|_| panic!("synthetic certificate parameters must be valid"));
+        params
+            .distinguished_name
+            .push(DnType::CommonName, "synthetic");
+        if let Some(role) = role {
+            params
+                .distinguished_name
+                .push(DnType::OrganizationName, role);
+        }
+        let key = KeyPair::generate().unwrap_or_else(|_| panic!("synthetic key generation failed"));
+        let mut authority = CertificateParams::new(Vec::new())
+            .unwrap_or_else(|_| panic!("synthetic authority parameters must be valid"));
+        authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let authority_key = KeyPair::generate()
+            .unwrap_or_else(|_| panic!("synthetic authority key generation failed"));
+        let authority_cert = authority
+            .self_signed(&authority_key)
+            .unwrap_or_else(|_| panic!("synthetic authority generation failed"));
+        let issuer = Issuer::from_params(&authority, &authority_key);
+        let cert = params
+            .signed_by(&key, &issuer)
+            .unwrap_or_else(|_| panic!("synthetic certificate generation failed"));
+        let certificate = STANDARD.encode(cert.pem());
+        let ca = STANDARD.encode(authority_cert.pem());
+        let private_key = STANDARD.encode(key.serialize_pem());
+        Zeroizing::new(format!(
+            "context: reader@bronzepilot-c4\ncontexts:\n  reader@bronzepilot-c4:\n    endpoints: [10.79.0.2, 10.79.0.3, 10.79.0.4]\n    nodes: [10.79.0.2, 10.79.0.3, 10.79.0.4, 10.79.0.5]\n    ca: {ca}\n    crt: {certificate}\n    key: {private_key}\n"
+        ).into_bytes())
+    }
+
+    fn synthetic_fixture() -> Fixture {
+        let manifest: FixtureManifest =
+            serde_json::from_str(include_str!("../../tests/fixtures/talos-c4.json"))
+                .unwrap_or_else(|_| panic!("checked synthetic fixture manifest must parse"));
+        Fixture {
+            manifest,
+            config: Zeroizing::new(Vec::new()),
+            reader_config: Zeroizing::new(Vec::new()),
+            denied_config: Zeroizing::new(Vec::new()),
+            helper: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn reader_identity_accepts_the_reader_certificate_role() {
+        let fixture = synthetic_fixture();
+        let valid = synthetic_config(Some("os:reader"));
+        let _ = import(&fixture, &valid, &fixture.manifest.reader_context);
+    }
+
+    fn reject_relabeled_role(role: Option<&str>) {
+        let fixture = synthetic_fixture();
+        let relabeled = synthetic_config(role);
+        let rejected = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            import(&fixture, &relabeled, &fixture.manifest.reader_context)
+        }));
+        let error = rejected
+            .err()
+            .unwrap_or_else(|| panic!("a non-reader certificate must be rejected before probing"));
+        let message = error
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| error.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.to_ascii_lowercase().contains("reader")
+                || message.to_ascii_lowercase().contains("role"),
+            "the rejection must identify the reader role mismatch"
+        );
+        assert!(!message.contains("BEGIN PRIVATE KEY"));
+    }
+
+    #[test]
+    fn reader_identity_rejects_relabelled_admin_certificate_before_probe() {
+        reject_relabeled_role(Some("os:admin"));
+    }
+
+    #[test]
+    fn reader_identity_rejects_relabelled_backup_certificate_before_probe() {
+        reject_relabeled_role(Some("os:etcd:backup"));
+    }
+
+    #[test]
+    fn reader_identity_rejects_certificate_without_role_before_probe() {
+        reject_relabeled_role(None);
+    }
+}
