@@ -251,18 +251,28 @@ describe("navigation and status bar", () => {
     const message = screen.getByText("Warning").closest("[role='status']");
     expect(message).not.toBeNull();
     if (message === null) throw new Error("watch warning is missing");
+    await user.clear(namespace);
+    await user.type(namespace, "draft-only");
+    const updatedMessage = screen.getByText("Warning").closest("[role='status']");
+    expect(updatedMessage).not.toBeNull();
+    expect(updatedMessage).toHaveTextContent(/synthetic-kubernetes/iu);
+    expect(updatedMessage).toHaveTextContent(/workloads/iu);
+    expect(updatedMessage).not.toHaveTextContent("draft-only");
+    expect(updatedMessage).not.toHaveTextContent("synthetic-secret-detail");
     expect(message).toHaveTextContent(/watch/iu);
     expect(message).toHaveTextContent(/synthetic-kubernetes/iu);
     expect(message).toHaveTextContent(/workloads/iu);
+    expect(message).toHaveTextContent(/unavailable|connect/iu);
     expect(message).toHaveTextContent(/retry|reconnect|try again|check/iu);
-    await user.clear(namespace);
-    await user.type(namespace, "draft-only");
-    expect(message).not.toHaveTextContent("draft-only");
-    expect(message).not.toHaveTextContent("synthetic-secret-detail");
   });
-  it.each(["reconnect", "refocus"] as const)(
-    "does not retry a forbidden list on %s until explicit submission",
-    async (trigger) => {
+  it.each([
+    ["reconnect", "Home"],
+    ["reconnect", "Workloads"],
+    ["refocus", "Home"],
+    ["refocus", "Workloads"],
+  ] as const)(
+    "does not retry a forbidden list on %s in %s until explicit submission",
+    async (trigger, view) => {
       const user = userEvent.setup();
       const { transport, invoke } = createTransport();
       render(PilotApp, { props: { transport } });
@@ -278,7 +288,7 @@ describe("navigation and status bar", () => {
       });
       await user.click(screen.getByRole("button", { name: "List Pods" }));
       await screen.findByRole("alert");
-      await openView(user, "Home");
+      if (view === "Home") await openView(user, "Home");
       if (trigger === "reconnect") {
         await act(async () => {
           window.dispatchEvent(new Event("offline"));
@@ -300,13 +310,22 @@ describe("navigation and status bar", () => {
       expect(
         invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
       ).toHaveLength(1);
-      await openView(user, "Workloads");
+      if (view === "Home") await openView(user, "Workloads");
+      expect(
+        invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
+      ).toHaveLength(1);
+      invoke.mockResolvedValueOnce({
+        ...KUBERNETES_PODS,
+        namespace: "default",
+        items: KUBERNETES_PODS.items.map((pod) => ({ ...pod, namespace: "default" })),
+      });
       await user.click(screen.getByRole("button", { name: "List Pods" }));
       await waitFor(() =>
         expect(
           invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
         ).toHaveLength(2),
       );
+      expect(await screen.findByRole("row", { name: /api-0 Running ready/u })).toBeInTheDocument();
     },
   );
   it("keeps the replacement query stopped when the old watch stop rejects late", async () => {
@@ -436,15 +455,18 @@ describe("navigation and status bar", () => {
     });
     await user.click(screen.getByRole("button", { name: "List Pods" }));
     const alert = await screen.findByRole("alert");
+    await user.clear(namespace);
+    await user.type(namespace, "draft-only");
+    const updatedAlert = screen.getByRole("alert");
+    expect(updatedAlert).toHaveTextContent(/synthetic-kubernetes/iu);
+    expect(updatedAlert).toHaveTextContent(/workloads/iu);
+    expect(updatedAlert).not.toHaveTextContent("draft-only");
+    expect(updatedAlert).not.toHaveTextContent("synthetic-secret-detail");
     expect(alert).toHaveTextContent(/list.*pod|pod.*list/iu);
     expect(alert).toHaveTextContent(/synthetic-kubernetes/iu);
     expect(alert).toHaveTextContent(/workloads/iu);
     expect(alert).toHaveTextContent(/unavailable|connect/iu);
     expect(alert).toHaveTextContent(/retry|try again|check/iu);
-    await user.clear(namespace);
-    await user.type(namespace, "draft-only");
-    expect(alert).not.toHaveTextContent("draft-only");
-    expect(alert).not.toHaveTextContent("synthetic-secret-detail");
   });
   it("shows an open context without claiming the initial draft was applied", async () => {
     const user = userEvent.setup();

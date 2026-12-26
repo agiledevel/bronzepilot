@@ -130,13 +130,15 @@ for (const label of ["synthetic-workloads", `context-${"a".repeat(67)}`]) {
         await expect(footer).toContainText("healthy");
         await expect(footer).toContainText(/vault/iu);
         await expect(footer).toContainText(/session-only/iu);
-        for (const [name, term] of [
+        const terms: readonly (readonly [string, string])[] = [
           ["Kubernetes", "namespace default"],
           ["Talos", "10.79.0.4"],
           ["Talos", "healthy"],
           ["Credentials", "vault"],
           ["Credentials", "session-only"],
-        ] as const) {
+          ...(label.length === 19 ? [["Kubernetes", label] as const] : []),
+        ];
+        for (const [name, term] of terms) {
           const value = await footer.locator("dd").evaluateAll(
             (items, expected) => {
               const item = items.find((element) =>
@@ -157,12 +159,19 @@ for (const label of ["synthetic-workloads", `context-${"a".repeat(67)}`]) {
                   return {
                     left: text.left,
                     right: text.right,
+                    top: text.top,
+                    bottom: text.bottom,
                     width: text.width,
                     containerLeft: container.left,
                     containerRight: container.right,
+                    containerTop: container.top,
+                    containerBottom: container.bottom,
                     footerLeft: footerBox?.left ?? 0,
                     footerRight: footerBox?.right ?? 0,
+                    footerTop: footerBox?.top ?? 0,
+                    footerBottom: footerBox?.bottom ?? 0,
                     viewport: innerWidth,
+                    viewportHeight: innerHeight,
                   };
                 }
                 node = walker.nextNode();
@@ -171,15 +180,23 @@ for (const label of ["synthetic-workloads", `context-${"a".repeat(67)}`]) {
             },
             { name, term },
           );
-          expect(value).not.toBeNull();
-          if (value === null) throw new Error(`footer value is missing: ${name}`);
-          expect(value.width).toBeGreaterThan(0);
-          expect(value.left).toBeGreaterThanOrEqual(
-            Math.max(value.footerLeft, value.containerLeft),
-          );
-          expect(value.right).toBeLessThanOrEqual(
-            Math.min(value.footerRight, value.containerRight, value.viewport),
-          );
+          expect.soft(value, `footer value is missing: ${name} ${term}`).not.toBeNull();
+          if (value === null) continue;
+          expect.soft(value.width, `${name} ${term} width`).toBeGreaterThan(0);
+          expect
+            .soft(value.left, `${name} ${term} left`)
+            .toBeGreaterThanOrEqual(Math.max(value.footerLeft, value.containerLeft));
+          expect
+            .soft(value.right, `${name} ${term} right`)
+            .toBeLessThanOrEqual(Math.min(value.footerRight, value.containerRight, value.viewport));
+          expect
+            .soft(value.top, `${name} ${term} top`)
+            .toBeGreaterThanOrEqual(Math.max(0, value.footerTop, value.containerTop));
+          expect
+            .soft(value.bottom, `${name} ${term} bottom`)
+            .toBeLessThanOrEqual(
+              Math.min(value.footerBottom, value.containerBottom, value.viewportHeight),
+            );
         }
       }
     }
