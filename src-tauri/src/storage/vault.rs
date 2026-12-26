@@ -7,6 +7,10 @@ use keyring::{Entry, Error as KeyringError};
 use secrecy::SecretBox;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+#[path = "vault/contract.rs"]
+mod contract;
+
 use super::EncryptionKey;
 
 const SERVICE_NAME: &str = "dev.bronzepilot.encryption-key";
@@ -77,6 +81,10 @@ impl PlatformVault {
     }
 
     fn entry(&self) -> Result<Entry, VaultError> {
+        #[cfg(test)]
+        if let Some(entry) = contract::seam::entry_override() {
+            return entry;
+        }
         Entry::new(SERVICE_NAME, ACCOUNT_NAME).map_err(|_| VaultError::Unavailable)
     }
 }
@@ -124,6 +132,10 @@ fn load_or_create_entry(entry: &Entry) -> Result<EncryptionKey, VaultError> {
 }
 
 fn generate_key() -> Result<EncryptionKey, VaultError> {
+    #[cfg(test)]
+    if contract::seam::entropy_failure() {
+        return Err(VaultError::RandomUnavailable);
+    }
     let mut bytes = Box::new([0_u8; 32]);
     getrandom::fill(bytes.as_mut_slice()).map_err(|_| VaultError::RandomUnavailable)?;
     Ok(EncryptionKey::from_secret(SecretBox::new(bytes)))
