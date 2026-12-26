@@ -161,11 +161,17 @@ describe("real immutable input", () => {
     if (!first || !second) throw new Error("Expected two validated image records");
     const variants: unknown[] = [
       { ...actual, images: [first, first] },
+      { ...actual, images: [first, second, first] },
+      { ...actual, images: [{ ...first, bytes: 8 * 1024 ** 3 + 1 }, second] },
       { ...actual, images: [{ ...first, sha256: "invalid" }, second] },
       { ...actual, images: [{ ...first, bytes: 0 }, second] },
       { ...actual, images: [{ ...first, checksumUrl: second.checksumUrl }, second] },
       { ...actual, images: [{ ...first, extra: true }, second] },
     ];
+    expect(
+      parseGuestManifest({ ...actual, images: [{ ...first, bytes: 8 * 1024 ** 3 }, second] })
+        .images[0]?.bytes,
+    ).toBe(8 * 1024 ** 3);
     for (const variant of variants) expect(() => parseGuestManifest(variant)).toThrow(/.+/u);
   });
 });
@@ -211,23 +217,86 @@ describe("terminal release authority", () => {
       ]);
       await vi.advanceTimersByTimeAsync(120_000);
       const outcome = await pending;
-      expect(outcome.status).not.toBe(0);
-      expect(outcome.cleanupOk).toBe(false);
-      expect(outcome.ownership).toBe("retain");
+      // Model the caller consuming the disposition before any assertion can stop it.
       if (outcome.ownership === "release-authorized") {
         reservation = false;
         releases += 1;
       }
-      expect(reservation).toBe(true);
-      expect(releases).toBe(0);
+      const reservationAtReturn = reservation;
+      const releasesAtReturn = releases;
       const captured = { ...outcome };
       if (late === "resolve") resolveGate();
       else rejectGate(new Error("synthetic late rejection"));
       await vi.advanceTimersByTimeAsync(0);
+      expect(reservationAtReturn).toBe(true);
+      expect(releasesAtReturn).toBe(0);
+      expect(reservation).toBe(true);
+      expect(releases).toBe(0);
+      expect(captured.status).not.toBe(0);
+      expect(captured.cleanupOk).toBe(false);
+      expect(captured.ownership).toBe("retain");
       expect(outcome).toEqual(captured);
       expect(reservation).toBe(true);
       expect(releases).toBe(0);
     } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("shares one cleanup deadline across shutdown and preparation", async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("deadline", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    let entered: () => void = () => {};
+    let open: () => void = () => {};
+    const entry = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const p = ports();
+    const perform = p.perform.bind(p);
+    p.perform = async (operation, signal) => {
+      if (operation === "shutdown")
+        await new Promise<void>((resolve) => setTimeout(resolve, 70_000));
+      if (operation === "release-ownership") {
+        p.events.push(operation);
+        entered();
+        await gate;
+        return;
+      }
+      await perform(operation, signal);
+    };
+    try {
+      const pending = run(p);
+      // Observe an early failure while the synthetic shutdown clock advances.
+      void pending.catch(() => {});
+      await vi.advanceTimersByTimeAsync(70_000);
+      await Promise.race([
+        entry,
+        pending.then(() => {
+          throw new Error("Preparation was not entered");
+        }),
+      ]);
+      const bounded = Promise.race([
+        pending,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 50_001)),
+      ]);
+      await vi.advanceTimersByTimeAsync(50_001);
+      const outcome = await bounded;
+      open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outcome).not.toBeNull();
+      expect(outcome?.status).not.toBe(0);
+      expect(outcome?.cleanupOk).toBe(false);
+      expect(outcome?.ownership).toBe("retain");
+    } finally {
+      open();
       timeout.mockRestore();
       vi.useRealTimers();
     }
@@ -414,9 +483,16 @@ describe("terminal release authority", () => {
     const stale = await run(second);
     expect(stale.status).not.toBe(0);
     expect(second.events.filter((event) => event === "overlay")).toHaveLength(1);
+    const fresh = isolatedPorts("run-three");
+    fresh.nonce = "third-synthetic-nonce";
+    fresh.observations.report = { ...report(), nonce: fresh.nonce };
+    const freshOutcome = await run(fresh);
+    expect(freshOutcome.status).toBe(0);
+    expect(fresh.events.filter((event) => event === "overlay")).toHaveLength(1);
     expect(created).toEqual([
       { overlay: "run-one/overlay", seed: "run-one/seed" },
       { overlay: "run-two/overlay", seed: "run-two/seed" },
+      { overlay: "run-three/overlay", seed: "run-three/seed" },
     ]);
     expect(active.size).toBe(0);
     expect(storage.get("baseline")).toBe(baseline);
