@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ClosureExpectation, Descriptor, RootLock, StoredObject } from "./oci";
 import type { FirmwareProbe, LaunchExpectation } from "./firmware";
-import type { ReceiptExpectation } from "./receipts";
+import type { ReceiptExpectation, ScenarioBindings } from "./receipts";
 
 const encoder = new TextEncoder();
 const dockerIndex = "application/vnd.docker.distribution.manifest.list.v2+json";
@@ -899,6 +899,47 @@ export function syntheticScenario() {
     message: `synthetic ${phase}`,
   }));
   const recordBytes = records.map((record) => encoder.encode(JSON.stringify(record)).length);
+  const publication = [
+    "exclusive",
+    "write",
+    "sync",
+    "reread",
+    "non-overwriting-rename",
+    "directory-sync",
+    "final-readback",
+    "receipt",
+  ];
+  const receiptRecord = receipt.records.find((record) => record.type === "receipt");
+  if (!receiptRecord) throw new Error("synthetic receipt invariant");
+  const committed = {
+    run: expected.run,
+    target: expected.server,
+    caFingerprint: receipt.manifestAfter.kubernetes.certificateAuthoritySha256,
+    manifestDigest: syntheticDigest(encoder.encode(JSON.stringify(receipt.manifestAfter))),
+    receiptHash: receiptRecord.hash,
+    publicationDigest: syntheticDigest(encoder.encode(JSON.stringify(publication))),
+  };
+  const journal = encoder.encode(JSON.stringify({ records: receipt.records, committed }));
+  const bindings: ScenarioBindings = {
+    closureReceipt: {
+      run: closure.expected.run,
+      target: closure.expected.target,
+      ownerIncarnation: closure.expected.currentOwnerIncarnation,
+      phase: "consume",
+      snapshotId: closure.expected.snapshotId,
+      snapshotRun: closure.expected.snapshotRun,
+      snapshotOwnerIncarnation: closure.expected.snapshotOwnerIncarnation,
+    },
+    launchReceipt: {
+      run: launch.expected.run,
+      target: launch.expected.node,
+      ownerIncarnation: launch.expected.currentOwnerIncarnation,
+      phase: launch.expected.handoffPhase,
+      handoffRun: launch.expected.handoffRun,
+      handoffOwnerIncarnation: launch.expected.handoffOwnerIncarnation,
+    },
+    durableCommit: { ...committed, journalDigest: syntheticDigest(journal) },
+  };
   const trace = {
     receipt,
     closure,
@@ -914,8 +955,8 @@ export function syntheticScenario() {
     totalEvidenceBytes: recordBytes.reduce((sum, size) => sum + size, 0),
     streamBytes: [1000, 1000],
     supervisorStreams: [new Uint8Array(1000), new Uint8Array(1000)],
-    journalBytes: 4000,
-    journal: new Uint8Array(4000),
+    journalBytes: journal.length,
+    journal,
     records,
     talosVersion: "v1.14.9",
     talos: [
@@ -940,16 +981,7 @@ export function syntheticScenario() {
     outerReaped: true,
     outerCleanup: "complete",
     forcedDisposal: false,
-    publication: [
-      "exclusive",
-      "write",
-      "sync",
-      "reread",
-      "non-overwriting-rename",
-      "directory-sync",
-      "final-readback",
-      "receipt",
-    ],
+    publication,
   };
-  return { expected, trace };
+  return { expected, trace, bindings };
 }

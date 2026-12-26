@@ -235,6 +235,35 @@ export interface ScenarioExpectation extends ReceiptExpectation {
   expectedUid: string;
   evidencePhases: string[];
 }
+/** Independently supplied synthetic consume, handoff and durable-commit bindings. */
+export interface ScenarioBindings {
+  closureReceipt: {
+    run: string;
+    target: string;
+    ownerIncarnation: string;
+    phase: "consume";
+    snapshotId: string;
+    snapshotRun: string;
+    snapshotOwnerIncarnation: string;
+  };
+  launchReceipt: {
+    run: string;
+    target: string;
+    ownerIncarnation: string;
+    phase: "initial" | "successor";
+    handoffRun: string;
+    handoffOwnerIncarnation: string;
+  };
+  durableCommit: {
+    run: string;
+    target: string;
+    caFingerprint: string;
+    manifestDigest: string;
+    receiptHash: string;
+    publicationDigest: string;
+    journalDigest: string;
+  };
+}
 /** Synthetic evidence summary, including both independent cleanup results. */
 export type ScenarioDecision =
   | { kind: "pending" }
@@ -437,8 +466,15 @@ function podFault(pods: unknown): string | undefined {
   return undefined;
 }
 
-/** Validate an invented integrated trace against independently supplied pins. */
-export function verifyScenario(expected: ScenarioExpectation, trace: unknown): ScenarioDecision {
+/**
+ * Validate an invented integrated trace against independently supplied pins.
+ * The bindings argument is a schema scaffold and is not yet validated.
+ */
+export function verifyScenario(
+  expected: ScenarioExpectation,
+  trace: unknown,
+  _bindings: unknown,
+): ScenarioDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.server } as const;
   const fail = (phase: string, reason: string): ScenarioDecision => ({
     ...scope,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { verifyScenario } from "./receipts";
-import { hashSyntheticJournal, syntheticScenario } from "./synthetic";
+import { verifyReceipts, verifyScenario } from "./receipts";
+import { verifyClosure } from "./oci";
+import { checkLaunch } from "./firmware";
+import { hashSyntheticJournal, syntheticDigest, syntheticScenario } from "./synthetic";
 
 function updateEvidenceCounters(trace: ReturnType<typeof syntheticScenario>["trace"]): void {
   trace.recordBytes = trace.records.map(
@@ -9,10 +11,38 @@ function updateEvidenceCounters(trace: ReturnType<typeof syntheticScenario>["tra
   trace.totalEvidenceBytes = trace.recordBytes.reduce((sum, size) => sum + size, 0);
 }
 
+/** Keeps a deliberately changed synthetic receipt/publication internally coherent. */
+function synchronizeJournal(
+  fixture: ReturnType<typeof syntheticScenario>,
+  publicationChanged = false,
+): void {
+  const { trace, bindings } = fixture;
+  const commit = bindings.durableCommit;
+  const receipt = trace.receipt.records.find((record) => record.type === "receipt");
+  if (receipt) commit.receiptHash = receipt.hash;
+  if (publicationChanged)
+    commit.publicationDigest = syntheticDigest(
+      new TextEncoder().encode(JSON.stringify(trace.publication)),
+    );
+  const committed = {
+    run: commit.run,
+    target: commit.target,
+    caFingerprint: commit.caFingerprint,
+    manifestDigest: commit.manifestDigest,
+    receiptHash: commit.receiptHash,
+    publicationDigest: commit.publicationDigest,
+  };
+  trace.journal = new TextEncoder().encode(
+    JSON.stringify({ records: trace.receipt.records, committed }),
+  );
+  trace.journalBytes = trace.journal.length;
+  commit.journalDigest = syntheticDigest(trace.journal);
+}
+
 describe("D8 integrated synthetic outcome", () => {
   it("reports only synthetic success after complete evidence and both cleanup results", () => {
-    const { expected, trace } = syntheticScenario();
-    expect(verifyScenario(expected, trace)).toEqual({
+    const { expected, trace, bindings } = syntheticScenario();
+    expect(verifyScenario(expected, trace, bindings)).toEqual({
       kind: "complete",
       synthetic: true,
       run: expected.run,
@@ -275,6 +305,8 @@ describe("D8 integrated synthetic outcome", () => {
   it.each(faults)("marks %s incomplete", (_name, mutate) => {
     const fixture = syntheticScenario();
     mutate(fixture);
+    if (_name === "missing CA receipt") synchronizeJournal(fixture);
+    if (_name === "lost final receipt") synchronizeJournal(fixture, true);
     const { expected } = fixture;
     const overrides: Record<string, string> = {
       "mismatched run": "run-mismatch",
@@ -314,7 +346,7 @@ describe("D8 integrated synthetic outcome", () => {
                             : /cleanup|disposal|reaped/.test(_name)
                               ? "cleanup"
                               : "evidence";
-    expect(verifyScenario(fixture.expected, fixture.trace)).toMatchObject({
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
       run: expected.run,
@@ -327,10 +359,10 @@ describe("D8 integrated synthetic outcome", () => {
 });
 
 it("reports the first incomplete outcome with run and fixture server", () => {
-  const { expected, trace } = syntheticScenario();
+  const { expected, trace, bindings } = syntheticScenario();
   trace.run = "other";
   trace.publication.pop();
-  expect(verifyScenario(expected, trace)).toMatchObject({
+  expect(verifyScenario(expected, trace, bindings)).toMatchObject({
     kind: "incomplete",
     run: expected.run,
     target: expected.server,
@@ -344,11 +376,13 @@ describe("D8 publication barriers", () => {
   it.each([0, 1, 2, 3, 4, 5, 6, 7])(
     "cannot complete when publication step %i is absent",
     (index) => {
-      const { expected, trace } = syntheticScenario();
+      const fixture = syntheticScenario();
+      const { expected, trace, bindings } = fixture;
       const missing = trace.publication[index];
       if (!missing) throw new Error("synthetic publication invariant");
       trace.publication.splice(index, 1);
-      expect(verifyScenario(expected, trace)).toMatchObject({
+      synchronizeJournal(fixture, true);
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
         kind: "incomplete",
         run: expected.run,
         target: expected.server,
@@ -359,7 +393,8 @@ describe("D8 publication barriers", () => {
     },
   );
   it("does not report success when directory sync follows the final receipt", () => {
-    const { expected, trace } = syntheticScenario();
+    const fixture = syntheticScenario();
+    const { expected, trace, bindings } = fixture;
     trace.publication = [
       "exclusive",
       "write",
@@ -370,7 +405,8 @@ describe("D8 publication barriers", () => {
       "receipt",
       "directory-sync",
     ];
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    synchronizeJournal(fixture, true);
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       run: expected.run,
       target: expected.server,
@@ -383,14 +419,14 @@ describe("D8 publication barriers", () => {
 
 describe("D8 independently pinned integrated evidence", () => {
   it("rejects coordinated replacement of embedded and observed firmware pins", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     trace.launch.expected.codeSha256 = "f".repeat(64);
     const donor = trace.launch.observed.code[0];
     const code = trace.launch.observed.stores[0];
     if (!donor?.member || !code) throw new Error("synthetic firmware invariant");
     donor.member.sha256 = trace.launch.expected.codeSha256;
     code.sha256 = trace.launch.expected.codeSha256;
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       phase: "firmware",
       run: expected.run,
@@ -400,10 +436,10 @@ describe("D8 independently pinned integrated evidence", () => {
     });
   });
   it("rejects a replaced expected and observed watch UID", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     trace.expectedUid = "replacement";
     trace.resumedUid = "replacement";
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       phase: "watch",
       run: expected.run,
@@ -413,11 +449,11 @@ describe("D8 independently pinned integrated evidence", () => {
     });
   });
   it("counts actual serialized evidence bytes rather than supplied counters", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     const record = trace.records[0];
     if (!record) throw new Error("synthetic evidence invariant");
     record.message = "x".repeat(4097);
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       phase: "evidence",
       run: expected.run,
@@ -427,9 +463,9 @@ describe("D8 independently pinned integrated evidence", () => {
     });
   });
   it("counts actual events rather than the declared event count", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     trace.events = Array.from({ length: 1025 }, (_, index) => `event-${index}`);
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       phase: "evidence",
       run: expected.run,
@@ -441,9 +477,9 @@ describe("D8 independently pinned integrated evidence", () => {
 });
 
 it("counts the actual supervisor stream even when the counter understates it", () => {
-  const { expected, trace } = syntheticScenario();
+  const { expected, trace, bindings } = syntheticScenario();
   trace.supervisorStreams[0] = new Uint8Array(65537);
-  expect(verifyScenario(expected, trace)).toMatchObject({
+  expect(verifyScenario(expected, trace, bindings)).toMatchObject({
     kind: "incomplete",
     phase: "evidence",
     run: expected.run,
@@ -455,7 +491,7 @@ it("counts the actual supervisor stream even when the counter understates it", (
 
 describe("D8 actual serialized evidence limits", () => {
   it("rejects more than 64 KiB of real serialized records with consistent counters", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     for (const record of trace.records) record.message = "x".repeat(3700);
     trace.recordBytes = trace.records.map(
       (record) => new TextEncoder().encode(JSON.stringify(record)).length,
@@ -463,7 +499,7 @@ describe("D8 actual serialized evidence limits", () => {
     trace.totalEvidenceBytes = trace.recordBytes.reduce((sum, size) => sum + size, 0);
     expect(trace.recordBytes.every((size) => size <= 4096)).toBe(true);
     expect(trace.totalEvidenceBytes).toBeGreaterThan(65536);
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       phase: "evidence",
       run: expected.run,
@@ -473,9 +509,9 @@ describe("D8 actual serialized evidence limits", () => {
     });
   });
   it("rejects an oversized actual journal despite a small declared counter", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     trace.journal = new Uint8Array(262145);
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       phase: "evidence",
       run: expected.run,
@@ -485,7 +521,7 @@ describe("D8 actual serialized evidence limits", () => {
     });
   });
   it("rejects sensitive material inside an otherwise valid evidence field", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     const record = trace.records[0];
     if (!record) throw new Error("synthetic evidence invariant");
     record.message = "-----BEGIN PRIVATE KEY-----";
@@ -493,7 +529,7 @@ describe("D8 actual serialized evidence limits", () => {
       (item) => new TextEncoder().encode(JSON.stringify(item)).length,
     );
     trace.totalEvidenceBytes = trace.recordBytes.reduce((sum, size) => sum + size, 0);
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       phase: "evidence",
       run: expected.run,
@@ -506,7 +542,7 @@ describe("D8 actual serialized evidence limits", () => {
 
 describe("D8 independently bound embedded module expectations", () => {
   it("rejects coordinated replacement of closure reference metadata", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     const embedded = trace.closure.expected.roots[0];
     const observed = trace.closure.observed.roots[0];
     const query = trace.closure.expected.queries[0];
@@ -515,7 +551,7 @@ describe("D8 independently bound embedded module expectations", () => {
     observed.tag = "replacement";
     query.reference = "replacement";
     trace.closure.expected.expandedReferences[0] = `${embedded.repository}:replacement`;
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
       run: expected.run,
@@ -526,7 +562,7 @@ describe("D8 independently bound embedded module expectations", () => {
     });
   });
   it("rejects coordinated replacement of node launcher identity", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     const node = trace.nodes[0];
     if (!node) throw new Error("synthetic cp1 invariant");
     node.expected.launcher = "replacement";
@@ -534,7 +570,7 @@ describe("D8 independently bound embedded module expectations", () => {
     const rebind = node.trace.events[9];
     if (!rebind) throw new Error("synthetic rebind invariant");
     rebind.launcher = "replacement";
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
       run: expected.run,
@@ -545,7 +581,7 @@ describe("D8 independently bound embedded module expectations", () => {
     });
   });
   it("rejects coordinated replacement of socket harness identity", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     trace.socket.expected.harness = "replacement";
     trace.socket.trace.harness = "replacement";
     for (const collection of [
@@ -555,7 +591,7 @@ describe("D8 independently bound embedded module expectations", () => {
       trace.socket.trace.acknowledgementDetails,
     ])
       for (const socket of collection) socket.owner = "replacement";
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
       run: expected.run,
@@ -566,14 +602,14 @@ describe("D8 independently bound embedded module expectations", () => {
     });
   });
   it("rejects coordinated replacement of supervisor process identity", () => {
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     trace.supervisor.expected.process = "replacement";
     for (const index of [3, 10]) {
       const event = trace.supervisor.trace.events[index];
       if (!event) throw new Error("synthetic process invariant");
       event.process = "replacement";
     }
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
       run: expected.run,
@@ -585,11 +621,11 @@ describe("D8 independently bound embedded module expectations", () => {
   });
   it("propagates an independently supplied OCI blob-size refusal without reading blob bytes", async () => {
     const { syntheticDeclaredBlob } = await import("./synthetic");
-    const { expected, trace } = syntheticScenario();
+    const { expected, trace, bindings } = syntheticScenario();
     const closure = syntheticDeclaredBlob(512 * 1024 * 1024 + 1);
     expected.closure = structuredClone(closure.expected);
     trace.closure = { expected: structuredClone(closure.expected), observed: closure.observed };
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
       run: expected.run,
@@ -606,12 +642,12 @@ describe("D8 per-record evidence binding", () => {
   it.each(["source", "base", "lockHash", "manifestHash"] as const)(
     "rejects one mismatched record %s while counters remain exact",
     (field) => {
-      const { expected, trace } = syntheticScenario();
+      const { expected, trace, bindings } = syntheticScenario();
       const record = trace.records[0];
       if (!record) throw new Error("synthetic evidence invariant");
       record[field] = "f".repeat(record[field].length);
       updateEvidenceCounters(trace);
-      expect(verifyScenario(expected, trace)).toMatchObject({
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
         kind: "incomplete",
         synthetic: true,
         run: expected.run,
@@ -625,13 +661,13 @@ describe("D8 per-record evidence binding", () => {
   it.each(["missing", "duplicate"] as const)(
     "rejects a %s phase record with accurate counters",
     (fault) => {
-      const { expected, trace } = syntheticScenario();
+      const { expected, trace, bindings } = syntheticScenario();
       const record = trace.records[0];
       if (!record) throw new Error("synthetic evidence invariant");
       if (fault === "missing") trace.records.shift();
       else trace.records.push(structuredClone(record));
       updateEvidenceCounters(trace);
-      expect(verifyScenario(expected, trace)).toMatchObject({
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
         kind: "incomplete",
         synthetic: true,
         run: expected.run,
@@ -647,7 +683,8 @@ describe("D8 per-record evidence binding", () => {
 it.each([0, 1, 2, 3])(
   "refuses a durable receipt bound to a different post-reboot incarnation for node %i",
   (index) => {
-    const { expected, trace } = syntheticScenario();
+    const fixture = syntheticScenario();
+    const { expected, trace, bindings } = fixture;
     const node = trace.nodes[index];
     if (!node) throw new Error("synthetic node invariant");
     const replacementProof = `${node.expected.node}:boot-2-other`;
@@ -659,7 +696,8 @@ it.each([0, 1, 2, 3])(
       record.binding.nodeProofs[index] = replacementProof;
     }
     hashSyntheticJournal(trace.receipt.records);
-    expect(verifyScenario(expected, trace)).toMatchObject({
+    synchronizeJournal(fixture);
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
       run: expected.run,
@@ -670,3 +708,258 @@ it.each([0, 1, 2, 3])(
     });
   },
 );
+
+describe("D8 independently supplied ownership and durable commit", () => {
+  it("accepts separately supplied current receipts and a coherent committed journal", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    expect(bindings.closureReceipt.ownerIncarnation).toBe(expected.closure.currentOwnerIncarnation);
+    expect(bindings.launchReceipt.ownerIncarnation).toBe(expected.launch.currentOwnerIncarnation);
+    expect(bindings.durableCommit.caFingerprint).toBe(
+      trace.receipt.manifestAfter.kubernetes.certificateAuthoritySha256,
+    );
+    expect(bindings.durableCommit.journalDigest).toBe(syntheticDigest(trace.journal));
+    expect(verifyScenario(expected, trace, bindings)).toEqual({
+      kind: "complete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "complete",
+      innerCleanup: "orderly",
+      outerCleanup: "complete",
+    });
+  });
+  it("refuses an advanced closure owner without a new consume receipt", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const originalObserved = structuredClone(trace.closure.observed);
+    const receipt = structuredClone(bindings.closureReceipt);
+    expected.closure.currentOwnerIncarnation = "owner-b:2";
+    expected.closure.snapshotOwnerIncarnation = "owner-b:2";
+    trace.closure.expected.currentOwnerIncarnation = "owner-b:2";
+    trace.closure.expected.snapshotOwnerIncarnation = "owner-b:2";
+    expect(trace.closure.observed).toEqual(originalObserved);
+    expect(bindings.closureReceipt).toEqual(receipt);
+    expect(
+      verifyClosure(expected.closure, trace.closure.observed, bindings.closureReceipt),
+    ).toMatchObject({ kind: "refused", reason: "ownership-owner", served: [] });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "closure",
+      reason: "closure:ownership-owner",
+      success: false,
+    });
+  });
+  it("refuses an advanced launch owner without a new handoff receipt", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const originalObserved = structuredClone(trace.launch.observed);
+    const receipt = structuredClone(bindings.launchReceipt);
+    expected.launch.currentOwnerIncarnation = "owner-b:2";
+    expected.launch.handoffOwnerIncarnation = "owner-b:2";
+    trace.launch.expected.currentOwnerIncarnation = "owner-b:2";
+    trace.launch.expected.handoffOwnerIncarnation = "owner-b:2";
+    expect(trace.launch.observed).toEqual(originalObserved);
+    expect(bindings.launchReceipt).toEqual(receipt);
+    expect(
+      checkLaunch(expected.launch, trace.launch.observed, bindings.launchReceipt),
+    ).toMatchObject({ kind: "refused", reason: "ownership-owner", next: "stopped" });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "firmware",
+      reason: "firmware:ownership-owner",
+      success: false,
+    });
+  });
+  it.each(["closure", "launch"] as const)(
+    "refuses a missing separately supplied %s receipt",
+    (scope) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      const missing =
+        scope === "closure"
+          ? { ...bindings, closureReceipt: undefined }
+          : { ...bindings, launchReceipt: undefined };
+      expect(verifyScenario(expected, trace, missing)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: scope === "closure" ? "closure" : "firmware",
+        reason: scope === "closure" ? "closure:ownership-missing" : "firmware:ownership-missing",
+        success: false,
+      });
+    },
+  );
+  it("refuses a missing separately supplied durable commit", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const missing = { ...bindings, durableCommit: undefined };
+    expect(verifyScenario(expected, trace, missing)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "publication",
+      reason: "commit-missing",
+      success: false,
+    });
+  });
+  it("refuses an empty journal even when its byte count is also zero", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    expect(trace.receipt.records.length).toBeGreaterThan(0);
+    trace.journal = new Uint8Array();
+    trace.journalBytes = 0;
+    expect(verifyReceipts(expected, trace.receipt)).toMatchObject({
+      kind: "committed",
+      dispatch: true,
+    });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "evidence",
+      reason: "journal-content",
+      success: false,
+    });
+  });
+  it("refuses same-length journal mutation with an unchanged committed digest", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    trace.journal = trace.journal.slice();
+    const byte = trace.journal[0];
+    if (byte === undefined) throw new Error("synthetic journal invariant");
+    trace.journal[0] = byte ^ 1;
+    expect(trace.journal.length).toBe(trace.journalBytes);
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "evidence",
+      reason: "journal-content",
+      success: false,
+    });
+  });
+  it("refuses a substituted synthetic CA and matching candidate fingerprint against the original durable commit", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const originalRecords = structuredClone(trace.receipt.records);
+    const originalJournal = trace.journal.slice();
+    const originalCommit = structuredClone(bindings.durableCommit);
+    const replacement = new TextEncoder().encode("other-synthetic-kubernetes-ca");
+    trace.receipt.export.kubernetesCa = Buffer.from(replacement).toString("base64");
+    trace.receipt.manifestAfter.kubernetes.certificateAuthoritySha256 =
+      syntheticDigest(replacement).slice(7);
+    expect(trace.receipt.records).toEqual(originalRecords);
+    expect(trace.journal).toEqual(originalJournal);
+    expect(bindings.durableCommit).toEqual(originalCommit);
+    expect(verifyReceipts(expected, trace.receipt)).toMatchObject({
+      kind: "committed",
+      dispatch: true,
+    });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "receipt",
+      reason: "committed-ca-mismatch",
+      success: false,
+    });
+  });
+});
+
+describe("D8 durable journal commit binding", () => {
+  function rewriteJournal(
+    fixture: ReturnType<typeof syntheticScenario>,
+    records = fixture.trace.receipt.records,
+  ): void {
+    const commit = fixture.bindings.durableCommit;
+    const committed = {
+      run: commit.run,
+      target: commit.target,
+      caFingerprint: commit.caFingerprint,
+      manifestDigest: commit.manifestDigest,
+      receiptHash: commit.receiptHash,
+      publicationDigest: commit.publicationDigest,
+    };
+    fixture.trace.journal = new TextEncoder().encode(JSON.stringify({ records, committed }));
+    fixture.trace.journalBytes = fixture.trace.journal.length;
+    commit.journalDigest = syntheticDigest(fixture.trace.journal);
+  }
+  it("binds original records, CA, manifest and final publication to the supplied journal digest", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const commit = bindings.durableCommit;
+    const receipt = trace.receipt.records.find((record) => record.type === "receipt");
+    if (!receipt) throw new Error("synthetic receipt invariant");
+    expect(commit.receiptHash).toBe(receipt.hash);
+    expect(commit.caFingerprint).toBe(
+      trace.receipt.manifestAfter.kubernetes.certificateAuthoritySha256,
+    );
+    expect(commit.manifestDigest).toBe(
+      syntheticDigest(new TextEncoder().encode(JSON.stringify(trace.receipt.manifestAfter))),
+    );
+    expect(commit.publicationDigest).toBe(
+      syntheticDigest(new TextEncoder().encode(JSON.stringify(trace.publication))),
+    );
+    expect(commit.journalDigest).toBe(syntheticDigest(trace.journal));
+    const { journalDigest: _journalDigest, ...committed } = commit;
+    expect(JSON.parse(new TextDecoder().decode(trace.journal))).toEqual({
+      records: trace.receipt.records,
+      committed,
+    });
+    expect(trace.journal.length).toBeLessThanOrEqual(262144);
+    expect(verifyScenario(expected, trace, bindings)).toEqual({
+      kind: "complete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "complete",
+      innerCleanup: "orderly",
+      outerCleanup: "complete",
+    });
+  });
+  it("refuses a coherent journal whose records differ from the actual receipt chain", () => {
+    const fixture = syntheticScenario();
+    const records = structuredClone(fixture.trace.receipt.records);
+    const request = records.find((record) => record.type === "version");
+    if (!request) throw new Error("synthetic request invariant");
+    request.path = "/healthz";
+    hashSyntheticJournal(records);
+    rewriteJournal(fixture, records);
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.server,
+      phase: "evidence",
+      reason: "journal-records-mismatch",
+      success: false,
+    });
+  });
+  it.each(["manifestDigest", "receiptHash", "publicationDigest"] as const)(
+    "refuses a coherent journal and supplied commit with substituted %s",
+    (field) => {
+      const fixture = syntheticScenario();
+      fixture.bindings.durableCommit[field] = `sha256:${"f".repeat(64)}`;
+      rewriteJournal(fixture);
+      const reason =
+        field === "manifestDigest"
+          ? "committed-manifest-mismatch"
+          : field === "receiptHash"
+            ? "receipt-hash-mismatch"
+            : "publication-binding";
+      const phase = field === "publicationDigest" ? "publication" : "receipt";
+      expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: fixture.expected.run,
+        target: fixture.expected.server,
+        phase,
+        reason,
+        success: false,
+      });
+    },
+  );
+});
