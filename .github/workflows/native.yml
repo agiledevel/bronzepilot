@@ -1,4 +1,6 @@
 name: Native tests
+# A run on one system says so in its title; only a full run is release evidence.
+run-name: Native tests on ${{ inputs.system || 'all' }}
 
 on:
   workflow_call:
@@ -13,6 +15,12 @@ on:
         description: Branch, tag, or commit SHA to test; defaults to the selected ref
         required: false
         type: string
+      system:
+        description: One system to test while fixing a platform failure, or all of them
+        required: false
+        default: all
+        type: choice
+        options: [all, ubuntu-22.04, macos-15, macos-15-intel, windows-2022]
   schedule:
     # Weekly native scan so drift is detected without blocking pull requests.
     - cron: "23 3 * * 1"
@@ -23,7 +31,7 @@ permissions:
 # Calls for the same revision are serialised, not cancelled; evidence for a
 # release or an explicitly selected revision must finish.
 concurrency:
-  group: native-tests-${{ inputs.revision || github.sha }}
+  group: native-tests-${{ inputs.revision || github.sha }}-${{ inputs.system || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -36,7 +44,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, macos-15-intel, windows-2022]
+        os: >-
+          ${{ fromJSON(inputs.system && inputs.system != 'all'
+          && format('["{0}"]', inputs.system)
+          || '["ubuntu-22.04","macos-15","macos-15-intel","windows-2022"]') }}
     env:
       TALOS_PILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
       # A clean runner recompiles every first-party crate, so incremental state
