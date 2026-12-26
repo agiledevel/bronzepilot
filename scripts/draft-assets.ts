@@ -81,33 +81,50 @@ if (command === "select") {
     if (requiredEnvironment("RELEASE_SHA") !== revision) {
       throw new Error("RELEASE_SHA must match RELEASE_REVISION.");
     }
+    // Full validation first: it bounds the manifest read and matches every staged
+    // file. Only then does the independent checksum tool read the manifest.
     const paths = await verifyDraftForPublication(input);
-    const result = spawnSync(
-      "gh",
-      [
-        "release",
-        "create",
-        tag,
-        ...paths,
-        "--verify-tag",
-        "--target",
-        revision,
-        "--draft",
-        "--prerelease",
-        "--title",
-        `Bronzepilot ${tag} — preview`,
-        "--notes-file",
-        join(output, "CHANGELOG.md"),
-      ],
-      { stdio: "inherit" },
-    );
-    if (result.error !== undefined) {
-      throw new Error("The draft publisher could not be started.", { cause: result.error });
+    const checker = spawnSync("sha256sum", ["--check", "--quiet", "SHA256SUMS.txt"], {
+      cwd: output,
+      stdio: "inherit",
+    });
+    if (checker.error !== undefined) {
+      throw new Error("The independent checksum tool could not be started.", {
+        cause: checker.error,
+      });
     }
-    if (result.status !== 0) {
-      process.exitCode = result.status ?? 1;
+    if (checker.status !== 0) {
+      process.exitCode = checker.status ?? 1;
     } else {
-      console.info(`Created the draft prerelease for ${tag} with ${paths.length} verified files.`);
+      const result = spawnSync(
+        "gh",
+        [
+          "release",
+          "create",
+          tag,
+          ...paths,
+          "--verify-tag",
+          "--target",
+          revision,
+          "--draft",
+          "--prerelease",
+          "--title",
+          `Bronzepilot ${tag} — preview`,
+          "--notes-file",
+          join(output, "CHANGELOG.md"),
+        ],
+        { stdio: "inherit" },
+      );
+      if (result.error !== undefined) {
+        throw new Error("The draft publisher could not be started.", { cause: result.error });
+      }
+      if (result.status !== 0) {
+        process.exitCode = result.status ?? 1;
+      } else {
+        console.info(
+          `Created the draft prerelease for ${tag} with ${paths.length} verified files.`,
+        );
+      }
     }
   }
 } else {
