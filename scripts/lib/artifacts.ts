@@ -247,7 +247,8 @@ export function validateProvenanceFor(
     throw new Error("Provenance source version does not match the requested version.");
   }
   if (provenance.target !== expected.target) {
-    throw new Error(`Provenance target ${provenance.target} is not ${expected.target}.`);
+    // The recorded target is untrusted input; it is not echoed into the error.
+    throw new Error("Provenance target does not match the expected target.");
   }
 }
 
@@ -294,8 +295,9 @@ export function requireInstallerFormats(
  * Parses a `SHA256SUMS.txt` file.
  *
  * Duplicate entries, absolute paths and malformed digests fail: the release
- * draft concatenates these files and verifies them with `sha256sum --check`, so
- * an ambiguous line must never reach it.
+ * draft checks each listed target file against its provenance and the staged
+ * bytes, so an ambiguous line must never reach that check. The draft never
+ * concatenates these files.
  */
 export function parseChecksums(text: string, label: string): ChecksumEntry[] {
   const lines = text.split("\n").filter((line) => line.trim().length > 0);
