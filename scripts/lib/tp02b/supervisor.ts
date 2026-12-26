@@ -1,5 +1,5 @@
 import { isRecord } from "../validation.ts";
-import { boundedList, exactFields, natural } from "./trace-values.ts";
+import { boundedList, exactFields, identityLabel, natural } from "./trace-values.ts";
 import type { Fields } from "./trace-values.ts";
 
 /** Independent expected process and boot identities for the synthetic attempt. */
@@ -10,6 +10,12 @@ export interface SupervisorExpectation {
   process: string;
   handle: string;
 }
+type RecoveryOutcomes = {
+  innerDestroy: "skipped" | "completed" | "untrusted";
+  outerCleanup: "complete" | "retained";
+  outerReaped: boolean;
+};
+type RecoveryResult = { failure: Failure | undefined; forced: boolean; outcomes: RecoveryOutcomes };
 /** Simulated cleanup is distinct from observed real process exit and reaping. */
 export type SupervisorDecision =
   | { kind: "pending" }
@@ -21,6 +27,7 @@ export type SupervisorDecision =
       phase: "cleanup";
       cleanup: "complete";
       reservation: "released";
+      forcedDisposal?: true;
     }
   | {
       kind: "refused";
@@ -33,11 +40,7 @@ export type SupervisorDecision =
       failedApply?: { node: string; action: string };
       cleanup: "complete" | "retained";
       reservation: "released" | "retained";
-      recoveryOutcomes?: {
-        innerDestroy: "skipped" | "completed" | "untrusted";
-        outerCleanup: "complete" | "retained";
-        outerReaped: boolean;
-      };
+      recoveryOutcomes?: RecoveryOutcomes;
     };
 type Failure = { phase: string; reason: string; failedApply?: { node: string; action: string } };
 
@@ -243,58 +246,113 @@ function recoveryReason(
   return undefined;
 }
 
+function recoveryIdentity(evidence: unknown): string | undefined {
+  if (
+    !exactFields(evidence, [
+      "expectedProvider",
+      "providerState",
+      "expectedInterface",
+      "observedInterface",
+      "innerDestroy",
+    ]) ||
+    !identityLabel(evidence.expectedProvider) ||
+    !identityLabel(evidence.expectedInterface)
+  )
+    return "recovery-evidence";
+  if (evidence.providerState !== "present") return "provider-state-missing";
+  return evidence.observedInterface === evidence.expectedInterface
+    ? undefined
+    : "recycled-interface";
+}
+
 function recovery(
   expected: SupervisorExpectation,
   events: unknown[],
   start: number,
   time: number,
-): Failure | undefined {
+  evidence: unknown,
+): RecoveryResult {
+  const termIndex = events.findIndex((event) => isRecord(event) && event.type === "outer-term");
+  const killIndex = events.findIndex((event) => isRecord(event) && event.type === "outer-kill");
+  const result: RecoveryResult = {
+    failure: undefined,
+    forced: termIndex !== -1,
+    outcomes: { innerDestroy: "untrusted", outerCleanup: "retained", outerReaped: false },
+  };
+  const fail = (failure: Failure) => {
+    result.failure ??= failure;
+    return result;
+  };
   const order: (readonly [string, readonly string[], number])[] = [...cleanup];
-  if (events.some((event) => isRecord(event) && event.type === "outer-term"))
-    order.push(["outer-term", ["doneAt"], 15_000]);
-  if (events.some((event) => isRecord(event) && event.type === "outer-kill"))
-    order.push(["outer-kill", ["doneAt"], 15_000]);
+  if (termIndex !== -1) order.push(["outer-term", ["doneAt"], 15_000]);
+  if (killIndex !== -1) order.push(["outer-kill", ["doneAt"], 15_000]);
   order.push(...finalCleanup);
   let previous = time;
   for (const [offset, [type, fields, limit]] of order.entries()) {
     const event = events[start + offset];
-    if (event === undefined) return { phase: type, reason: `interrupted:${type}` };
+    if (event === undefined) return fail({ phase: type, reason: `interrupted:${type}` });
     if (type === "exit" && isRecord(event) && event.type === "shutdown-ack")
-      return { phase: "recovery", reason: "acknowledged-shutdown-without-exit" };
+      return fail({ phase: "recovery", reason: "acknowledged-shutdown-without-exit" });
+    if (type === "powerdown" && killIndex !== -1 && (termIndex === -1 || killIndex <= termIndex))
+      return fail({ phase: "recovery", reason: "escalation-order" });
     if (
       !exactFields(event, ["type", "at", ...fields]) ||
-      event.type !== type ||
+      (event.type !== type &&
+        !(type === "inner-destroy" && event.type === "inner-destroy-skipped")) ||
       !natural(event.at) ||
       event.at < previous
     )
-      return {
+      return fail({
         phase: "recovery",
         reason: type === "exit" || type === "reap" ? `no-${type}` : "recovery-order",
-      };
-    if (event.at > 4_500_000) return { phase: "cleanup", reason: "hard-deadline" };
+      });
+    if (event.at > 4_500_000) return fail({ phase: "cleanup", reason: "hard-deadline" });
+    if (type === "inner-destroy") {
+      const skipped = event.type === "inner-destroy-skipped";
+      const identity = evidence === undefined ? undefined : recoveryIdentity(evidence);
+      if (identity !== undefined) {
+        result.failure = { phase: "recovery", reason: identity };
+        if (skipped && isRecord(evidence) && evidence.innerDestroy === "skipped")
+          result.outcomes.innerDestroy = "skipped";
+      } else if (skipped || (isRecord(evidence) && evidence.innerDestroy !== "completed")) {
+        result.failure = { phase: "recovery", reason: "destroy-outcome" };
+      }
+    }
     const fault = recoveryReason(expected, type, event, event.at, limit);
-    if (fault !== undefined) return fault;
+    if (fault !== undefined) return fail(fault);
+    if (type === "inner-destroy" && result.failure === undefined)
+      result.outcomes.innerDestroy = "completed";
+    if (type === "reap") result.outcomes.outerReaped = true;
     previous = natural(event.doneAt) ? event.doneAt : event.at;
   }
-  return start + order.length === events.length
-    ? undefined
-    : { phase: "recovery", reason: "extra-event" };
+  if (start + order.length !== events.length)
+    return fail({ phase: "recovery", reason: "extra-event" });
+  result.outcomes.outerCleanup = "complete";
+  return result;
 }
 
-/** Reduce an invented chronological trace. Only a proved synthetic cleanup releases its reservation. */
+/**
+ * Reduce an invented chronological trace. Supplied recovery evidence gates inner destruction.
+ * Scenario qualification requires that evidence even though standalone trace checks can omit it.
+ */
 export function advanceSupervisor(
   expected: SupervisorExpectation,
   trace: unknown,
-  _recoveryEvidence?: unknown,
+  recoveryEvidence?: unknown,
 ): SupervisorDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.process } as const;
-  const refuse = (failure: Failure, cleaned = false): SupervisorDecision => ({
+  const refuse = (
+    failure: Failure,
+    cleaned = false,
+    recoveryOutcomes?: RecoveryOutcomes,
+  ): SupervisorDecision => ({
     ...scope,
     ...failure,
     kind: "refused",
     dispatch: false,
     cleanup: cleaned ? "complete" : "retained",
     reservation: cleaned ? "released" : "retained",
+    ...(recoveryOutcomes === undefined ? {} : { recoveryOutcomes }),
   });
   if (!exactFields(trace, ["loggingAvailable", "phases", "admission", "events"]))
     return refuse({ phase: "execution", reason: "unknown-envelope-field" });
@@ -338,14 +396,16 @@ export function advanceSupervisor(
     if (type === "continue") continued = previous;
   }
   first ??= executionFailure(trace.phases, continued, previous);
-  const recoveryFailure = recovery(expected, trace.events, launch.length, previous);
-  if (first !== undefined) return refuse(first, recoveryFailure === undefined);
-  if (recoveryFailure !== undefined) return refuse(recoveryFailure);
+  const recovered = recovery(expected, trace.events, launch.length, previous, recoveryEvidence);
+  const failure = first ?? recovered.failure;
+  if (failure !== undefined)
+    return refuse(failure, recovered.failure === undefined, recovered.outcomes);
   return {
     ...scope,
     kind: "complete",
     phase: "cleanup",
     cleanup: "complete",
     reservation: "released",
+    ...(recovered.forced ? { forcedDisposal: true } : {}),
   };
 }

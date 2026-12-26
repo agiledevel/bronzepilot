@@ -103,7 +103,7 @@ function heldMismatch(expected: NodeExpectation, held: unknown): string | undefi
   return Object.keys(held).length === 15 ? undefined : "hold-configuration";
 }
 
-type Clock = { monotonicMs: number; utcMs: number };
+type Clock = { monotonicMs: number; utcMs: number; l1Ms?: number };
 function clockResult(expected: NodeExpectation, event: Fields, previous: Clock): Clock | string {
   const { monotonicMs, utcMs, l1Ms, rtcMs, exchange } = event;
   if (
@@ -116,6 +116,7 @@ function clockResult(expected: NodeExpectation, event: Fields, previous: Clock):
   const projected = expected.utcAnchorMs + (monotonicMs - expected.monotonicAnchorMs);
   if (!natural(projected) || utcMs !== projected) return "clock-projection";
   if (!natural(l1Ms) || Math.abs(l1Ms - projected) > 60_000) return "clock-l1";
+  if (previous.l1Ms !== undefined && l1Ms < previous.l1Ms) return "backwards-l1-clock";
   if (!natural(rtcMs) || Math.abs(rtcMs - l1Ms) > 5_000) return "rtc-outside-tolerance";
   if (
     !natural(expected.certificateNotBeforeMs) ||
@@ -126,7 +127,7 @@ function clockResult(expected: NodeExpectation, event: Fields, previous: Clock):
   )
     return "certificate-validity";
   if (exchange !== true) return "no-time-exchange";
-  return { monotonicMs, utcMs };
+  return { monotonicMs, utcMs, l1Ms };
 }
 
 const steps = [
@@ -189,7 +190,7 @@ export function advanceNode(expected: NodeExpectation, trace: unknown): NodeDeci
   if (!boundedList(trace.events, 32)) return refuse("transition", "event-limit");
 
   let boot = expected.boot;
-  let clock = { monotonicMs: expected.monotonicAnchorMs, utcMs: expected.utcAnchorMs };
+  let clock: Clock = { monotonicMs: expected.monotonicAnchorMs, utcMs: expected.utcAnchorMs };
   for (const [index, [type, missing, fields]] of steps.entries()) {
     const event = trace.events[index];
     if (isRecord(event) && event.type === "content")

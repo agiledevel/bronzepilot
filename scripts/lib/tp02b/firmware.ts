@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../validation.ts";
+import { exactFields } from "./trace-values.ts";
 
 /** A synthetic probe records absence or a complete immutable package member. */
 export interface FirmwareProbe {
@@ -182,7 +183,18 @@ function bundleMismatch(
 
 type ProbeResult = { size: number } | { reason: string };
 
-function donor(probes: unknown, order: string[], kind: "code" | "vars", hash: string): ProbeResult {
+function donor(expected: LaunchExpectation, probes: unknown, kind: "code" | "vars"): ProbeResult {
+  const order = kind === "code" ? codePaths : varsPaths;
+  const { firmwareInventory } = expected;
+  const approvedPath =
+    kind === "code" ? firmwareInventory.approvedCodePath : firmwareInventory.approvedVarsPath;
+  const hash = kind === "code" ? expected.codeSha256 : expected.varsSha256;
+  const inventory = new Map(firmwareInventory[kind].map((probe) => [probe.path, probe.member]));
+  if (
+    inventory.size !== firmwareInventory[kind].length ||
+    [...inventory.keys()].some((path) => !order.includes(path))
+  )
+    return { reason: "probe-inventory" };
   if (!isList(probes)) return { reason: "probe-order" };
   if (probes.length > order.length) return { reason: "extra-probe" };
   if (probes.length < order.length)
@@ -216,9 +228,16 @@ function donor(probes: unknown, order: string[], kind: "code" | "vars", hash: st
     if (!positiveSize(member.size) || !isDigest(member.sha256))
       return { reason: "substituted-donor" };
     if (selected === undefined) {
+      if (
+        path !== approvedPath ||
+        (kind === "code" && !secureCode.some((name) => path.endsWith(`/${name}`)))
+      )
+        return { reason: `approved-${kind}` };
       if (member.sha256 !== hash) return { reason: "substituted-donor" };
+      if (member.size !== inventory.get(path)?.size) return { reason: "donor-size" };
       selected = member.size;
     }
+    if (!isDeepStrictEqual(member, inventory.get(path))) return { reason: "probe-inventory" };
   }
   return selected === undefined ? { reason: "missing-donor" } : { size: selected };
 }
@@ -314,6 +333,17 @@ function ownershipFailure(
   receipt: unknown,
 ): string | undefined {
   if (!isRecord(receipt)) return "ownership-missing";
+  if (
+    !exactFields(receipt, [
+      "run",
+      "target",
+      "ownerIncarnation",
+      "phase",
+      "handoffRun",
+      "handoffOwnerIncarnation",
+    ])
+  )
+    return "ownership-fields";
   if (receipt.run !== expected.run) return "ownership-run";
   if (receipt.target !== expected.node) return "ownership-target";
   if (receipt.ownerIncarnation !== expected.currentOwnerIncarnation) return "ownership-owner";
@@ -354,9 +384,9 @@ export function checkLaunch(
   if (!isRecord(observed)) return refuse("bundle", "unknown-envelope-field");
   const bundleFailure = bundleMismatch(expected, observed);
   if (bundleFailure !== undefined) return refuse("bundle", bundleFailure);
-  const code = donor(observed.code, codePaths, "code", expected.codeSha256);
+  const code = donor(expected, observed.code, "code");
   if ("reason" in code) return refuse("probe", code.reason);
-  const variables = donor(observed.vars, varsPaths, "vars", expected.varsSha256);
+  const variables = donor(expected, observed.vars, "vars");
   if ("reason" in variables) return refuse("probe", variables.reason);
   const handoffFailure = handoffMismatch(expected, observed, code.size, variables.size);
   const failure = handoffFailure ?? ownershipFailure(expected, observed, handoffReceipt);

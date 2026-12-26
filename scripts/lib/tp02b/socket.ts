@@ -150,11 +150,19 @@ export function advanceSocket(expected: SocketExpectation, trace: unknown): Sock
   if (trace.inspected.length === 0) return refuse("inspect", "empty-inspect-set");
   const inspected = new Map<string, SocketIdentity>();
   const tuples = new Set<string>();
+  const descriptors = new Set<string>();
+  const cookies = new Set<string>();
   for (const candidate of trace.inspected) {
     const socket = socketIdentity(expected, candidate);
     if (typeof socket === "string") return refuse("inspect", socket);
     if (inspected.has(socket.inode) || tuples.has(socket.local))
       return refuse("inspect", "duplicate-socket");
+    const descriptor = JSON.stringify([socket.process, socket.fd]);
+    const cookie = JSON.stringify(socket.cookie);
+    if (descriptors.has(descriptor)) return refuse("inspect", "duplicate-process-fd");
+    if (cookies.has(cookie)) return refuse("inspect", "duplicate-cookie");
+    descriptors.add(descriptor);
+    cookies.add(cookie);
     inspected.set(socket.inode, socket);
     tuples.add(socket.local);
   }

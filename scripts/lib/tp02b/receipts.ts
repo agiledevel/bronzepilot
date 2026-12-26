@@ -154,11 +154,14 @@ function manifestFault(
     : "extra-field-changed";
 }
 
-/** Check invented journal records and publication ordering without file access. */
+/**
+ * Check invented journal records and publication ordering without file access.
+ * The standalone record check accepts omitted write evidence. Scenario qualification requires it.
+ */
 export function verifyReceipts(
   expected: ReceiptExpectation,
   trace: unknown,
-  _writeEvidence?: unknown,
+  writeEvidence?: unknown,
 ): ReceiptDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.server } as const;
   const refuse = (phase: string, reason: string): ReceiptDecision => ({
@@ -224,6 +227,21 @@ export function verifyReceipts(
   if (ca.equals(talosCa)) return refuse("export", "same-ca");
   const manifest = manifestFault(expected, trace, ca);
   if (manifest !== undefined) return refuse("journal", manifest);
+  if (writeEvidence !== undefined) {
+    if (
+      !exactFields(writeEvidence, ["targetDirectory", "tempDirectory", "writeResult"]) ||
+      !identityLabel(writeEvidence.targetDirectory) ||
+      !identityLabel(writeEvidence.tempDirectory)
+    )
+      return refuse("journal", "write-evidence");
+    if (writeEvidence.tempDirectory !== writeEvidence.targetDirectory)
+      return refuse("journal", "temporary-directory-mismatch");
+    if (writeEvidence.writeResult !== "ok")
+      return refuse(
+        "journal",
+        writeEvidence.writeResult === "disk-full" ? "write-disk-full" : "write-failed",
+      );
+  }
   const publication = publicationFault(expected, trace.records);
   if (publication !== undefined) return refuse(publication.phase, publication.reason);
   return { ...scope, kind: "committed", phase: "dispatch", dispatch: true };
@@ -276,6 +294,11 @@ export interface ScenarioBindings {
     journalDigest: string;
   };
 }
+type CleanupOutcomes = {
+  inner: "orderly" | "failed" | "ambiguous";
+  outer: "complete" | "failed";
+  outerReaped: boolean;
+};
 /** Synthetic evidence summary, including both independent cleanup results. */
 export type ScenarioDecision =
   | { kind: "pending" }
@@ -296,11 +319,7 @@ export type ScenarioDecision =
       reason: string;
       success: false;
       phase: string;
-      cleanupOutcomes?: {
-        inner: "orderly" | "failed" | "ambiguous";
-        outer: "complete" | "failed";
-        outerReaped: boolean;
-      };
+      cleanupOutcomes?: CleanupOutcomes;
     };
 const scenarioFields = [
   "receipt",
@@ -549,19 +568,34 @@ export function verifyScenario(
   bindings: unknown,
 ): ScenarioDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.server } as const;
-  const fail = (phase: string, reason: string): ScenarioDecision => ({
+  const fail = (
+    phase: string,
+    reason: string,
+    cleanupOutcomes?: CleanupOutcomes,
+  ): ScenarioDecision => ({
     ...scope,
     kind: "incomplete",
     phase,
     reason,
     success: false,
+    ...(cleanupOutcomes === undefined ? {} : { cleanupOutcomes }),
   });
   if (!exactFields(trace, scenarioFields)) return fail("evidence", "unknown-envelope-field");
   if (trace.run !== expected.run) return fail("identity", "run-mismatch");
 
   const evidence = evidenceFault(expected, trace);
   if (evidence !== undefined) return fail("evidence", evidence);
-  const inputs: Fields = isRecord(bindings) ? bindings : {};
+  if (
+    !exactFields(bindings, [
+      "closureReceipt",
+      "launchReceipt",
+      "durableCommit",
+      "recoveryEvidence",
+      "writeEvidence",
+    ])
+  )
+    return fail("evidence", "bindings-fields");
+  const inputs = bindings;
   const closure = expected.closure;
   if (
     !exactFields(trace.closure, ["expected", "observed"]) ||
@@ -600,7 +634,7 @@ export function verifyScenario(
   if (!Array.isArray(proofs)) return fail(proofs.phase, proofs.reason);
   if (!isDeepStrictEqual(proofs, expected.nodeProofs))
     return fail("proof", "node-proof-boot-mismatch");
-  const receipt = verifyReceipts(expected, trace.receipt);
+  const receipt = verifyReceipts(expected, trace.receipt, inputs.writeEvidence ?? null);
   if (receipt.kind !== "committed")
     return fail(
       "receipt",
@@ -632,7 +666,12 @@ export function verifyScenario(
     expected.supervisor.run !== expected.run
   )
     return fail("supervisor", "supervisor-expectation");
-  const supervisor = advanceSupervisor(expected.supervisor, trace.supervisor.trace);
+  const supervisor = advanceSupervisor(
+    expected.supervisor,
+    trace.supervisor.trace,
+    inputs.recoveryEvidence ?? null,
+  );
+  const recovery = supervisor.kind === "refused" ? supervisor.recoveryOutcomes : undefined;
   if (supervisor.kind !== "complete")
     return fail(
       "supervisor",
@@ -641,6 +680,13 @@ export function verifyScenario(
         : supervisor.reason === "ownership-ambiguous"
           ? "ambiguous-process-ownership"
           : `supervisor:${supervisor.reason}`,
+      recovery === undefined
+        ? undefined
+        : {
+            inner: recovery.innerDestroy === "completed" ? "orderly" : "ambiguous",
+            outer: recovery.outerCleanup === "complete" ? "complete" : "failed",
+            outerReaped: recovery.outerReaped,
+          },
     );
 
   if (trace.talosVersion !== "v1.14.9") return fail("talos", "wrong-talos-version");
@@ -652,11 +698,18 @@ export function verifyScenario(
   if (trace.expectedUid !== expected.expectedUid || trace.resumedUid !== expected.expectedUid)
     return fail("watch", "watch-identity");
   if (trace.uidGuardedAbsence !== true) return fail("kubernetes", "missing-uid-guarded-absence");
-  if (trace.forcedDisposal !== false) return fail("cleanup", "forced-disposal");
-  if (trace.innerCleanup !== "orderly") return fail("cleanup", "inner-cleanup-failed");
-  if (trace.outerContained !== true || trace.outerExited !== true || trace.outerReaped !== true)
-    return fail("cleanup", "outer-not-reaped");
-  if (trace.outerCleanup !== "complete") return fail("cleanup", "outer-cleanup-failed");
+  const outerReaped = trace.outerExited === true && trace.outerReaped === true;
+  const exitProved = trace.outerContained === true && outerReaped;
+  const outcomes: CleanupOutcomes = {
+    inner: trace.innerCleanup === "orderly" ? "orderly" : "failed",
+    outer: exitProved && trace.outerCleanup === "complete" ? "complete" : "failed",
+    outerReaped,
+  };
+  if (trace.forcedDisposal !== false || supervisor.forcedDisposal)
+    return fail("cleanup", "forced-disposal", outcomes);
+  if (outcomes.inner === "failed") return fail("cleanup", "inner-cleanup-failed", outcomes);
+  if (!exitProved) return fail("cleanup", "outer-not-reaped", outcomes);
+  if (outcomes.outer === "failed") return fail("cleanup", "outer-cleanup-failed", outcomes);
   const publication = trace.publication;
   if (!boundedList(publication, finalOrder.length)) return fail("publication", "publication-order");
   const missing = finalOrder.find((step) => !publication.includes(step));

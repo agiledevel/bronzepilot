@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../validation.ts";
+import { exactFields } from "./trace-values.ts";
 
 /** A descriptor edge retains media type even when its bytes are shared. */
 export interface Descriptor {
@@ -373,6 +374,18 @@ function queryClosure(
 
 function ownershipFailure(expected: ClosureExpectation, receipt: unknown): string | undefined {
   if (!isRecord(receipt)) return "ownership-missing";
+  if (
+    !exactFields(receipt, [
+      "run",
+      "target",
+      "ownerIncarnation",
+      "phase",
+      "snapshotId",
+      "snapshotRun",
+      "snapshotOwnerIncarnation",
+    ])
+  )
+    return "ownership-fields";
   if (receipt.run !== expected.run) return "ownership-run";
   if (receipt.target !== expected.target) return "ownership-target";
   if (receipt.ownerIncarnation !== expected.currentOwnerIncarnation) return "ownership-owner";
