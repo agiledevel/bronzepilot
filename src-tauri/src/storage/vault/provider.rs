@@ -91,10 +91,7 @@ fn identity_for<'a>(platform: Platform, service: &'a str, account: &'a str) -> I
 /// Dispatches a Linux create request followed by an exact identity lookup.
 /// The lookup transport reports matching item IDs, including locked matches,
 /// without choosing a winner or reading a secret.
-#[allow(
-    dead_code,
-    reason = "TP14 locks confirmation before connecting the native creation path"
-)]
+#[cfg(any(target_os = "linux", test))]
 pub(super) fn create_linux_with<ItemId: Eq>(
     service: &str,
     account: &str,
@@ -103,10 +100,12 @@ pub(super) fn create_linux_with<ItemId: Eq>(
     recheck_identity: impl FnOnce(&Identity<'_>) -> Result<Vec<ItemId>, VaultError>,
 ) -> Result<(), VaultError> {
     let identity = identity_for(Platform::Linux, service, account);
-    let _created = create_item(&identity, encoded_key, false)?;
-    let _observed = recheck_identity(&identity)?;
-    // TP14 connects the native transport after locking how these IDs confirm creation.
-    Err(VaultError::Unavailable)
+    let created = create_item(&identity, encoded_key, false)?;
+    let observed = recheck_identity(&identity)?;
+    match observed.as_slice() {
+        [selected] if *selected == created => Ok(()),
+        _ => Err(VaultError::Unavailable),
+    }
 }
 
 fn find_linux<S: Store>(

@@ -99,14 +99,26 @@ same system D-Bus and Rust crypto path. It exposes the actual collection path
 and collection-scoped search that the split store keeps private. The adapter
 checks the exact parent of each returned item and unlocks only the selected
 item. A missing alias, ambiguous result, or incomplete lookup fails closed.
-The split store builds a creation specifier only after both searches succeed
-without a match. The owner approved this direct pin and rejected replacement
-key creation while ciphertext exists. The database enforces that check under
-the immediate transaction shared by persistent import and retry.
+The split store provides readback after an initial miss. Before creation, the
+D-Bus adapter checks the current alias and repeats the exact and legacy
+searches. It creates with replacement disabled, then checks the alias again
+and requires exactly one exact match whose object path is the returned path.
+A failed confirmation can leave the created item present. Retry starts again
+with lookup. The D-Bus service has no transaction combining these calls, so
+the checks cannot guarantee uniqueness or prevent later changes by another
+client.
+
+With existing ciphertext, persistent import and retry load the vault key
+read-only and authenticate one stored envelope inside the immediate database
+transaction. The authentication read uses the stored profile, reference,
+and value kind. A wrong or missing key or a corrupt selected envelope blocks
+persistence. The caller can still choose session-only storage. Previously
+retained session values stay in memory if a retry fails.
 
 Synthetic checks cover platform identity, lookup order, the alias transport,
 ambiguity, and failed retry with existing ciphertext. Native restart, upgrade,
 and failure qualification remain open on all three platforms.
 
 - [Owner decision](https://github.com/agiledevel/bronzepilot/issues/23#issuecomment-8101657045)
+- [Non-replacing creation and existing-record authentication approval](https://github.com/agiledevel/bronzepilot/issues/23#issuecomment-8103096825)
 - [Secret Service object paths and collection search](https://specifications.freedesktop.org/secret-service/latest-single/)
