@@ -142,6 +142,16 @@ function refreshManifest(staging: string, extra?: string): void {
   );
 }
 
+/** Records the independent checker invocation; optionally fails before the fake publisher. */
+function installChecksumProbe(fail: boolean): void {
+  const path = join(root, "bin", "sha256sum");
+  writeFileSync(
+    path,
+    `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > "$RUNNER_TEMP/check-observation"\nif [ -f "$RUNNER_TEMP/calls.jsonl" ]; then exit 91; fi\n${fail ? "exit 17" : 'exec /usr/bin/sha256sum "$@"'}\n`,
+  );
+  chmodSync(path, 0o755);
+}
+
 function calls(): string[][] {
   const path = join(root, "calls.jsonl");
   if (!existsSync(path)) return [];
@@ -363,6 +373,88 @@ describe("release workflow boundaries", () => {
     const notes = args[args.indexOf("--notes-file") + 1];
     if (notes === undefined) throw new Error("Missing notes argument.");
     expect(readFileSync(resolve(root, notes), "utf8")).toBe("Preview scope\nSynthetic notes\n");
+  });
+
+  it("checks that the synthetic checksum probe records its directory and propagates failure", () => {
+    const directory = join(root, "checksum-control");
+    mkdirSync(directory);
+    const bytes = "synthetic checksum control\n";
+    writeFileSync(join(directory, "sample.txt"), bytes);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(directory, "SHA256SUMS.txt"), `${sha256}  sample.txt\n`);
+    const invoke = () =>
+      spawnSync(join(root, "bin", "sha256sum"), ["--check", "SHA256SUMS.txt"], {
+        cwd: directory,
+        encoding: "utf8",
+        timeout: 10_000,
+        maxBuffer: 65_536,
+        env: { RUNNER_TEMP: root, PATH: process.env.PATH ?? "" },
+      });
+    installChecksumProbe(false);
+    const valid = invoke();
+    expect(valid.error).toBeUndefined();
+    expect(valid.status).toBe(0);
+    expect(readFileSync(join(root, "check-observation"), "utf8").split("\n")).toEqual([
+      directory,
+      "--check",
+      "SHA256SUMS.txt",
+      "",
+    ]);
+    installChecksumProbe(true);
+    const rejected = invoke();
+    expect(rejected.error).toBeUndefined();
+    expect(rejected.status).toBe(17);
+    expect(calls()).toEqual([]);
+  });
+
+  it("runs the independent checksum check in staging before the fake publisher", () => {
+    let staging = "";
+    const result = runAtWriteBoundary((files) => {
+      staging = files.staging;
+      installChecksumProbe(false);
+    });
+    const observation = join(root, "check-observation");
+    expect(existsSync(observation)).toBe(true);
+    const lines = readFileSync(observation, "utf8").trimEnd().split("\n");
+    expect(lines[0]).toBe(staging);
+    expect(lines).toContain("SHA256SUMS.txt");
+    expect(lines.some((arg) => arg === "--check" || arg === "-c")).toBe(true);
+    expect(result.status).toBe(0);
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("stops before the fake publisher when the independent checker fails", () => {
+    const valid = runAtWriteBoundary(() => {});
+    expect(valid.status).toBe(0);
+    expect(calls()).toHaveLength(1);
+    fixture();
+    const result = runAtWriteBoundary(() => installChecksumProbe(true));
+    expect({
+      checker: existsSync(join(root, "check-observation")),
+      publishers: calls().length,
+      failed: result.status !== 0,
+    }).toEqual({ checker: true, publishers: 0, failed: true });
+  });
+
+  it("reports malformed downloaded provenance without disclosing its bytes or nested cause", () => {
+    const valid = runAtWriteBoundary(() => {});
+    expect(valid.status).toBe(0);
+    expect(calls()).toHaveLength(1);
+    fixture();
+    const marker = "SYNTHETIC_PROVENANCE_MARKER_7f0";
+    const target = "x86_64-pc-windows-msvc";
+    const result = runAtWriteBoundary(() => {
+      writeFileSync(
+        join(root, "release-assets", `release-${target}`, `${target}-provenance.json`),
+        marker,
+      );
+    });
+    expect(result.status).not.toBe(0);
+    expect(calls()).toEqual([]);
+    expect(result.output).not.toContain(marker);
+    expect(result.output).toContain(target);
+    expect(result.output).toMatch(/invalid|malformed/iu);
+    expect(result.output).toMatch(/json/iu);
   });
 
   it.each([

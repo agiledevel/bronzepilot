@@ -203,11 +203,58 @@ describe("reviewed draft targets", () => {
       await expect(assembleDraftAssets(input(file))).rejects.toThrow(/.+/u);
       expect(existsSync(join(root, "staging"))).toBe(false);
     }
+    select(`${targets[0]}\n`);
     await expect(readDraftTargets(valid, "0.2.0")).rejects.toThrow(/.+/u);
     rmSync(valid);
     await expect(readDraftTargets(valid, version)).rejects.toThrow(/.+/u);
+    writeFileSync(join(root, "notes.md"), `${targets[0]}\n`);
     symlinkSync(join(root, "notes.md"), valid);
     await expect(readDraftTargets(valid, version)).rejects.toThrow(/.+/u);
+  });
+
+  it.each([
+    { label: "empty", text: "", error: /declared targets/iu },
+    { label: "blank line", text: `${targets[0]}\n\n`, error: /declared targets/iu },
+    { label: "duplicate", text: `${targets[0]}\n${targets[0]}\n`, error: /repeat/iu },
+    { label: "leading space", text: ` ${targets[0]}\n`, error: /declared targets/iu },
+    { label: "trailing space", text: `${targets[0]} \n`, error: /declared targets/iu },
+    { label: "tab", text: `${targets[0]}\t\n`, error: /declared targets/iu },
+    { label: "carriage return", text: `${targets[0]}\r\n`, error: /declared targets/iu },
+    { label: "non-ASCII", text: "é\n", error: /declared targets/iu },
+    { label: "mixed case", text: targets[0].toUpperCase(), error: /declared targets/iu },
+    { label: "wildcard", text: "*\n", error: /declared targets/iu },
+    { label: "path", text: "../escape\n", error: /declared targets/iu },
+    { label: "unknown target", text: "unknown\n", error: /declared targets/iu },
+    { label: "512-byte invalid syntax", text: "x".repeat(512), error: /declared targets/iu },
+    { label: "513-byte size limit", text: "x".repeat(513), error: /larger.*512/iu },
+  ])("rejects $label with a valid regular-file control", async ({ text, error }) => {
+    const path = select(`${targets[0]}\n`);
+    await expect(readDraftTargets(path, version)).resolves.toEqual([targets[0]]);
+    select(text);
+    await expect(readDraftTargets(path, version)).rejects.toThrow(error);
+  });
+
+  it("rejects a wrong-version filename while identical valid bytes pass for their version", async () => {
+    const path = select(`${targets[0]}\n`);
+    await expect(readDraftTargets(path, version)).resolves.toEqual([targets[0]]);
+    await expect(readDraftTargets(path, "0.2.0")).rejects.toThrow(/0\.2\.0\.txt/u);
+  });
+
+  it("rejects a symlink even when its target has the same valid bytes as the regular control", async () => {
+    const path = select(`${targets[0]}\n`);
+    await expect(readDraftTargets(path, version)).resolves.toEqual([targets[0]]);
+    const target = join(root, "valid-selection.txt");
+    writeFileSync(target, `${targets[0]}\n`);
+    rmSync(path);
+    symlinkSync(target, path);
+    await expect(readDraftTargets(path, version)).rejects.toThrow(/regular file/iu);
+  });
+
+  it("rejects a missing selection after a matching regular-file control", async () => {
+    const path = select(`${targets[0]}\n`);
+    await expect(readDraftTargets(path, version)).resolves.toEqual([targets[0]]);
+    rmSync(path);
+    await expect(readDraftTargets(path, version)).rejects.toThrow(/missing|unreadable/iu);
   });
 });
 
