@@ -131,7 +131,7 @@ impl HelperService {
                 on_event: Box::new(on_event),
                 cancellation,
                 reply,
-                _admission: admission,
+                admission,
             })
             .await
             .map_err(|_| talos_probe_error(SupervisorError::ChildExited))?;

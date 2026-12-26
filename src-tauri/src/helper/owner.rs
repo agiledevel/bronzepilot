@@ -50,7 +50,7 @@ pub(super) struct ProbeCall {
     pub on_event: ProbeEvents,
     pub cancellation: watch::Receiver<bool>,
     pub reply: oneshot::Sender<Result<(), ApplicationErrorDto>>,
-    pub _admission: ProbeAdmission,
+    pub admission: ProbeAdmission,
 }
 
 pub(super) struct Owner {
@@ -156,6 +156,9 @@ async fn probe(
     )
     .await;
     let retire = result.is_err();
+    // The probe exchange has settled. Let a follow-up register cancellation
+    // while the owner drains any status reply before dispatching it.
+    drop(call.admission);
     let _ = call.reply.send(result.map_err(talos_probe_error));
     if control.has_status()
         && let Some(supervisor) = child.as_mut()

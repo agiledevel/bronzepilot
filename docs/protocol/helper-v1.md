@@ -181,7 +181,7 @@ the probe. The owner skips the credential write when it sees cancellation
 before dispatch.
 A dropped status caller's dispatched response is still drained.
 Dropping the probe caller requests cancellation and the slot stays occupied
-through cleanup.
+through probe cleanup.
 
 The owner serializes complete writes and retains partial headers and bodies
 across control requests. It validates response IDs, kinds, protocol major,
@@ -189,10 +189,12 @@ build identity and required status capability. Status frames consume no probe
 sequence. Status write and response share one five-second deadline. Probe
 startup and the two cancel outcomes keep their own deadlines. A status already
 in flight can finish during cancellation. New status admissions wait for the
-cancel exchange to settle. The probe returns its validated outcome as soon as
-it has its terminal and any required cancel reply. The owner drains pending
-status under its original deadline before dispatching more work, so a status
-failure cannot replace the completed probe outcome.
+cancel exchange to settle. Once the probe has its terminal and any required
+cancel reply, the owner releases probe admission before returning the outcome.
+A follow-up can register session cancellation and wait in the single probe
+slot during the earlier status drain. The owner drains pending status under its
+original deadline before dispatching more work, so a status failure cannot
+replace the completed probe outcome.
 
 Pipe, correlation and deadline faults retire the helper, fail affected
 pending exchanges, and allow a later explicit read to start a fresh process.
