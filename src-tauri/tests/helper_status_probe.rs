@@ -95,9 +95,18 @@ fn assert_prepared_watcher(
     path: &Path,
 ) {
     use std::os::unix::fs::MetadataExt;
-    assert_eq!(path.parent(), Some(peer.dir.path()));
-    assert_ne!(path, watcher);
-    assert_ne!(path, peer.executable);
+    assert!(
+        path.parent() == Some(peer.dir.path()),
+        "recovery executable must remain in the fixture"
+    );
+    assert!(
+        path != watcher,
+        "recovery executable must differ from the watcher"
+    );
+    assert!(
+        path != peer.executable,
+        "recovery executable must differ from the peer"
+    );
     let metadata = std::fs::metadata(path).unwrap_or_else(|e| panic!("prepared watcher: {e}"));
     assert!(metadata.is_file());
     for original in [watcher, peer.executable.as_path()] {
@@ -107,7 +116,10 @@ fn assert_prepared_watcher(
     }
     let mut expected = baseline.clone();
     assert!(expected.insert(path.to_owned()));
-    assert_eq!(fixture_entries(peer.dir.path()), expected);
+    assert!(
+        fixture_entries(peer.dir.path()) == expected,
+        "fixture must contain exactly one recovery executable"
+    );
 }
 
 const OVERLAP: Duration = Duration::from_secs(3);
@@ -963,31 +975,111 @@ async fn cancel_deadline_reaps_helper_while_descendant_keeps_stderr_open() {
 
 #[tokio::test]
 async fn descendant_control_waits_for_real_exit_and_removes_executable() {
+    descendant_control(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn descendant_control_recovers_when_original_watcher_is_busy() {
+    descendant_control(true).await;
+}
+
+async fn descendant_control(hold_writer: bool) {
     let peer = Peer::build();
     let watcher = peer
         .dir
         .path()
         .join(format!("watcher{}", std::env::consts::EXE_SUFFIX));
+    let writer = hold_writer.then(|| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&watcher)
+            .unwrap_or_else(|e| panic!("hold watcher writer: {e}"))
+    });
     let initial_entries = fixture_entries(peer.dir.path());
     let preparations = std::cell::Cell::new(0);
+    let attempts_observed = std::cell::Cell::new(0);
+    let initial_busy = std::cell::Cell::new(false);
     let mut paths = Vec::new();
     let mut spawn = |path: &Path| {
         assert!(peer.dir.path().join("watcher-started").exists());
-        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        if attempts_observed.get() == 0 {
+            assert!(path == watcher, "first spawn must use the original watcher");
+            assert_eq!(preparations.get(), 0);
+            assert!(
+                fixture_entries(peer.dir.path()) == initial_entries,
+                "unexpected fixture entries at initial spawn"
+            );
+        } else {
+            assert_eq!(attempts_observed.get(), 1);
+            assert!(
+                initial_busy.get(),
+                "recovery requires an actual busy result"
+            );
+            assert_eq!(preparations.get(), 1);
+            #[cfg(target_os = "linux")]
+            assert_prepared_watcher(&peer, &watcher, &initial_entries, path);
+            #[cfg(not(target_os = "linux"))]
+            panic!("recovery spawn is only supported on Linux");
+        }
         paths.push(path.to_owned());
-        spawn_owned_watcher(path)
+        let result = spawn_owned_watcher(path);
+        if attempts_observed.get() == 0 {
+            initial_busy.set(result.as_ref().err().is_some_and(|e| {
+                e.kind() == std::io::ErrorKind::ExecutableFileBusy && e.raw_os_error() == Some(26)
+            }));
+        }
+        attempts_observed.set(attempts_observed.get() + 1);
+        result
     };
     let mut before_copy = || {
+        assert_eq!(attempts_observed.get(), 1);
+        assert!(
+            initial_busy.get(),
+            "preparation requires an actual busy result"
+        );
+        assert_eq!(preparations.get(), 0);
+        assert!(
+            fixture_entries(peer.dir.path()) == initial_entries,
+            "fixture changed before recovery preparation"
+        );
         preparations.set(preparations.get() + 1);
         Ok(())
     };
     let launch = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
         .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e:?}"));
-    assert_eq!(preparations.get(), 0);
-    assert_eq!(paths, vec![watcher.clone()]);
-    assert_eq!(launch.attempts, 1);
-    assert!(!launch.initial_busy);
-    assert_eq!(launch.executable, watcher);
+    if hold_writer {
+        assert!(
+            initial_busy.get(),
+            "held writer must cause an actual busy result"
+        );
+    }
+    if initial_busy.get() {
+        assert_eq!(preparations.get(), 1);
+        assert_eq!(paths.len(), 2);
+        assert!(
+            paths[0] == watcher,
+            "first spawn must use the original watcher"
+        );
+        assert!(
+            paths[1] == launch.executable,
+            "second spawn must use the recovery executable"
+        );
+        assert_eq!(launch.attempts, 2);
+        assert!(launch.initial_busy);
+    } else {
+        assert_eq!(preparations.get(), 0);
+        assert!(
+            paths == vec![watcher.clone()],
+            "uncontended launch must spawn only the original watcher"
+        );
+        assert_eq!(launch.attempts, 1);
+        assert!(!launch.initial_busy);
+        assert!(
+            launch.executable == watcher,
+            "uncontended launch must use the original watcher"
+        );
+    }
     assert!(peer.dir.path().join("watcher-started").exists());
     let mut child = launch.child;
     peer.marker("descendant-ready").await;
@@ -1005,6 +1097,7 @@ async fn descendant_control_waits_for_real_exit_and_removes_executable() {
         .unwrap_or_else(|e| panic!("wait for descendant: {e}"));
     assert!(result.success());
     peer.marker("descendant-exit").await;
+    drop(writer);
     std::fs::remove_file(&peer.executable)
         .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
     assert!(!peer.executable.exists());
