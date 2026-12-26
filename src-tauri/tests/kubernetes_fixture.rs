@@ -7,6 +7,13 @@
 
 #![cfg(feature = "native-test")]
 
+#[path = "support/kubernetes_fixture_admission.rs"]
+mod admission;
+#[path = "support/kubernetes_fixture_contract.rs"]
+mod contract;
+#[path = "support/kubernetes_fixture_ownership.rs"]
+mod ownership;
+
 use std::{
     fs,
     io::{Read, Write},
