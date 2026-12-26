@@ -49,6 +49,8 @@ export interface ClosureExpectation {
   target: string;
   currentOwnerIncarnation: string;
   snapshotId: string;
+  /** Run independently recorded when this snapshot was verified. */
+  snapshotRun: string;
   snapshotOwnerIncarnation: string;
   roots: RootLock[];
   expandedReferences: string[];

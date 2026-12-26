@@ -120,6 +120,7 @@ export function syntheticClosure(
     target: "synthetic-closure",
     currentOwnerIncarnation: "owner-a:1",
     snapshotId: "snapshot-1",
+    snapshotRun: "run-1",
     snapshotOwnerIncarnation: "owner-a:1",
     roots: structuredClone(roots),
     expandedReferences: roots.map((root) => `${root.repository}:${root.tag}`),
@@ -299,6 +300,8 @@ export function syntheticLaunch() {
   const expected: LaunchExpectation = {
     run: "run-1",
     currentOwnerIncarnation: "owner-a:1",
+    handoffRun: "run-1",
+    handoffOwnerIncarnation: "owner-a:1",
     handoffPhase: "initial",
     executable: "/synthetic/qemu-system-x86_64",
     executablePin: { size: 1024, sha256: "a".repeat(64) },

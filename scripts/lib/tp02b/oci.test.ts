@@ -15,6 +15,7 @@ function closureReceipt(expected: ClosureExpectation) {
     ownerIncarnation: expected.currentOwnerIncarnation,
     phase: "consume",
     snapshotId: expected.snapshotId,
+    snapshotRun: expected.snapshotRun,
     snapshotOwnerIncarnation: expected.snapshotOwnerIncarnation,
   };
 }
@@ -647,6 +648,48 @@ describe("D1 ownership and snapshot at synthetic consumption", () => {
       target: expected.target,
       phase: "content",
       reason: "ownership-missing",
+      served: [],
+    });
+  });
+});
+
+describe("D1 independently bound snapshot run", () => {
+  it("accepts unchanged content when snapshot, receipt and caller share their original run", () => {
+    const { expected, observed } = syntheticClosure();
+    const receipt = closureReceipt(expected);
+    expect(expected.snapshotRun).toBe(expected.run);
+    expect(receipt.snapshotRun).toBe(expected.snapshotRun);
+    expect(verifyClosureUnderTest(expected, observed, receipt)).toEqual({
+      kind: "verified",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "closure",
+      served: expected.roots.flatMap((root) => [root.index.digest, root.manifest.digest]),
+    });
+  });
+  it("refuses coordinated relabeling of a prior snapshot into a new run", () => {
+    const { expected, observed } = syntheticClosure();
+    const originalContent = structuredClone(observed);
+    const originalPins = structuredClone(expected.roots);
+    const priorSnapshotRun = expected.snapshotRun;
+    const receipt = closureReceipt(expected);
+    expected.run = "run-2";
+    receipt.run = expected.run;
+    receipt.snapshotRun = expected.run;
+    expect(receipt.run).toBe(expected.run);
+    expect(receipt.snapshotRun).toBe(expected.run);
+    expect(expected.snapshotRun).toBe(priorSnapshotRun);
+    expect(expected.snapshotRun).not.toBe(expected.run);
+    expect(observed).toEqual(originalContent);
+    expect(expected.roots).toEqual(originalPins);
+    expect(verifyClosureUnderTest(expected, observed, receipt)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "content",
+      reason: "snapshot-run",
       served: [],
     });
   });

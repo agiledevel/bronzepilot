@@ -8,6 +8,8 @@ function launchReceipt(expected: LaunchExpectation) {
     run: expected.run,
     target: expected.node,
     ownerIncarnation: expected.currentOwnerIncarnation,
+    handoffRun: expected.handoffRun,
+    handoffOwnerIncarnation: expected.handoffOwnerIncarnation,
     phase: expected.handoffPhase,
   };
 }
@@ -448,4 +450,78 @@ describe("D2 ownership at synthetic launch consumption", () => {
       next: "stopped",
     });
   });
+});
+
+describe("D2 independently bound handoff provenance", () => {
+  it.each(["run", "owner"] as const)(
+    "accepts an unchanged handoff bound to its original %s",
+    (_field) => {
+      const { expected, observed } = syntheticLaunch();
+      const receipt = launchReceipt(expected);
+      expect(expected.handoffRun).toBe(expected.run);
+      expect(expected.handoffOwnerIncarnation).toBe(expected.currentOwnerIncarnation);
+      expect(checkLaunchUnderTest(expected, observed, receipt)).toEqual({
+        kind: "admit",
+        synthetic: true,
+        run: expected.run,
+        target: expected.node,
+        phase: "handoff",
+        next: "handoff",
+      });
+    },
+  );
+  it.each(["run", "owner"] as const)(
+    "refuses coordinated relabeling of prior handoff %s",
+    (field) => {
+      const { expected, observed } = syntheticLaunch();
+      const originalObservation = structuredClone(observed);
+      const originalPins = structuredClone({
+        executablePin: expected.executablePin,
+        libraries: expected.libraries,
+        bios: expected.biosSha256,
+        code: expected.codeSha256,
+        vars: expected.varsSha256,
+        priorVarsObject: expected.priorVarsObject,
+      });
+      const priorRun = expected.handoffRun;
+      const priorOwner = expected.handoffOwnerIncarnation;
+      const receipt = launchReceipt(expected);
+      if (field === "run") {
+        expected.run = "run-2";
+        receipt.run = expected.run;
+        receipt.handoffRun = expected.run;
+      }
+      if (field === "owner") {
+        expected.currentOwnerIncarnation = "owner-b:2";
+        receipt.ownerIncarnation = expected.currentOwnerIncarnation;
+        receipt.handoffOwnerIncarnation = expected.currentOwnerIncarnation;
+      }
+      expect(receipt.run).toBe(expected.run);
+      expect(receipt.target).toBe(expected.node);
+      expect(receipt.ownerIncarnation).toBe(expected.currentOwnerIncarnation);
+      expect(receipt.handoffRun).toBe(expected.run);
+      expect(receipt.handoffOwnerIncarnation).toBe(expected.currentOwnerIncarnation);
+      expect(receipt.phase).toBe(expected.handoffPhase);
+      expect(expected.handoffRun).toBe(priorRun);
+      expect(expected.handoffOwnerIncarnation).toBe(priorOwner);
+      expect(observed).toEqual(originalObservation);
+      expect({
+        executablePin: expected.executablePin,
+        libraries: expected.libraries,
+        bios: expected.biosSha256,
+        code: expected.codeSha256,
+        vars: expected.varsSha256,
+        priorVarsObject: expected.priorVarsObject,
+      }).toEqual(originalPins);
+      expect(checkLaunchUnderTest(expected, observed, receipt)).toEqual({
+        kind: "refused",
+        synthetic: true,
+        run: expected.run,
+        target: expected.node,
+        phase: "handoff",
+        reason: `handoff-${field}`,
+        next: "stopped",
+      });
+    },
+  );
 });

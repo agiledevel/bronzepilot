@@ -20,6 +20,10 @@ export interface FirmwareProbe {
 export interface LaunchExpectation {
   run: string;
   currentOwnerIncarnation: string;
+  /** Run independently bound to the previously observed handoff. */
+  handoffRun: string;
+  /** Owner incarnation independently bound to the previously observed handoff. */
+  handoffOwnerIncarnation: string;
   handoffPhase: "initial" | "successor";
   executable: string;
   executablePin: { size: number; sha256: string };
