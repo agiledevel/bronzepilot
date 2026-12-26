@@ -35,19 +35,19 @@ const cleanupScope = [
 function manifest(): Record<string, unknown> {
   return {
     schemaVersion: 1,
-    fixtureId: "talos-pilot-c4-20261009",
-    talosVersion: "v1.14.2",
-    kubernetesVersion: "v1.36.5",
-    contextName: "talos-pilot-c4-20261009",
+    fixtureId: "bronzepilot-c4",
+    talosVersion: "v1.14.9",
+    kubernetesVersion: "v1.36.8",
+    contextName: "bronzepilot-c4",
     stateDir: "/tmp/tpc4/state",
     clusterCidr: "10.79.0.0/24",
     allowedNodes: ["10.79.0.2", "10.79.0.3", "10.79.0.4", "10.79.0.5"],
     kubernetes: {
       endpoint: "https://10.79.0.1:6443",
-      expectedServerVersion: "v1.36.5",
+      expectedServerVersion: "v1.36.8",
       certificateAuthoritySha256: "a".repeat(64),
-      contextName: "admin@talos-pilot-c4-20261009",
-      namespace: "talos-pilot-list-probe",
+      contextName: "admin@bronzepilot-c4",
+      namespace: "bronzepilot-list-probe",
       serviceAccount: "list-reader",
       role: "list-reader",
       roleBinding: "list-reader",
@@ -63,12 +63,16 @@ function manifest(): Record<string, unknown> {
 describe("Kubernetes fixture manifest validation", () => {
   it("accepts only the checked fixture identity and bounded synthetic scope", () => {
     const parsed = parseKubernetesFixtureManifest(manifest());
-    expect(parsed.fixtureId).toBe("talos-pilot-c4-20261009");
+    expect(parsed.fixtureId).toBe("bronzepilot-c4");
     expect(parsed.kubernetes.podCount).toBe(201);
     expect(parsed.kubernetes.setupScope).toEqual(setupScope);
   });
 
   it.each([
+    [
+      "old fixture ID",
+      (value: Record<string, unknown>) => (value.fixtureId = "talos-pilot-c4-20261009"),
+    ],
     ["fixture ID", (value: Record<string, unknown>) => (value.fixtureId = "owner-cluster")],
     ["server version", (value: Record<string, unknown>) => (value.kubernetesVersion = "v1.37.0")],
     [
@@ -115,6 +119,7 @@ describe("Kubernetes fixture manifest validation", () => {
     ],
   ])("rejects a changed %s", (_name, mutate) => {
     const value = manifest();
+    expect(() => parseKubernetesFixtureManifest(value)).not.toThrow();
     mutate(value);
     expect(() => parseKubernetesFixtureManifest(value)).toThrowError(/manifest/u);
   });
