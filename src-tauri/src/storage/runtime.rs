@@ -20,6 +20,9 @@ use crate::storage::database::EncryptedValueSpec;
 #[cfg(test)]
 mod key_guard_contract;
 
+#[cfg(test)]
+mod key_auth_contract;
+
 const DATABASE_FILE: &str = "bronzepilot.sqlite3";
 const PROFILE_ID_BYTES: usize = 16;
 const REFERENCE_ID_BYTES: usize = 16;
