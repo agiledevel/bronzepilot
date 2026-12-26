@@ -15767,7 +15767,7 @@
       "name": "github.com/siderolabs/talos/pkg/machinery",
       "notes": [],
       "selectedLicense": "MPL-2.0",
-      "source": "https://pkg.go.dev/github.com/siderolabs/talos/pkg/machinery@v1.14.2",
+      "source": "https://pkg.go.dev/github.com/siderolabs/talos/pkg/machinery@v1.14.9",
       "targets": [
         "darwin/amd64",
         "darwin/arm64",
@@ -15778,11 +15778,11 @@
         {
           "bytes": 16725,
           "origin": "upstream",
-          "provenance": "go:github.com/siderolabs/talos/pkg/machinery@v1.14.2/LICENSE",
+          "provenance": "go:github.com/siderolabs/talos/pkg/machinery@v1.14.9/LICENSE",
           "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5"
         }
       ],
-      "version": "v1.14.2"
+      "version": "v1.14.9"
     },
     {
       "ecosystem": "go",
@@ -16076,7 +16076,7 @@
   "generatedBy": "pnpm notices:generate",
   "inputs": {
     "cargoLockSha256": "6a81d76b4551fa33730e0f5dd244238303a27f003210a31c8af1588b8303694d",
-    "goSumSha256": "491ff5a447c75e1c1825d0d54cef3f6f44ba21790bc88335d301492a0c405602",
+    "goSumSha256": "d1f7ef97046826947f3f9ca77372158130cd32888fae89cd7050173d81aa6c81",
     "pnpmLockSha256": "3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12",
     "registrySha256": "775df2fb7f564c3715d2f3639a55b7740d4ba0c5cd0bec3396754798f4ca5b21",
     "cargoTargets": [
@@ -16095,7 +16095,7 @@
   "notices": {
     "bytes": 5299176,
     "path": "legal/THIRD-PARTY-NOTICES.txt",
-    "sha256": "ca9ac5ca61353b7bb915a049c57002be3c835ea4719b75a303bae0cab4d56b89"
+    "sha256": "4863cf28c6ca22f7f67294ce4234a79ff1aea36c086d142c0750390402967c74"
   },
   "policy": "docs/decisions/0020-dependency-notice-generation.md",
   "schemaVersion": 1

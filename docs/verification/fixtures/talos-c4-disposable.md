@@ -55,10 +55,29 @@ named only that one and packets F1 to F5.
 | Firewall zone               | `bronzepilot-c4`                                                                                                                                                                                                           |
 | Kubernetes test namespace   | `bronzepilot-list-probe`                                                                                                                                                                                                   |
 | Unchanged                   | Topology, `10.79.0.0/24`, node addresses, `/tmp/tpc4`, synthetic credentials                                                                                                                                               |
-| Versions                    | Set by TP02 and by each later version update, in this table, before provisioning                                                                                                                                           |
+| Versions                    | Talos machinery and `talosctl` v1.14.9, image `ghcr.io/siderolabs/talos:v1.14.9`, QEMU ISO preset for Talos v1.14.9, Kubernetes v1.36.8                                                                                    |
 | Host changes                | The [recorded commands](#applied-host-remediation-owner-approved-2026-10-09) with only the zone and bridge names replaced, removed in the same session by the [restoration checklist](#teardown-and-restoration-checklist) |
 | Actions on the fixture      | Those recorded below for F1, F3 and F4, with the new names                                                                                                                                                                 |
 | Rows                        | TP02, TP03, TP04, TP06, TP12, TP20 with its update TP20b, TP23, TP24, TP25, TP26 and TP29                                                                                                                                  |
+
+Use the [current runbook](runbook.md) for executable commands. Earlier fixture
+names, versions, CA fingerprints and commands below record the previous fixture.
+The [F1](#f1-authorized-fixture-local-actions-2026-10-11),
+[F3](#f3-kubernetes-list-probe-actions-2026-10-13) and
+[F4](#f4-pod-watch-qualification-authorized-2026-10-13) scopes apply to the renamed
+fixture with the names above.
+
+The TP02 read-only preflights are the CLI SHA-256, `version --client` and
+`config contexts` on the existing empty scratch guard, then the runbook's host
+baseline and recorded restoration comparisons. Before harness dispatch, inspect
+the four explicit fixture credential files locally for permissions, selected
+contexts, endpoints and node lists. The admin Talos file may request `version`
+on the four allowlisted nodes. Check the Kubernetes admin context
+`admin@bronzepilot-c4`, API endpoint `https://10.79.0.1:6443` and SHA-256 of
+the decoded inline CA locally. The Kubernetes harness alone requests
+`/version` before setup. For F4, the harness counts established sockets with
+`sudo -n ss -H -nt state established dst 10.79.0.1 dport = :6443` before
+the existing scoped reset.
 
 If the bridge gets another name, bind nothing and add no forwarding rule. Destroy
 the fixture and complete the restoration checklist at once. A row may add a
@@ -482,21 +501,12 @@ the harness verifies.
 
 ## Harness command
 
-Run from a repository checkout while the fixture above is provisioned:
-
-```sh
-pnpm talos:fixture -- --manifest tests/fixtures/talos-c4.json \
-  --talosconfig /tmp/tpc4/talosconfig
-```
-
+Use [the runbook](runbook.md#step-6-run-the-baseline-harnesses) for the exact
+Talos baseline and Kubernetes commands on the renamed fixture.
 [`scripts/talos-fixture.ts`](../../../scripts/talos-fixture.ts) takes file
-_references_ only — credential content never appears in an argument or an
-environment value — rejects a talosconfig inside the repository, requires the
-manifest identity, version pins, and non-empty literal endpoint/node allowlists,
-rejects wildcard entries, rebuilds the packaged helper, then runs the ignored
-Rust fixture tests. It fails if the manifest names anything other than
-`talos-pilot-c4-20261009`, if the imported context's endpoints are not exactly
-the recorded allowlist, or if a node is outside it.
+references, requires the checked identity and exact endpoint and node scopes,
+and rebuilds the packaged helper once. The baseline suite lists the four
+fixed test names before it runs any of them.
 [`src-tauri/tests/talos_fixture.rs`](../../../src-tauri/tests/talos_fixture.rs)
 then proves the authenticated `Version` read, the node-pinned `MachineStatus`
 projection, session-scoped cancellation of a live stream, a worker target that is

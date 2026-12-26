@@ -32,7 +32,7 @@ const READER_TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_READER_TALOSCONFIG";
 const DENIED_TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_DENIED_TALOSCONFIG";
 const HELPER_ENV: &str = "BRONZEPILOT_FIXTURE_HELPER";
 const TALOSCTL_ENV: &str = "BRONZEPILOT_FIXTURE_TALOSCTL";
-const FIXTURE_ID: &str = "talos-pilot-c4-20261009";
+const FIXTURE_ID: &str = "bronzepilot-c4";
 const FIRST_EVENT_DEADLINE: Duration = Duration::from_secs(30);
 /// Grace given to a second live projection before the harness cancels, so stream
 /// ordering is observed rather than assumed when the fixture reports a change.
@@ -126,11 +126,11 @@ fn validate_identity(manifest: &FixtureManifest) {
         "the selected context must be the allowlisted cluster"
     );
     assert_eq!(
-        manifest.talos_version, "v1.14.2",
+        manifest.talos_version, "v1.14.9",
         "C4 targets the pinned Talos patch"
     );
     assert_eq!(
-        manifest.kubernetes_version, "v1.36.5",
+        manifest.kubernetes_version, "v1.36.8",
         "C4 targets the pinned development Kubernetes baseline"
     );
     assert!(
@@ -180,12 +180,7 @@ fn import(
         session.storage_mode,
         CredentialStorageModeDto::SessionOnly
     ));
-    for node in &session.nodes {
-        assert!(
-            fixture.manifest.allowed_nodes.contains(node),
-            "node {node} is outside the recorded allowlist"
-        );
-    }
+    assert_eq!(session.nodes, fixture.manifest.allowed_nodes);
     let input = store
         .probe_input(&session.session_id, &session.nodes[0])
         .unwrap_or_else(|_| panic!("the first fixture node must be selectable"));
@@ -381,7 +376,7 @@ async fn reads_and_streams_the_allowlisted_fixture() {
 /// `/machine.MachineService/EtcdAlarmList`, `EtcdMemberList`, `EtcdSnapshot`,
 /// and `EtcdStatus`; every other method falls back to `os:admin`, so neither
 /// the version read nor the watch is permitted. The pinned upstream rules are
-/// [`machined.go`](https://github.com/siderolabs/talos/blob/v1.14.2/internal/app/machined/pkg/system/services/machined.go),
+/// [`machined.go`](https://github.com/siderolabs/talos/blob/v1.14.9/internal/app/machined/pkg/system/services/machined.go),
 /// and the denial is asserted through the production path rather than a
 /// synthetic one.
 #[tokio::test]

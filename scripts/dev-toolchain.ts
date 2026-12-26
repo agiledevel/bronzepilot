@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import {
   DOWNLOAD_LIMITS,
   DOWNLOAD_TIMEOUT_MS,
   PROTOC_SHA256,
+  TALOSCTL_ASSET_BYTES,
   TALOSCTL_SHA256,
   TOOLCHAIN_PINS,
   nodeArchiveName,
@@ -61,7 +62,12 @@ function commandVersion(
   }
 }
 
-async function download(url: string, destination: string, maxBytes: number): Promise<void> {
+async function download(
+  url: string,
+  destination: string,
+  maxBytes: number,
+  exactLength = false,
+): Promise<void> {
   const response = await fetch(url, {
     redirect: "follow",
     signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
@@ -72,29 +78,41 @@ async function download(url: string, destination: string, maxBytes: number): Pro
   if (response.body === null) {
     fail(`GET ${url} returned no body.`);
   }
+  const body = response.body;
   const declared = response.headers.get("content-length");
   if (declared !== null && Number(declared) > maxBytes) {
+    await body.cancel().catch(() => undefined);
     fail(`${url} declares ${declared} bytes, above the ${String(maxBytes)}-byte limit.`);
   }
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = response.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-    if (value !== undefined) {
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        fail(`${url} is larger than the ${String(maxBytes)}-byte download limit.`);
-      }
-      chunks.push(value);
-    }
+  const parent = dirname(destination);
+  await mkdir(parent, { recursive: true });
+  const temporary = await mkdtemp(join(parent, ".download-"));
+  const partial = join(temporary, "asset");
+  try {
+    await writeFile(partial, boundedBody(body, url, maxBytes, exactLength));
+    await rename(partial, destination);
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
   }
-  await mkdir(dirname(destination), { recursive: true });
-  await writeFile(destination, Buffer.concat(chunks));
+}
+
+async function* boundedBody(
+  body: ReadableStream<Uint8Array>,
+  url: string,
+  maxBytes: number,
+  exactLength: boolean,
+): AsyncGenerator<Uint8Array> {
+  let total = 0;
+  for await (const chunk of body) {
+    total += chunk.byteLength;
+    if (total > maxBytes) {
+      fail(`${url} is larger than the ${String(maxBytes)}-byte download limit.`);
+    }
+    yield chunk;
+  }
+  if (exactLength && total !== maxBytes) {
+    fail(`${url} contains ${String(total)} bytes, expected exactly ${String(maxBytes)}.`);
+  }
 }
 
 async function sha256File(path: string): Promise<string> {
@@ -277,7 +295,8 @@ async function verifyTalosctlBinary(
   asset: string,
   toolsDirectory: string,
 ): Promise<void> {
-  const expected = TALOSCTL_SHA256[asset] ?? (await publishedTalosctlDigest(asset, toolsDirectory));
+  const expected =
+    TALOSCTL_SHA256[asset] ?? (await publishedTalosctlDigest(`talosctl-${asset}`, toolsDirectory));
   const digestFailure = verifyDigest(expected, await sha256File(path), asset);
   if (digestFailure !== undefined) {
     fail(`${digestFailure} Remove or refresh the recorded talosctl binary.`);
@@ -309,27 +328,26 @@ async function ensureTalosctl(platform: ToolPlatform, toolsDirectory: string): P
   await mkdir(directory, { recursive: true });
   await mkdir(downloads, { recursive: true });
   const asset = platform.talosctl;
-  const downloadPath = join(downloads, asset);
+  const bytes = TALOSCTL_ASSET_BYTES[asset];
+  if (bytes === undefined) {
+    fail(`No pinned talosctl asset size for ${asset}.`);
+  }
+  const temporary = await mkdtemp(join(downloads, ".talosctl-"));
+  const downloadPath = join(temporary, `talosctl-${asset}`);
   try {
     await download(
-      talosctlUrl(TOOLCHAIN_PINS.talosctl, asset),
+      talosctlUrl(TOOLCHAIN_PINS.talosctl, `talosctl-${asset}`),
       downloadPath,
-      DOWNLOAD_LIMITS.talosctl ?? 100 * 1024 * 1024,
+      bytes,
+      true,
     );
-    const expected =
-      TALOSCTL_SHA256[asset] ?? (await publishedTalosctlDigest(asset, toolsDirectory));
-    const failure = verifyDigest(expected, await sha256File(downloadPath), asset);
-    if (failure !== undefined) {
-      fail(failure);
-    }
     const target = join(directory, "talosctl");
-    rmSync(target, { force: true });
-    renameSync(downloadPath, target);
-    await chmod(target, 0o755);
-    await verifyTalosctlBinary(target, asset, toolsDirectory);
+    await chmod(downloadPath, 0o755);
+    await verifyTalosctlBinary(downloadPath, asset, toolsDirectory);
+    await rename(downloadPath, target);
     return target;
   } finally {
-    await rm(downloadPath, { force: true });
+    await rm(temporary, { recursive: true, force: true });
   }
 }
 
