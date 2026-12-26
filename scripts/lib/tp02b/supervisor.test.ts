@@ -1,0 +1,289 @@
+import { describe, expect, it } from "vitest";
+import { advanceSupervisor } from "./supervisor";
+import { syntheticSupervisor } from "./synthetic";
+
+describe("D6 synthetic supervisor", () => {
+  it("releases only after proved exit, reap and exact cleanup", () => {
+    const { expected, trace } = syntheticSupervisor();
+    expect(advanceSupervisor(expected, trace)).toEqual({
+      kind: "complete",
+      synthetic: true,
+      cleanup: "complete",
+      reservation: "released",
+    });
+  });
+  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17])(
+    "fails closed when interrupted at event %i",
+    (index) => {
+      const { expected, trace } = syntheticSupervisor();
+      trace.events.splice(index);
+      expect(advanceSupervisor(expected, trace)).toMatchObject({
+        kind: "refused",
+        synthetic: true,
+        dispatch: false,
+      });
+    },
+  );
+  it("latches the first failure despite a later ownership fault", () => {
+    const { expected, trace } = syntheticSupervisor();
+    const first = trace.events[0];
+    const later = trace.events[10];
+    if (!first || !later) throw new Error("synthetic event invariant");
+    first.type = "lost-journal";
+    later.process = "reused";
+    expect(advanceSupervisor(expected, trace)).toMatchObject({
+      kind: "refused",
+      reason: "lost-journal",
+      dispatch: false,
+    });
+  });
+  it("runs cleanup independently when the evidence sink is lost", () => {
+    const { expected, trace } = syntheticSupervisor();
+    trace.loggingAvailable = false;
+    expect(advanceSupervisor(expected, trace)).toMatchObject({
+      kind: "refused",
+      cleanup: "complete",
+      reservation: "released",
+      dispatch: false,
+    });
+  });
+  it("retains reservation when recovery ownership is ambiguous", () => {
+    const { expected, trace } = syntheticSupervisor();
+    const event = trace.events[10];
+    if (!event) throw new Error("synthetic event invariant");
+    event.process = "reused";
+    expect(advanceSupervisor(expected, trace)).toMatchObject({
+      kind: "refused",
+      cleanup: "retained",
+      reservation: "retained",
+      dispatch: false,
+    });
+  });
+  const faults: [string, (fixture: ReturnType<typeof syntheticSupervisor>) => void][] = [
+    [
+      "EOF on private channel",
+      ({ trace }) => {
+        const event = trace.events[6];
+        if (event) event.type = "eof";
+      },
+    ],
+    [
+      "parent died",
+      ({ trace }) => {
+        const event = trace.events[2];
+        if (event) event.parent = "dead-parent";
+      },
+    ],
+    [
+      "lost journal",
+      ({ trace }) => {
+        const event = trace.events[0];
+        if (event) event.type = "lost-journal";
+      },
+    ],
+    [
+      "disconnected control",
+      ({ trace }) => {
+        const event = trace.events[6];
+        if (event) event.channels = 0;
+      },
+    ],
+    [
+      "unpaused device",
+      ({ trace }) => {
+        const event = trace.events[6];
+        if (event) event.paused = false;
+      },
+    ],
+    [
+      "wrong executable",
+      ({ trace }) => {
+        const event = trace.events[6];
+        if (event) event.executable = false;
+      },
+    ],
+    [
+      "changed input",
+      ({ trace }) => {
+        const event = trace.events[6];
+        if (event) event.inputs = false;
+      },
+    ],
+    [
+      "missing registered handle",
+      ({ trace }) => {
+        const event = trace.events[3];
+        if (event) event.handle = "other";
+      },
+    ],
+    [
+      "acknowledged shutdown without exit",
+      ({ trace }) => {
+        const event = trace.events[15];
+        if (event) event.type = "shutdown-ack";
+      },
+    ],
+    [
+      "owned termination timeout",
+      ({ trace }) => {
+        const event = trace.events[12];
+        if (event) event.doneAt = event.at + 15001;
+      },
+    ],
+    [
+      "survivor observation timeout",
+      ({ trace }) => {
+        const event = trace.events[13];
+        if (event) event.doneAt = event.at + 15001;
+      },
+    ],
+    [
+      "powerdown timeout",
+      ({ trace }) => {
+        const event = trace.events[14];
+        if (event) event.doneAt = event.at + 45001;
+      },
+    ],
+    [
+      "cleanup timeout",
+      ({ trace }) => {
+        const event = trace.events[17];
+        if (event) event.doneAt = event.at + 30001;
+      },
+    ],
+    [
+      "dispatch not stopped by minute 70",
+      ({ trace }) => {
+        const event = trace.events[9];
+        if (event) event.at = 70 * 60 * 1000 + 1;
+      },
+    ],
+    [
+      "insufficient scratch",
+      ({ trace }) => {
+        trace.admission.scratchFreeGiB = 127;
+      },
+    ],
+    [
+      "wrong guest count",
+      ({ trace }) => {
+        trace.admission.nodes = 3;
+      },
+    ],
+    [
+      "unknown envelope field",
+      ({ trace }) => {
+        Object.assign(trace, { unexpected: true });
+      },
+    ],
+    [
+      "inadequate free CPUs",
+      ({ trace }) => {
+        trace.admission.hostCpus = 15;
+      },
+    ],
+    [
+      "insufficient headroom",
+      ({ trace }) => {
+        trace.admission.headroomGiB = 7;
+      },
+    ],
+    [
+      "no durable intent",
+      ({ trace }) => {
+        const event = trace.events[0];
+        if (event) event.durable = false;
+      },
+    ],
+    [
+      "no parent guard",
+      ({ trace }) => {
+        trace.events.splice(2, 1);
+      },
+    ],
+    [
+      "no armed receipt",
+      ({ trace }) => {
+        const event = trace.events[4];
+        if (event) event.durable = false;
+      },
+    ],
+    [
+      "start twice",
+      ({ trace }) => {
+        const event = trace.events[5];
+        if (event) trace.events.splice(6, 0, structuredClone(event));
+      },
+    ],
+    [
+      "private channels missing",
+      ({ trace }) => {
+        const event = trace.events[6];
+        if (event) event.channels = 1;
+      },
+    ],
+    [
+      "recycled process",
+      ({ trace }) => {
+        const event = trace.events[10];
+        if (event) event.process = "reused";
+      },
+    ],
+    [
+      "stale boot",
+      ({ trace }) => {
+        const event = trace.events[10];
+        if (event) event.boot = "stale";
+      },
+    ],
+    [
+      "destroy timeout",
+      ({ trace }) => {
+        const event = trace.events[11];
+        if (event) event.doneAt = event.at + 120001;
+      },
+    ],
+    [
+      "surviving writer",
+      ({ trace }) => {
+        const event = trace.events[13];
+        if (event) event.survivors = 1;
+      },
+    ],
+    [
+      "no exit",
+      ({ trace }) => {
+        trace.events.splice(15, 1);
+      },
+    ],
+    [
+      "no reap",
+      ({ trace }) => {
+        trace.events.splice(16, 1);
+      },
+    ],
+    [
+      "inexact cleanup",
+      ({ trace }) => {
+        const event = trace.events[17];
+        if (event) event.exact = false;
+      },
+    ],
+    [
+      "hard deadline",
+      ({ trace }) => {
+        const event = trace.events[17];
+        if (event) event.at = 75 * 60 * 1000 + 1;
+      },
+    ],
+  ];
+  it.each(faults)("refuses %s and stops dispatch", (_name, mutate) => {
+    const fixture = syntheticSupervisor();
+    mutate(fixture);
+    expect(advanceSupervisor(fixture.expected, fixture.trace)).toMatchObject({
+      kind: "refused",
+      synthetic: true,
+      dispatch: false,
+    });
+  });
+});
