@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
-import { PassThrough } from "node:stream";
+import { spawn, spawnSync } from "node:child_process";
+import { PassThrough, Writable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { runCli, writeResult } from "./performance";
 import { comparison, observations } from "./lib/performance/examples";
@@ -252,3 +252,195 @@ describe("attribution and acquisition claims", () => {
     },
   );
 });
+
+describe("strict JSON and drained baseline", () => {
+  it.each(["literal", "escaped", "identical"])(
+    "rejects %s duplicate JSON keys in an overrun document",
+    (variant) => {
+      const input = comparison();
+      const trial = input.candidate.series[0]?.trials[4];
+      if (!trial || !("launch" in trial)) throw new Error("fixture incomplete");
+      trial.launch.coldReady += 100;
+      const serialized = JSON.stringify(input);
+      const control = run("check", serialized);
+      expect(control.status).toBe(1);
+      const report: unknown = JSON.parse(control.stdout);
+      if (!isRecord(report) || !Array.isArray(report.overruns)) throw new Error("invalid report");
+      expect(report.overruns).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            metric: "cold-start",
+            observed: 240,
+            ceiling: 140,
+            unit: "ms",
+          }),
+        ]),
+      );
+      const key = variant === "escaped" ? '"\\u006dargin"' : '"margin"';
+      const replacement = variant === "identical" ? 0 : 100;
+      const duplicate = serialized.replace('"margin":0', `"margin":0,${key}:${replacement}`);
+      expect(duplicate).not.toBe(serialized);
+      const rejected = run("check", duplicate);
+      expect(rejected.status).toBe(2);
+      expect(rejected.stdout).toBe("");
+      expect(rejected.stderr).toContain("duplicate");
+    },
+  );
+
+  it("rejects an initial replay sample taken before drain while accepting equal timestamps", () => {
+    const input = comparison();
+    expect(run("check", JSON.stringify(input)).status).toBe(0);
+    const trial = input.candidate.series[1]?.trials[0];
+    if (!trial || !("replay" in trial)) throw new Error("fixture incomplete");
+    const initial = trial.replay[0];
+    if (!initial) throw new Error("fixture incomplete");
+    initial.drainMs = 500;
+    const result = run("check", JSON.stringify(input));
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("invalid");
+  });
+
+  it("cannot hide a 10 MiB growth overrun in a pre-drain initial sample", () => {
+    const input = comparison();
+    const peak = input.policy.margins.find((row) => row.metric === "replay-peak");
+    if (!peak) throw new Error("fixture incomplete");
+    peak.margin = 10;
+    expect(run("check", JSON.stringify(input)).status).toBe(0);
+    const series = input.candidate.series[1];
+    if (!series) throw new Error("fixture incomplete");
+    for (const trial of series.trials) {
+      if (!("replay" in trial)) throw new Error("fixture incomplete");
+      const final = trial.replay.at(-1)?.members.find((member) => member.id === "app");
+      if (!final) throw new Error("fixture incomplete");
+      final.pssBytes += 10 * 1048576;
+    }
+    const control = run("check", JSON.stringify(input));
+    expect(control.status).toBe(1);
+    const report: unknown = JSON.parse(control.stdout);
+    if (!isRecord(report) || !Array.isArray(report.overruns)) throw new Error("invalid report");
+    expect(report.overruns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          metric: "replay-growth",
+          observed: 310,
+          ceiling: 300,
+          unit: "MiB",
+        }),
+      ]),
+    );
+    for (const trial of series.trials) {
+      if (!("replay" in trial)) throw new Error("fixture incomplete");
+      const initial = trial.replay[0];
+      const app = initial?.members.find((member) => member.id === "app");
+      if (!initial || !app) throw new Error("fixture incomplete");
+      initial.drainMs = 500;
+      app.pssBytes += 10 * 1048576;
+    }
+    const result = run("check", JSON.stringify(input));
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("invalid");
+  });
+});
+
+describe("cancellation while output is pending", () => {
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ])("settles %s promptly, cleans up and cannot report later success", async (signal, code) => {
+    vi.useFakeTimers();
+    const input = new PassThrough();
+    const errors = new PassThrough();
+    const controller = new AbortController();
+    let release: ((error?: Error | null) => void) | undefined;
+    let notifyStarted: () => void = () => {
+      throw new Error("write observer not initialized");
+    };
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    let writes = 0;
+    const output = new Writable({
+      write(_chunk, _encoding, callback) {
+        writes += 1;
+        release = callback;
+        notifyStarted();
+      },
+    });
+    const completed = vi.fn<(status: number) => void>();
+    const pending = runCli("measure", { input, output, errors, signal: controller.signal });
+    const settled = pending.then((status) => {
+      completed(status);
+      return status;
+    });
+    input.end(JSON.stringify(observations()));
+    try {
+      await started;
+      controller.abort(signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(completed).toHaveBeenCalledOnce();
+      expect(completed).toHaveBeenCalledWith(code);
+      expect(input.listenerCount("data")).toBe(0);
+      expect(input.listenerCount("end")).toBe(0);
+      expect(output.listenerCount("error")).toBe(0);
+      expect(output.listenerCount("close")).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      release?.();
+      await settled;
+      vi.useRealTimers();
+    }
+    expect(completed).toHaveBeenCalledOnce();
+    expect(completed).toHaveBeenCalledWith(code);
+    expect(writes).toBe(1);
+  });
+});
+
+it("terminates the real CLI when its stdout pipe is blocked", async () => {
+  const launcher = `
+    const write = process.stdout.write.bind(process.stdout);
+    write(Buffer.alloc(2 * 1024 * 1024, 32));
+    process.stdout.write = (...args) => { process.stderr.write("WRITE_PENDING\\n"); return write(...args); };
+    await import("./scripts/performance.ts");
+  `;
+  const child = spawn(
+    process.execPath,
+    ["--input-type=module", "-e", launcher, "scripts/performance.ts", "measure"],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
+    (resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code, signal) => resolve({ code, signal }));
+    },
+  );
+  const started = new Promise<void>((resolve, reject) => {
+    let diagnostic = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      diagnostic += chunk.toString("utf8");
+      if (diagnostic.includes("WRITE_PENDING\n")) resolve();
+    });
+    child.once("error", reject);
+    child.once("exit", () => reject(new Error("CLI exited before the pending write")));
+  });
+  let phase = "startup";
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    deadline = setTimeout(() => reject(new Error(`blocked-output deadline during ${phase}`)), 3000);
+  });
+  try {
+    child.stdin.end(JSON.stringify(observations()));
+    await Promise.race([started, timedOut]);
+    phase = "termination";
+    expect(child.kill("SIGTERM")).toBe(true);
+    const result = await Promise.race([exited, timedOut]);
+    expect(result).toEqual({ code: 143, signal: null });
+  } finally {
+    if (deadline !== undefined) clearTimeout(deadline);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exited.catch(() => undefined);
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
+}, 10000);

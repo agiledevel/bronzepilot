@@ -125,6 +125,17 @@ export function comparison() {
     candidate,
     policy: {
       scope: "invented",
+      conditions: {
+        environment: structuredClone(baseline.environment),
+        method: structuredClone(baseline.method),
+        applicationState: baseline.applicationState,
+        counts: structuredClone(baseline.counts),
+        workloads: baseline.series.map(({ workload, load, roster }) => ({
+          workload,
+          load,
+          roster: structuredClone(roster),
+        })),
+      },
       baselineRevision: baseline.source.revision,
       baselineDigest: baseline.source.artifactDigest,
       candidateRevision: candidate.source.revision,
