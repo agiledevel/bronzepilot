@@ -231,7 +231,7 @@ fn dependency_block(section: &str, name: &str) -> String {
         .replace(",]", "]")
 }
 
-fn assert_store(target: &str, name: &str, version: &str, feature: &str, others: &[&str]) {
+fn assert_store(target: &str, name: &str, version: &str, feature: Option<&str>, others: &[&str]) {
     let section = target_manifest(target);
     let block = dependency_block(section, name);
     assert!(
@@ -239,7 +239,15 @@ fn assert_store(target: &str, name: &str, version: &str, feature: &str, others: 
         "missing exact target provider pin"
     );
     assert!(block.contains("default-features=false"));
-    assert!(block.contains(&format!("features=[\"{feature}\"]")));
+    match feature {
+        Some(feature) => assert!(block.contains(&format!("features=[\"{feature}\"]"))),
+        None => {
+            let features = block
+                .split(',')
+                .find(|field| field.starts_with("features="));
+            assert!(features.is_none() || features == Some("features=[]"));
+        }
+    }
     for other in others {
         assert!(!section.contains(other));
     }
@@ -251,7 +259,7 @@ fn linux_declares_only_the_approved_native_store() {
         "linux",
         "dbus-secret-service-keyring-store",
         "1.1.0",
-        "crypto-rust",
+        Some("crypto-rust"),
         &["apple-native-keyring-store", "windows-native-keyring-store"],
     );
 }
@@ -262,7 +270,7 @@ fn macos_declares_only_the_approved_native_store() {
         "macos",
         "apple-native-keyring-store",
         "1.0.3",
-        "keychain",
+        Some("keychain"),
         &[
             "dbus-secret-service-keyring-store",
             "windows-native-keyring-store",
@@ -276,7 +284,7 @@ fn windows_declares_only_the_approved_native_store() {
         "windows",
         "windows-native-keyring-store",
         "1.1.0",
-        "windows-native",
+        None,
         &[
             "dbus-secret-service-keyring-store",
             "apple-native-keyring-store",
