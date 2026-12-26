@@ -33,7 +33,7 @@ pub(super) fn journal_contention_point() {
 }
 
 fn overlap(release_before_attempt: bool) {
-    let dir = tempfile::tempdir().expect("temporary directory");
+    let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("temporary directory: {error:?}"));
     let path = dir.path().join("profiles.db");
     let (ready_tx, ready_rx) = sync_channel(1);
     let (resume_tx, resume_rx) = sync_channel(1);
@@ -42,37 +42,49 @@ fn overlap(release_before_attempt: bool) {
     let worker = thread::spawn(move || {
         AFTER_MIGRATION.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {
-                ready_tx.send(()).expect("report migration");
-                resume_rx.recv_timeout(WATCHDOG).expect("resume opener");
+                ready_tx
+                    .send(())
+                    .unwrap_or_else(|error| panic!("report migration: {error:?}"));
+                resume_rx
+                    .recv_timeout(WATCHDOG)
+                    .unwrap_or_else(|error| panic!("resume opener: {error:?}"));
             }))
         });
         AFTER_JOURNAL.with(|hook| *hook.borrow_mut() = Some(journal_tx));
         Database::open(&worker_path)
     });
-    ready_rx.recv_timeout(WATCHDOG).expect("migration event");
-    let peer = Connection::open(&path).expect("open peer");
+    ready_rx
+        .recv_timeout(WATCHDOG)
+        .unwrap_or_else(|error| panic!("migration event: {error:?}"));
+    let peer = Connection::open(&path).unwrap_or_else(|error| panic!("open peer: {error:?}"));
     peer.execute_batch("BEGIN IMMEDIATE")
-        .expect("reserve writer");
+        .unwrap_or_else(|error| panic!("reserve writer: {error:?}"));
     let version: i64 = peer
         .pragma_query_value(None, "user_version", |r| r.get(0))
-        .expect("version");
+        .unwrap_or_else(|error| panic!("version: {error:?}"));
     assert_eq!(version, 1);
     if release_before_attempt {
-        peer.execute_batch("ROLLBACK").expect("release control");
+        peer.execute_batch("ROLLBACK")
+            .unwrap_or_else(|error| panic!("release control: {error:?}"));
     }
-    resume_tx.send(()).expect("resume");
+    resume_tx
+        .send(())
+        .unwrap_or_else(|error| panic!("resume: {error:?}"));
     let observed = journal_rx.recv_timeout(WATCHDOG);
     if !release_before_attempt {
-        peer.execute_batch("ROLLBACK").expect("release writer");
+        peer.execute_batch("ROLLBACK")
+            .unwrap_or_else(|error| panic!("release writer: {error:?}"));
     }
-    let opened = worker.join().expect("join opener");
-    observed.expect("journal event");
+    let opened = worker
+        .join()
+        .unwrap_or_else(|error| panic!("join opener: {error:?}"));
+    observed.unwrap_or_else(|error| panic!("journal event: {error:?}"));
     let database =
         opened.unwrap_or_else(|_| panic!("one open must finish after transient contention"));
     let mode: String = database
         .connection
         .pragma_query_value(None, "journal_mode", |r| r.get(0))
-        .expect("journal mode");
+        .unwrap_or_else(|error| panic!("journal mode: {error:?}"));
     assert_eq!(mode, "wal");
 }
 
@@ -88,13 +100,13 @@ fn wal_transition_recovers_from_transient_writer() {
 
 #[test]
 fn persistent_writer_exhausts_budget_and_can_reopen() {
-    let dir = tempfile::tempdir().expect("temporary directory");
+    let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("temporary directory: {error:?}"));
     let path = dir.path().join("profiles.db");
-    let setup = Connection::open(&path).expect("setup");
-    super::migrate(&mut { setup }).expect("migration");
-    let peer = Connection::open(&path).expect("peer");
+    let setup = Connection::open(&path).unwrap_or_else(|error| panic!("setup: {error:?}"));
+    super::migrate(&mut { setup }).unwrap_or_else(|error| panic!("migration: {error:?}"));
+    let peer = Connection::open(&path).unwrap_or_else(|error| panic!("peer: {error:?}"));
     peer.execute_batch("INSERT INTO preferences VALUES ('sentinel','synthetic')")
-        .expect("sentinel");
+        .unwrap_or_else(|error| panic!("sentinel: {error:?}"));
     let (ready_tx, ready_rx) = sync_channel(1);
     let (resume_tx, resume_rx) = sync_channel(1);
     let worker_path = path.clone();
@@ -102,21 +114,35 @@ fn persistent_writer_exhausts_budget_and_can_reopen() {
     let worker = thread::spawn(move || {
         AFTER_MIGRATION.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {
-                ready_tx.send(()).expect("migration event");
-                resume_rx.recv_timeout(WATCHDOG).expect("resume");
+                ready_tx
+                    .send(())
+                    .unwrap_or_else(|error| panic!("migration event: {error:?}"));
+                resume_rx
+                    .recv_timeout(WATCHDOG)
+                    .unwrap_or_else(|error| panic!("resume: {error:?}"));
             }))
         });
         let start = Instant::now();
         let result = Database::open(&worker_path);
-        done_tx.send((result, start.elapsed())).expect("result");
+        done_tx
+            .send((result, start.elapsed()))
+            .unwrap_or_else(|error| panic!("result: {error:?}"));
     });
-    ready_rx.recv_timeout(WATCHDOG).expect("migration event");
-    peer.execute_batch("BEGIN IMMEDIATE").expect("reserve");
-    resume_tx.send(()).expect("resume");
+    ready_rx
+        .recv_timeout(WATCHDOG)
+        .unwrap_or_else(|error| panic!("migration event: {error:?}"));
+    peer.execute_batch("BEGIN IMMEDIATE")
+        .unwrap_or_else(|error| panic!("reserve: {error:?}"));
+    resume_tx
+        .send(())
+        .unwrap_or_else(|error| panic!("resume: {error:?}"));
     let result = done_rx.recv_timeout(WATCHDOG);
-    peer.execute_batch("ROLLBACK").expect("release");
-    worker.join().expect("join");
-    let (result, elapsed) = result.expect("bounded result");
+    peer.execute_batch("ROLLBACK")
+        .unwrap_or_else(|error| panic!("release: {error:?}"));
+    worker
+        .join()
+        .unwrap_or_else(|error| panic!("join: {error:?}"));
+    let (result, elapsed) = result.unwrap_or_else(|error| panic!("bounded result: {error:?}"));
     assert_eq!(
         result.as_ref().err().map(ToString::to_string).as_deref(),
         Some("storage database operation failed")
@@ -127,7 +153,8 @@ fn persistent_writer_exhausts_budget_and_can_reopen() {
         }
         _ => panic!("expected busy storage failure"),
     }
-    let reopened = Database::open(&path).expect("explicit reopen");
+    let reopened =
+        Database::open(&path).unwrap_or_else(|error| panic!("explicit reopen: {error:?}"));
     let sentinel: String = reopened
         .connection
         .query_row(
@@ -135,7 +162,7 @@ fn persistent_writer_exhausts_budget_and_can_reopen() {
             [],
             |r| r.get(0),
         )
-        .expect("sentinel");
+        .unwrap_or_else(|error| panic!("sentinel: {error:?}"));
     assert_eq!(sentinel, "synthetic");
     assert!(
         elapsed >= Duration::from_secs(4) && elapsed < WATCHDOG,
@@ -146,7 +173,7 @@ fn persistent_writer_exhausts_budget_and_can_reopen() {
 #[test]
 fn four_open_connections_share_complete_configuration_and_data() {
     use std::sync::{Arc, Barrier};
-    let dir = tempfile::tempdir().expect("temporary directory");
+    let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("temporary directory: {error:?}"));
     let path = dir.path().join("profiles.db");
     let barrier = Arc::new(Barrier::new(4));
     let mut receivers = Vec::new();
@@ -167,30 +194,36 @@ fn four_open_connections_share_complete_configuration_and_data() {
         .map(|receiver| receiver.recv_timeout(WATCHDOG))
         .collect();
     for worker in workers {
-        worker.join().expect("join opener");
+        worker
+            .join()
+            .unwrap_or_else(|error| panic!("join opener: {error:?}"));
     }
     let databases: Vec<_> = results
         .into_iter()
-        .map(|result| result.expect("bounded open").expect("open"))
+        .map(|result| {
+            result
+                .unwrap_or_else(|error| panic!("bounded open: {error:?}"))
+                .unwrap_or_else(|error| panic!("open: {error:?}"))
+        })
         .collect();
     for database in &databases {
         let c = &database.connection;
         let version: i64 = c
             .pragma_query_value(None, "user_version", |r| r.get(0))
-            .expect("version");
+            .unwrap_or_else(|error| panic!("version: {error:?}"));
         let foreign_keys: i64 = c
             .pragma_query_value(None, "foreign_keys", |r| r.get(0))
-            .expect("foreign keys");
+            .unwrap_or_else(|error| panic!("foreign keys: {error:?}"));
         let synchronous: i64 = c
             .pragma_query_value(None, "synchronous", |r| r.get(0))
-            .expect("synchronous");
+            .unwrap_or_else(|error| panic!("synchronous: {error:?}"));
         let timeout: i64 = c
             .pragma_query_value(None, "busy_timeout", |r| r.get(0))
-            .expect("timeout");
+            .unwrap_or_else(|error| panic!("timeout: {error:?}"));
         let mode: String = c
             .pragma_query_value(None, "journal_mode", |r| r.get(0))
-            .expect("mode");
-        let tables: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('profiles','credential_references','encrypted_values','preferences')", [], |r| r.get(0)).expect("tables");
+            .unwrap_or_else(|error| panic!("mode: {error:?}"));
+        let tables: i64 = c.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('profiles','credential_references','encrypted_values','preferences')", [], |r| r.get(0)).unwrap_or_else(|error| panic!("tables: {error:?}"));
         assert_eq!(
             (
                 version,
@@ -209,7 +242,7 @@ fn four_open_connections_share_complete_configuration_and_data() {
             "INSERT INTO preferences VALUES ('sentinel','synthetic')",
             [],
         )
-        .expect("write");
+        .unwrap_or_else(|error| panic!("write: {error:?}"));
     for database in &databases {
         let value: String = database
             .connection
@@ -218,11 +251,11 @@ fn four_open_connections_share_complete_configuration_and_data() {
                 [],
                 |r| r.get(0),
             )
-            .expect("read");
+            .unwrap_or_else(|error| panic!("read: {error:?}"));
         assert_eq!(value, "synthetic");
     }
     drop(databases);
-    let reopened = Database::open(&path).expect("reopen");
+    let reopened = Database::open(&path).unwrap_or_else(|error| panic!("reopen: {error:?}"));
     let value: String = reopened
         .connection
         .query_row(
@@ -230,6 +263,6 @@ fn four_open_connections_share_complete_configuration_and_data() {
             [],
             |r| r.get(0),
         )
-        .expect("read after reopen");
+        .unwrap_or_else(|error| panic!("read after reopen: {error:?}"));
     assert_eq!(value, "synthetic");
 }
