@@ -41,9 +41,13 @@ describe("Kubernetes Pod watch consumer ownership", () => {
     let finishStream: ((end: unknown) => void) | undefined;
     let opens = 0;
     let rejectStop = true;
+    let oldChannelEnded = false;
+    let openedBeforeOldEnded = false;
+    let returnedBeforeOldEnded = false;
     const invoke = vi.fn<IpcTransport["invoke"]>(async (command) => {
       if (command === "open_kubernetes_pod_watch") {
         opens += 1;
+        if (opens > 1 && !oldChannelEnded) openedBeforeOldEnded = true;
         return { session_id: "kube-session-1", subscription_id: `kube-watch-${opens}` };
       }
       if (command === "stop_kubernetes_pod_watch") {
@@ -69,14 +73,26 @@ describe("Kubernetes Pod watch consumer ownership", () => {
     const first = await acquireKubernetesPodWatch(transport, query, () => undefined);
     first.activate();
     await first.release().catch(() => undefined);
-    const replacement = acquireKubernetesPodWatch(transport, query, () => undefined);
+    const finishOldStream = finishStream;
+    const replacement = acquireKubernetesPodWatch(transport, query, () => undefined).then(
+      (lease) => {
+        returnedBeforeOldEnded = !oldChannelEnded;
+        return lease;
+      },
+    );
     await Promise.resolve();
     await Promise.resolve();
     const opensWhileOldActive = opens;
     rejectStop = false;
-    finishStream?.("stopped");
+    expect(finishOldStream).toBeTypeOf("function");
+    oldChannelEnded = true;
+    finishOldStream?.("stopped");
     const second = await replacement;
+    const nextSubscription = second.identity.subscription_id;
     await second.release();
+    expect(openedBeforeOldEnded).toBe(false);
+    expect(returnedBeforeOldEnded).toBe(false);
+    expect(nextSubscription).toBe("kube-watch-2");
     expect(opensWhileOldActive).toBe(1);
   });
   it("shares one backend stream and stops it only after the final consumer leaves", async () => {

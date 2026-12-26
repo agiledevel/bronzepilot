@@ -419,6 +419,9 @@ describe("navigation and status bar", () => {
     await openView(user, "Home");
     await openView(user, "Workloads");
     await screen.findByText("Live Pod updates are current.");
+    expect(
+      invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
+    ).toHaveLength(1);
     await waitFor(() =>
       expect(screen.queryByRole("row", { name: /api-0 Running ready/u })).not.toBeInTheDocument(),
     );
@@ -433,11 +436,15 @@ describe("navigation and status bar", () => {
     const finishStreams: ((value: unknown) => void)[] = [];
     let opens = 0;
     let failStop = true;
+    let oldChannelEnded = false;
+    let openedBeforeOldEnded = false;
+    let returnedBeforeOldEnded = false;
     invoke.mockImplementation(async (command, args) => {
       if (command === "list_kubernetes_pods")
         return { ...KUBERNETES_PODS, namespace: args?.["namespace"], items: [] };
       if (command === "open_kubernetes_pod_watch") {
         opens += 1;
+        if (opens > 1 && !oldChannelEnded) openedBeforeOldEnded = true;
         if (opens === 1)
           return await new Promise((resolve) => {
             resolveOpen = resolve;
@@ -487,17 +494,26 @@ describe("navigation and status bar", () => {
         fieldSelector: null,
       },
       () => undefined,
-    );
+    ).then((lease) => {
+      returnedBeforeOldEnded = !oldChannelEnded;
+      return lease;
+    });
     await Promise.resolve();
     await Promise.resolve();
     const opensWhileOldActive = opens;
     expect(statusBar()).toHaveTextContent("namespace replacement");
     expect(statusBar()).not.toHaveTextContent("namespace workloads");
     failStop = false;
+    expect(finishStreams[0]).toBeTypeOf("function");
+    oldChannelEnded = true;
     finishStreams[0]?.("stopped");
     const lease = await reacquire;
+    const nextSubscription = lease.identity.subscription_id;
     await lease.release();
     view.unmount();
+    expect(openedBeforeOldEnded).toBe(false);
+    expect(returnedBeforeOldEnded).toBe(false);
+    expect(nextSubscription).toBe("kube-watch-2");
     expect(opensWhileOldActive).toBe(1);
   });
 
