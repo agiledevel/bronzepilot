@@ -22,6 +22,115 @@ async function selectWorkloads(page: Page): Promise<void> {
     .click();
 }
 
+for (const length of [75, 98, 128] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test(`forbidden guidance stays readable for ${length}-character context in ${theme}`, async ({
+      page,
+    }) => {
+      const contextLabel = `context-${"a".repeat(length - 8)}`;
+      await page.setViewportSize({ width: 720, height: 480 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript((label) => {
+        const invoke = async (command: string): Promise<unknown> => {
+          switch (command) {
+            case "get_appearance_settings":
+              return { theme: "system", density: "comfortable" };
+            case "get_credential_storage_status":
+              return { mode: "session_only" };
+            case "list_kubernetes_credentials":
+              return [
+                {
+                  credential_handle: "kubecred-AAAAAAAAAAAAAAAAAAAAAA",
+                  context_label: label,
+                  storage_mode: "session_only",
+                },
+              ];
+            case "open_kubernetes_session":
+              return {
+                session_id: "kube-session-15",
+                context_label: label,
+                storage_mode: "session_only",
+              };
+            case "list_kubernetes_pods":
+              throw {
+                code: "KUBERNETES_FORBIDDEN",
+                action: command,
+                target: null,
+                retryable: false,
+                message: "The Kubernetes API server denied the request for this credential.",
+              };
+            default:
+              return null;
+          }
+        };
+        Object.assign(globalThis, { isTauri: true, __TAURI_INTERNALS__: { invoke } });
+      }, contextLabel);
+      await page.goto("/");
+      await selectWorkloads(page);
+      await page.getByRole("button", { name: "Load saved contexts" }).click();
+      await page.getByRole("button", { name: "Open Kubernetes session" }).click();
+      await page.getByRole("textbox", { name: "Namespace" }).fill("denied");
+      await page.getByRole("button", { name: "List Pods" }).click();
+      const alert = page.getByRole("alert");
+      await expect(alert).toContainText(contextLabel);
+      await expect(alert).toContainText("denied");
+      await expect(alert).toContainText(/another namespace|another credential/iu);
+      const geometry = await alert.evaluate((element) => {
+        const card = element.getBoundingClientRect();
+        const main = element.closest("main");
+        if (main === null) throw new Error("Workloads main is missing");
+        const lines: { left: number; right: number; top: number; bottom: number }[] = [];
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node !== null) {
+          if ((node.textContent ?? "").trim() !== "") {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const rect of range.getClientRects())
+              if (rect.width > 0 && rect.height > 0)
+                lines.push({
+                  left: rect.left,
+                  right: rect.right,
+                  top: rect.top,
+                  bottom: rect.bottom,
+                });
+          }
+          node = walker.nextNode();
+        }
+        return {
+          card: { left: card.left, right: card.right, top: card.top, bottom: card.bottom },
+          lines,
+          mainWidth: main.clientWidth,
+          mainScrollWidth: main.scrollWidth,
+          viewportWidth: innerWidth,
+          viewportHeight: innerHeight,
+        };
+      });
+      expect(geometry.lines.length).toBeGreaterThan(0);
+      expect
+        .soft(geometry.mainScrollWidth, "main horizontal overflow")
+        .toBeLessThanOrEqual(geometry.mainWidth);
+      for (const line of geometry.lines) {
+        expect
+          .soft(line.left, "alert line left")
+          .toBeGreaterThanOrEqual(Math.max(0, geometry.card.left));
+        expect
+          .soft(line.right, "alert line right")
+          .toBeLessThanOrEqual(Math.min(geometry.card.right, geometry.viewportWidth));
+        expect
+          .soft(line.top, "alert line top")
+          .toBeGreaterThanOrEqual(Math.max(0, geometry.card.top));
+        expect
+          .soft(line.bottom, "alert line bottom")
+          .toBeLessThanOrEqual(Math.min(geometry.card.bottom, geometry.viewportHeight));
+      }
+      await page.getByRole("textbox", { name: "Namespace" }).fill("draft-only");
+      await expect(alert).toContainText("denied");
+      await expect(alert).not.toContainText("draft-only");
+    });
+  }
+}
+
 for (const label of ["synthetic-workloads", `context-${"a".repeat(67)}`]) {
   test(`keeps footer identities within the viewport for a ${label.length}-character context`, async ({
     page,
@@ -506,6 +615,28 @@ for (const size of [
     theme: "light",
   },
   { width: 720, height: 480, minimum: 6, contextLabel: `context-${"a".repeat(67)}`, theme: "dark" },
+  {
+    width: 720,
+    height: 480,
+    minimum: 6,
+    contextLabel: `context-${"a".repeat(90)}`,
+    theme: "light",
+  },
+  { width: 720, height: 480, minimum: 6, contextLabel: `context-${"a".repeat(90)}`, theme: "dark" },
+  {
+    width: 720,
+    height: 480,
+    minimum: 6,
+    contextLabel: `context-${"a".repeat(120)}`,
+    theme: "light",
+  },
+  {
+    width: 720,
+    height: 480,
+    minimum: 6,
+    contextLabel: `context-${"a".repeat(120)}`,
+    theme: "dark",
+  },
 ] as const) {
   test(`measures whole Pod rows at ${size.width}x${size.height} with ${size.contextLabel.length}-character context ${size.theme ?? "system"}`, async ({
     page,
@@ -586,7 +717,7 @@ for (const size of [
       }).length;
     });
     await testInfo.attach("whole-pod-rows", { body: String(wholeRows), contentType: "text/plain" });
-    if (size.contextLabel.length === 75) {
+    if (size.contextLabel.length >= 75) {
       const bounds = await page
         .getByRole("heading", { level: 1, name: /Workloads/u })
         .evaluate((heading) => {
