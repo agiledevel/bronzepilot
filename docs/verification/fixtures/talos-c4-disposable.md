@@ -58,7 +58,7 @@ named only that one and packets F1 to F5.
 | Versions                    | Set by TP02 and by each later version update, in this table, before provisioning                                                                                                                                           |
 | Host changes                | The [recorded commands](#applied-host-remediation-owner-approved-2026-10-09) with only the zone and bridge names replaced, removed in the same session by the [restoration checklist](#teardown-and-restoration-checklist) |
 | Actions on the fixture      | Those recorded below for F1, F3 and F4, with the new names                                                                                                                                                                 |
-| Rows                        | TP02, TP03, TP04, TP06, TP12, TP20, TP23, TP24, TP25 and TP29                                                                                                                                                              |
+| Rows                        | TP02, TP03, TP04, TP06, TP12, TP20, TP23, TP24, TP25, TP26 and TP29                                                                                                                                                        |
 
 If the bridge gets another name, bind nothing and add no forwarding rule. Destroy
 the fixture and complete the restoration checklist at once. A row may add a
