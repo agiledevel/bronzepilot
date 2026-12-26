@@ -1053,3 +1053,157 @@ async fn closing_session_cancels_probe_admitted_before_owner_registration() {
 async fn closing_session_cancels_probe_while_owner_handles_idle_status() {
     close_during_admission(true).await;
 }
+
+async fn close_followup_around_status_drain(wait_for_drain: bool) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let sessions = TalosSessionStore::default();
+    let config = b"context: synthetic\ncontexts:\n  synthetic:\n    endpoints: [192.0.2.1]\n    nodes: [192.0.2.1]\n    ca: YQ==\n    crt: Yg==\n    key: Yw==\n";
+    let id = sessions
+        .insert(Zeroizing::new(config.to_vec()))
+        .unwrap_or_else(|e| panic!("insert synthetic session: {e:?}"))
+        .session_id;
+    let input = sessions
+        .probe_input(&id, "192.0.2.1")
+        .unwrap_or_else(|e| panic!("copy follow-up target: {e:?}"));
+    let (events, mut first_events) = mpsc::unbounded_channel();
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let first_id = id.clone();
+    let first = tokio::spawn(async move {
+        s.talos_probe(
+            &p,
+            Zeroizing::new(b"cancel-hold-terminal".to_vec()),
+            vec!["192.0.2.1".into()],
+            "192.0.2.1".into(),
+            first_id,
+            move |event| events.send(event).map_err(|_| ()),
+        )
+        .await
+    });
+    assert_eq!(next(&mut first_events).await.sequence, "0");
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let mut status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(
+        service.stop_talos_probe(&id),
+        "first session must own the first probe"
+    );
+    peer.marker("cancel-outcomes-sent").await;
+    finished(first).await;
+    assert!(
+        timeout(OVERLAP, first_events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("first callback must close before status drain"))
+            .is_none()
+    );
+    assert!(
+        !status.is_finished(),
+        "the earlier status must still be draining when the first probe completes"
+    );
+    std::fs::remove_file(peer.dir.path().join("probe"))
+        .unwrap_or_else(|e| panic!("clear first probe marker: {e}"));
+    if wait_for_drain {
+        assert!(
+            timeout(Duration::from_secs(7), &mut status)
+                .await
+                .unwrap_or_else(|_| panic!("held status must time out within its bound"))
+                .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+                .is_err()
+        );
+    }
+    let (events, mut followup_events) = mpsc::unbounded_channel();
+    let mut followup = Box::pin(service.talos_probe(
+        &peer.executable,
+        input.config,
+        input.endpoints,
+        input.node,
+        input.session_id,
+        move |event| events.send(event).map_err(|_| ()),
+    ));
+    poll_fn(|cx| {
+        assert!(
+            followup.as_mut().poll(cx).is_pending(),
+            "follow-up must yield before owner handoff"
+        );
+        Poll::Ready(())
+    })
+    .await;
+    let foreign = service.stop_talos_probe("foreign-session");
+    let stopped = service.stop_talos_probe(&id);
+    let stopped_at_close = service.stop_talos_probe(&id);
+    let removed = sessions
+        .remove(&id)
+        .unwrap_or_else(|e| panic!("remove synthetic session: {e:?}"));
+    let result = timeout(Duration::from_secs(8), &mut followup).await;
+    let survived = result.is_err();
+    let mut snapshots = 0;
+    let callback_closed = timeout(OVERLAP, async {
+        while followup_events.recv().await.is_some() {
+            snapshots += 1;
+        }
+    })
+    .await
+    .is_ok();
+    let dispatched = peer.dir.path().join("probe").exists();
+    if survived {
+        assert!(
+            service.stop_talos_probe(&id),
+            "cleanup must cancel the leaked follow-up"
+        );
+        timeout(OVERLAP, &mut followup)
+            .await
+            .unwrap_or_else(|_| panic!("cleanup cancellation must finish"))
+            .unwrap_or_else(|e| panic!("cleanup cancellation failed: {e:?}"));
+    }
+    drop(followup);
+    if !wait_for_drain {
+        assert!(
+            timeout(Duration::from_secs(7), &mut status)
+                .await
+                .unwrap_or_else(|_| panic!("held status must time out within its bound"))
+                .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+                .is_err()
+        );
+    }
+    service.shutdown().await;
+    println!(
+        "follow-up close: drain_first={wait_for_drain}, first_stop={stopped}, close_stop={stopped_at_close}, removed={removed}, dispatched={dispatched}, snapshots={snapshots}, survived={survived}, callback_closed_before_shutdown={callback_closed}"
+    );
+    assert!(
+        !foreign,
+        "a different session must not cancel the follow-up"
+    );
+    assert!(
+        stopped && stopped_at_close,
+        "the waiting follow-up must remain cancellable during the earlier status drain"
+    );
+    assert!(removed, "close removes the selected session");
+    assert!(
+        !dispatched,
+        "a removed session's follow-up must not reach a helper"
+    );
+    assert_eq!(
+        snapshots, 0,
+        "a removed session's follow-up must not produce a snapshot"
+    );
+    assert!(
+        !survived,
+        "a removed session's follow-up must settle within the bound"
+    );
+    assert!(
+        callback_closed,
+        "the follow-up callback must close before global shutdown"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_followup_session_during_previous_status_drain() {
+    close_followup_around_status_drain(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_followup_session_after_previous_status_drain_control() {
+    close_followup_around_status_drain(true).await;
+}
