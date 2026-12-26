@@ -10,6 +10,10 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 #[path = "vault/contract.rs"]
 mod contract;
+
+#[cfg(test)]
+#[path = "vault/alias_contract.rs"]
+mod alias_contract;
 mod provider;
 
 use super::EncryptionKey;
