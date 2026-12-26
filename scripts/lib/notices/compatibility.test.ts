@@ -1,8 +1,13 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { LICENSE_PATH } from "./payload";
 import { MANIFEST_PATH } from "./render";
+
+/** Digest of https://www.gnu.org/licenses/gpl-3.0.txt, which must never be edited. */
+const GPL_3_SHA256 = "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986";
 
 /**
  * Licence identifiers that were reviewed as compatible with GPL-3.0-only
@@ -30,6 +35,15 @@ function identifiers(expression: string): string[] {
     .split(/\s+(?:AND|OR)\s+/u)
     .map((part) => part.trim());
 }
+
+describe("application licence", () => {
+  it("is the unchanged official GPL version 3 text", () => {
+    const digest = createHash("sha256")
+      .update(readFileSync(resolve(LICENSE_PATH)))
+      .digest("hex");
+    expect(digest).toBe(GPL_3_SHA256);
+  });
+});
 
 describe("licences of redistributed components", () => {
   it("are all reviewed as compatible with the application licence", () => {

@@ -25,6 +25,13 @@ describe("dependency inventory generation", () => {
     expect(classifyGoLicense(["see the attached terms"])).toBe("unknown");
     // Ambiguity is reported as unknown instead of guessing an SPDX identifier.
     expect(classifyGoLicense([mit, apache])).toBe("unknown");
+    // A GNU text next to a permissive one must not pass as the permissive one.
+    const gpl =
+      "                    GNU GENERAL PUBLIC LICENSE\n                       Version 2, June 1991";
+    expect(classifyGoLicense([gpl, mit])).toBe("unknown");
+    const mpl =
+      "Mozilla Public License Version 2.0\nmeans either the GNU General Public License, Version 2.0";
+    expect(classifyGoLicense([mpl])).toBe("MPL-2.0");
   });
 
   it("splits concatenated JSON objects including braces inside strings", () => {

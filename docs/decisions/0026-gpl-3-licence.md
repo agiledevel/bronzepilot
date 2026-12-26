@@ -25,16 +25,23 @@ Reviewed on 2026-12-26 against the 626 components in the [notice manifest](../..
 - MIT, ISC, BSD, Zlib, 0BSD, Unlicense, CC0-1.0, Unicode-3.0 and Apache-2.0 components can be combined with GPL version 3.
 - MPL-2.0 components can be combined unless a file says that it is "Incompatible With Secondary Licenses". No source file of the 14 Rust and Go components says so. `dompurify` also offers Apache-2.0.
 - `security-framework` carries the Apple Public Source License for documentation comments adapted from Apple. That licence conflicts with the GPL, but comments are not part of the built application, and the crate's code is MIT or Apache-2.0.
-- The Windows application links Microsoft's WebView2 loader, which has a BSD-style licence. Its text was missing from the notices and was added with this decision.
+- The Windows application links Microsoft's WebView2 loader, which has a BSD-style licence. Its text was missing from the notices and was added with this decision. The loader comes without source code. This review treats it as a System Library in the sense of section 1 of the GPL, because it only connects the application to the WebView2 runtime of Windows.
+
+**Not covered by this review.** The manifest lists npm, Rust and Go components only. A package can contain more:
+
+- The AppImage also carries system libraries from the build system, among them WebKitGTK, GTK, GLib and GStreamer. Several are under the LGPL, which asks for their licence texts and source code. The DEB and RPM use the libraries of the installed system instead.
+- The Go and Rust standard libraries are compiled into the programs, and the Windows installer contains the NSIS stub.
+
+[TP07](../implementation-plan.md#tp07--final-linux-artifacts) and TP10 close these gaps before any package is public.
 
 ## Consequences
 
 - Anyone may redistribute or sell copies, but must offer the source code and pass on the same rights.
-- The source of each release is the tagged revision in this repository.
+- The source of the application is the tagged revision in this repository. Libraries that a package adds need their own source offer.
 - The licence gives no right to the name Bronzepilot.
 - A later change of licence needs the agreement of everyone who has contributed code.
 - This is a technical review, not legal advice.
 
 ## Verification
 
-A unit test fails when a shipped component has a licence outside the reviewed list. `pnpm notices:check-packaged` fails when a package lacks the licence text or contains a different one; it runs on the Linux DEB in the packaging workflow. macOS and Windows packages are TP10.
+A unit test fails when a shipped component has a licence outside the reviewed list. `pnpm notices:check-packaged` fails when a package lacks the licence text or contains a different one; it runs on the Linux DEB in the packaging workflow. The RPM and AppImage are TP07, and the macOS and Windows packages are TP10.

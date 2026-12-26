@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -106,6 +106,24 @@ describe("packaged legal payload inspection", () => {
     expect(problems(payload({ ...files, [LICENSE_PATH]: "other terms\n" }))).toEqual([
       "LICENSE:tampered",
     ]);
+  });
+
+  it("rejects a licence entry that is not a regular file", () => {
+    const files = {
+      [PACKAGED_FILE_NAMES[0] ?? ""]: rendered.notices,
+      [PACKAGED_FILE_NAMES[1] ?? ""]: rendered.manifestJson,
+    };
+    const problems = (root: string): string[] =>
+      inspectPayload({ expected, payloadRoot: root }).problems.map(
+        (problem) => `${problem.path}:${problem.kind}`,
+      );
+    const withDirectory = payload(files);
+    mkdirSync(join(withDirectory, LICENSE_PATH));
+    expect(problems(withDirectory)).toEqual(["LICENSE:malformed"]);
+    const withLink = payload(files);
+    const target = join(payload({ [LICENSE_PATH]: license }), LICENSE_PATH);
+    symlinkSync(target, join(withLink, LICENSE_PATH));
+    expect(problems(withLink)).toEqual(["LICENSE:malformed"]);
   });
 
   it("reports a tampered packaged file", () => {

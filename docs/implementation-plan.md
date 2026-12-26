@@ -32,20 +32,21 @@ Milestones run in this order. TP31 waits for the owner's tag, so milestone 3 sta
 
 Only the owner can do these. Agents prepare them and then wait.
 
-| Action                                                                                                                    | Needed for                         | Until then                    |
-| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------- |
-| Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                        | TP01, and so every other row       | Nothing starts                |
-| Search the trademark registers for the name                                                                               | TP18, then TP31                    | No public package             |
-| Accept or reject the foundation, in writing                                                                               | TP09, then milestone 2             | Foundation fixes continue     |
-| Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                | TP22                               | The design stays as it is     |
-| Decide between Talos 1.14 and 1.15 after TP09                                                                             | Milestone 2 fixtures               | Talos 1.14                    |
-| Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos)) | TP64                               | Upstream only                 |
-| Review the trust rules for kubeconfig exec plugins                                                                        | That part of TP23                  | Exec plugins stay rejected    |
-| Find two or three operators for a short test                                                                              | TP29                               | Milestone 2 stays open        |
-| Provide a Mac and a Windows 11 machine                                                                                    | TP10, TP14, v1                     | The preview covers Linux only |
-| Review the specification of each new milestone                                                                            | TP40, TP50, TP60, TP70, TP80, TP90 | The milestone does not start  |
-| Push the test tag and the preview tag                                                                                     | TP15, TP31                         | Drafts only                   |
-| Provide signing credentials                                                                                               | TP93                               | Unsigned development packages |
+| Action                                                                                                                                                     | Needed for                         | Until then                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------- |
+| Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                                                         | TP01, and so every other row       | Nothing starts                |
+| Search the trademark registers for the name                                                                                                                | TP18, then TP31                    | No public package             |
+| Accept or reject the foundation, in writing                                                                                                                | TP09, then milestone 2             | Foundation fixes continue     |
+| Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                                                 | TP22                               | The design stays as it is     |
+| Decide between Talos 1.14 and 1.15 after TP09                                                                                                              | Milestone 2 fixtures               | Talos 1.14                    |
+| Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos))                                  | TP64                               | Upstream only                 |
+| Review the trust rules for kubeconfig exec plugins                                                                                                         | That part of TP23                  | Exec plugins stay rejected    |
+| Find two or three operators for a short test                                                                                                               | TP29                               | Milestone 2 stays open        |
+| Provide a Mac and a Windows 11 machine                                                                                                                     | TP10, TP14, v1                     | The preview covers Linux only |
+| Decide whether to add an explicit linking permission for Microsoft's WebView2 loader to the licence (recommended, [0026](decisions/0026-gpl-3-licence.md)) | TP10                               | No public Windows package     |
+| Review the specification of each new milestone                                                                                                             | TP40, TP50, TP60, TP70, TP80, TP90 | The milestone does not start  |
+| Push the test tag and the preview tag                                                                                                                      | TP15, TP31                         | Drafts only                   |
+| Provide signing credentials                                                                                                                                | TP93                               | Unsigned development packages |
 
 ## Milestone 1: foundation
 
@@ -127,6 +128,8 @@ Rows F9-02 to F9-07 in the [package evidence](verification/f9-linux-packages.md)
 
 Rows F9-08 to F9-10: production exclusion and notices checked in the actual payload of all three formats, tamper tests, per-format scans, and a recorded signing feasibility without invented credentials.
 
+The [licence review](decisions/0026-gpl-3-licence.md) covers only npm, Rust and Go components. Accept when a generated list names every other library in the AppImage with its version, licence text and the address of its exact source, the Go and Rust standard libraries have their notices, and a package with an unlisted library fails the check.
+
 ### TP08 — Budgets
 
 A reproducible command records hardware, OS, WebView, display, revision, method and repetitions. Measure cold and warm start, interaction latency for the main views, idle CPU and memory, and growth under a sustained stream, as distributions. Report native, real-cluster and synthetic load separately, using the [initial performance fixture](design.md#verification-strategy). Derive each budget from the measurement with a written margin, and show that a deliberate overrun fails. Never raise the 256-event probe cap for a measurement.
@@ -137,7 +140,7 @@ Every milestone 1 criterion links to a result on the final revision or is listed
 
 ### TP10 — macOS and Windows packages
 
-Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows 11. A newer system does not prove the minimum ([decision 0010](decisions/0010-macos-minimum-webview.md)). Repeat TP06 and TP07 with the DMG and NSIS installers, Keychain and Credential Manager. Review whether macOS should mirror the View menu, as a proposal only. The `Win11 Jump` virtual machine is not a test target.
+Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows 11. A newer system does not prove the minimum ([decision 0010](decisions/0010-macos-minimum-webview.md)). Repeat TP06 and TP07 with the DMG and NSIS installers, Keychain and Credential Manager. Add the notice for the NSIS stub. Review whether macOS should mirror the View menu, as a proposal only. The `Win11 Jump` virtual machine is not a test target.
 
 ### TP11 to TP18
 
