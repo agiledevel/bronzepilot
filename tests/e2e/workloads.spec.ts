@@ -22,6 +22,333 @@ async function selectWorkloads(page: Page): Promise<void> {
     .click();
 }
 
+for (const label of ["synthetic-workloads", `context-${"a".repeat(67)}`]) {
+  test(`keeps footer identities within the viewport for a ${label.length}-character context`, async ({
+    page,
+  }) => {
+    await page.addInitScript((contextLabel) => {
+      const invoke = async (
+        command: string,
+        args: Record<string, unknown> = {},
+      ): Promise<unknown> => {
+        switch (command) {
+          case "get_appearance_settings":
+            return { theme: "system", density: "comfortable" };
+          case "get_credential_storage_status":
+            return { mode: "persistent_with_session_only" };
+          case "list_kubernetes_credentials":
+            return [
+              {
+                credential_handle: "kubecred-AAAAAAAAAAAAAAAAAAAAAA",
+                context_label: contextLabel,
+                storage_mode: "session_only",
+              },
+            ];
+          case "open_kubernetes_session":
+            return {
+              session_id: "kube-session-15",
+              context_label: contextLabel,
+              storage_mode: "session_only",
+            };
+          case "list_kubernetes_pods":
+            return {
+              session_id: "kube-session-15",
+              namespace: "default",
+              resource_version: "rv-1",
+              complete: true,
+              items: [],
+            };
+          case "import_talosconfig":
+            return {
+              session_id: "talos-session-1",
+              context_name: "synthetic-talos",
+              endpoints: ["10.79.0.2"],
+              nodes: ["10.79.0.4"],
+              storage_mode: "session_only",
+            };
+          case "start_talos_probe": {
+            const channel = args.channel;
+            if (typeof channel !== "object" || channel === null) throw new Error("missing channel");
+            Reflect.set(globalThis, "__emitTalos", () => {
+              const callback: unknown = Reflect.get(channel, "onmessage");
+              if (typeof callback !== "function") throw new Error("missing channel callback");
+              callback({
+                session_id: "talos-session-1",
+                state: "healthy",
+                version: "v1.14.1",
+                stage: "running",
+                ready: true,
+                deleted: false,
+                sequence: "0",
+                generation: "1",
+                snapshot: true,
+              });
+            });
+            return await new Promise(() => undefined);
+          }
+          default:
+            return null;
+        }
+      };
+      Object.assign(globalThis, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          invoke,
+          transformCallback: () => 1,
+          unregisterCallback: () => undefined,
+        },
+      });
+    }, label);
+    await page.goto("/");
+    await selectWorkloads(page);
+    await page.getByRole("button", { name: "Load saved contexts" }).click();
+    await page.getByRole("button", { name: "Open Kubernetes session" }).click();
+    await page.getByRole("button", { name: "List Pods" }).click();
+    await expect(page.getByText("No Pods were found in this namespace.")).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Primary" })
+      .getByRole("button", { name: "Talos" })
+      .click();
+    await page.getByRole("button", { name: "Import Talos config" }).click();
+    await page.getByRole("button", { name: "Start read probe" }).click();
+    await page.waitForFunction(() => typeof Reflect.get(globalThis, "__emitTalos") === "function");
+    await page.evaluate(() => {
+      const send: unknown = Reflect.get(globalThis, "__emitTalos");
+      if (typeof send === "function") send();
+    });
+    await expect(page.getByText("Talos: healthy")).toBeVisible();
+    const footer = page.getByRole("contentinfo", { name: "Status bar" });
+    for (const size of WINDOW_SIZES) {
+      await page.setViewportSize(size);
+      for (const view of ["Home", "Workloads"]) {
+        await page
+          .getByRole("navigation", { name: "Primary" })
+          .getByRole("button", { name: view })
+          .click();
+        await expect(footer).toContainText("namespace default");
+        await expect(footer).toContainText("10.79.0.4");
+        await expect(footer).toContainText("healthy");
+        await expect(footer).toContainText(/vault/iu);
+        await expect(footer).toContainText(/session-only/iu);
+        for (const [name, term] of [
+          ["Kubernetes", "namespace default"],
+          ["Talos", "10.79.0.4"],
+          ["Talos", "healthy"],
+          ["Credentials", "vault"],
+          ["Credentials", "session-only"],
+        ] as const) {
+          const value = await footer.locator("dd").evaluateAll(
+            (items, expected) => {
+              const item = items.find((element) =>
+                element.parentElement?.querySelector("dt")?.textContent?.includes(expected.name),
+              );
+              if (item === undefined) return null;
+              const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+              let node = walker.nextNode();
+              while (node !== null) {
+                const start = node.textContent?.indexOf(expected.term) ?? -1;
+                if (start >= 0) {
+                  const range = document.createRange();
+                  range.setStart(node, start);
+                  range.setEnd(node, start + expected.term.length);
+                  const text = range.getBoundingClientRect();
+                  const container = item.getBoundingClientRect();
+                  const footerBox = item.closest("footer")?.getBoundingClientRect();
+                  return {
+                    left: text.left,
+                    right: text.right,
+                    width: text.width,
+                    containerLeft: container.left,
+                    containerRight: container.right,
+                    footerLeft: footerBox?.left ?? 0,
+                    footerRight: footerBox?.right ?? 0,
+                    viewport: innerWidth,
+                  };
+                }
+                node = walker.nextNode();
+              }
+              return null;
+            },
+            { name, term },
+          );
+          expect(value).not.toBeNull();
+          if (value === null) throw new Error(`footer value is missing: ${name}`);
+          expect(value.width).toBeGreaterThan(0);
+          expect(value.left).toBeGreaterThanOrEqual(
+            Math.max(value.footerLeft, value.containerLeft),
+          );
+          expect(value.right).toBeLessThanOrEqual(
+            Math.min(value.footerRight, value.containerRight, value.viewport),
+          );
+        }
+      }
+    }
+  });
+}
+
+for (const transition of ["start", "stop"] as const) {
+  test(`keyboard focus follows the ${transition} watch transition`, async ({ page }) => {
+    await page.addInitScript(() => {
+      let finish: ((value: string) => void) | undefined;
+      const invoke = async (
+        command: string,
+        args: Record<string, unknown> = {},
+      ): Promise<unknown> => {
+        switch (command) {
+          case "get_appearance_settings":
+            return { theme: "system", density: "comfortable" };
+          case "get_credential_storage_status":
+            return { mode: "session_only" };
+          case "list_kubernetes_credentials":
+            return [
+              {
+                credential_handle: "kubecred-AAAAAAAAAAAAAAAAAAAAAA",
+                context_label: "synthetic-workloads",
+                storage_mode: "session_only",
+              },
+            ];
+          case "open_kubernetes_session":
+            return {
+              session_id: "kube-session-15",
+              context_label: "synthetic-workloads",
+              storage_mode: "session_only",
+            };
+          case "list_kubernetes_pods":
+            return {
+              session_id: "kube-session-15",
+              namespace: "default",
+              resource_version: "rv-1",
+              complete: true,
+              items: [],
+            };
+          case "open_kubernetes_pod_watch":
+            return { session_id: "kube-session-15", subscription_id: "kube-watch-1" };
+          case "acknowledge_kubernetes_pod_watch":
+            return true;
+          case "stream_kubernetes_pod_watch": {
+            const channel = args.channel;
+            if (typeof channel !== "object" || channel === null || !("onmessage" in channel))
+              throw new Error("missing channel");
+            Reflect.set(globalThis, "__emitWatch", (sequence: string, change: string) => {
+              const callback: unknown = Reflect.get(channel, "onmessage");
+              if (typeof callback !== "function") throw new Error("missing channel callback");
+              callback({
+                session_id: "kube-session-15",
+                subscription_id: "kube-watch-1",
+                generation: "1",
+                sequence,
+                change,
+                items: [],
+                pod: null,
+                uid: null,
+                name: null,
+              });
+            });
+            return await new Promise((resolve) => {
+              finish = resolve;
+            });
+          }
+          case "stop_kubernetes_pod_watch":
+            finish?.("stopped");
+            return true;
+          case "close_kubernetes_session":
+            return true;
+          default:
+            return null;
+        }
+      };
+      Object.assign(globalThis, {
+        isTauri: true,
+        __TAURI_INTERNALS__: {
+          invoke,
+          transformCallback: () => 1,
+          unregisterCallback: () => undefined,
+        },
+      });
+    });
+    await page.goto("/");
+    await selectWorkloads(page);
+    await page.getByRole("button", { name: "Load saved contexts" }).click();
+    await page.getByRole("button", { name: "Open Kubernetes session" }).click();
+    await page.getByRole("button", { name: "List Pods" }).click();
+    await expect(page.getByText("No Pods were found in this namespace.")).toBeVisible();
+    const start = page.getByRole("button", { name: "Start live watch" });
+    await start.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("button", { name: "Stop live watch" })).toBeVisible();
+    await page.waitForFunction(() => typeof Reflect.get(globalThis, "__emitWatch") === "function");
+    await page.evaluate(() => {
+      const send: unknown = Reflect.get(globalThis, "__emitWatch");
+      if (typeof send === "function") {
+        send("1", "snapshot_begin");
+        send("2", "snapshot_complete");
+      }
+    });
+    await expect(page.getByText("Live Pod updates are current.")).toBeVisible();
+    const stop = page.getByRole("button", { name: "Stop live watch" });
+    if (transition === "start") {
+      await expect(stop).toBeFocused();
+    } else {
+      await stop.focus();
+      await page.keyboard.press("Enter");
+      await expect(start).toBeFocused();
+    }
+  });
+}
+
+test("closing a session returns keyboard focus to a usable session control", async ({ page }) => {
+  await page.addInitScript(() => {
+    const invoke = async (command: string): Promise<unknown> => {
+      switch (command) {
+        case "get_appearance_settings":
+          return { theme: "system", density: "comfortable" };
+        case "get_credential_storage_status":
+          return { mode: "session_only" };
+        case "list_kubernetes_credentials":
+          return [
+            {
+              credential_handle: "kubecred-AAAAAAAAAAAAAAAAAAAAAA",
+              context_label: "synthetic-workloads",
+              storage_mode: "session_only",
+            },
+          ];
+        case "open_kubernetes_session":
+          return {
+            session_id: "kube-session-15",
+            context_label: "synthetic-workloads",
+            storage_mode: "session_only",
+          };
+        case "close_kubernetes_session":
+          return true;
+        default:
+          return null;
+      }
+    };
+    Object.assign(globalThis, { isTauri: true, __TAURI_INTERNALS__: { invoke } });
+  });
+  await page.goto("/");
+  await selectWorkloads(page);
+  await page.getByRole("button", { name: "Load saved contexts" }).click();
+  await page.getByRole("button", { name: "Open Kubernetes session" }).click();
+  const close = page.getByRole("button", { name: "Close Kubernetes session" });
+  await close.focus();
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(
+      async () =>
+        (await page
+          .getByRole("combobox", { name: "Saved Kubernetes context" })
+          .evaluate((element) => element === document.activeElement)) ||
+        (await page
+          .getByRole("button", { name: "Load saved contexts" })
+          .evaluate((element) => element === document.activeElement)) ||
+        (await page
+          .getByRole("button", { name: "Open Kubernetes session" })
+          .evaluate((element) => element === document.activeElement)),
+    )
+    .toBe(true);
+});
+
 test("the saved context picker supports keyboard selection and cancellation", async ({ page }) => {
   await page.addInitScript(() => {
     const invoke = async (

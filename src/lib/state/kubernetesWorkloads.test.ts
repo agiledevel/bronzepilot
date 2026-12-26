@@ -1,8 +1,79 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { IpcTransport } from "../ipc/transport";
+import * as watchRegistry from "../ipc/kubernetesPodWatchRegistry";
 import { KubernetesWorkloadsState } from "./kubernetesWorkloads.svelte";
 
 describe("Kubernetes workload watch state", () => {
+  it("does not dispatch a superseded reconnect after the previous channel ends", async () => {
+    const acquisitions = vi.spyOn(watchRegistry, "acquireKubernetesPodWatch");
+    let handler: ((message: unknown) => void) | undefined;
+    let finish: ((value: unknown) => void) | undefined;
+    const invoke = vi.fn<IpcTransport["invoke"]>(async (command, args) => {
+      switch (command) {
+        case "list_kubernetes_credentials":
+          return [
+            {
+              credential_handle: "kubecred-AAAAAAAAAAAAAAAAAAAAAA",
+              context_label: "synthetic",
+              storage_mode: "session_only",
+            },
+          ];
+        case "open_kubernetes_session":
+          return {
+            session_id: "kube-session-7",
+            context_label: "synthetic",
+            storage_mode: "session_only",
+          };
+        case "list_kubernetes_pods":
+          return { ...snapshot, namespace: args?.["namespace"], items: [] };
+        case "open_kubernetes_pod_watch":
+          return { session_id: "kube-session-7", subscription_id: "kube-watch-1" };
+        case "acknowledge_kubernetes_pod_watch":
+          return true;
+        case "stop_kubernetes_pod_watch":
+          throw new Error("synthetic stop failure");
+        default:
+          return true;
+      }
+    });
+    const state = new KubernetesWorkloadsState({
+      invoke,
+      invokeChannel: async (_command, _args, callback) => {
+        handler = callback;
+        return await new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    });
+    await state.loadCredentials();
+    await state.openSession();
+    state.namespace = "workloads";
+    state.listPods();
+    const query = state.queryOptions();
+    if (query.enabled) await query.queryFn({ queryKey: query.queryKey });
+    const first = state.startWatch();
+    await vi.waitFor(() => expect(handler).toBeTypeOf("function"));
+    handler?.(watchEvent("1", "1", "snapshot_begin"));
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "acknowledge_kubernetes_pod_watch",
+        expect.objectContaining({ sequence: "1" }),
+      ),
+    );
+    handler?.(watchEvent("1", "2", "snapshot_complete"));
+    await vi.waitFor(() => expect(state.watchStatus).toBe("live"));
+    await state.stopWatch();
+    const reconnect = state.startWatch();
+    await vi.waitFor(() => expect(acquisitions).toHaveBeenCalledTimes(2));
+    state.namespace = "replacement";
+    state.listPods();
+    finish?.("stopped");
+    await Promise.all([first, reconnect]);
+    expect(
+      invoke.mock.calls.filter(([command]) => command === "open_kubernetes_pod_watch"),
+    ).toHaveLength(1);
+    await state.closeSession();
+  });
   beforeEach(() => {
     vi.restoreAllMocks();
   });

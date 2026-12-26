@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/svelte";
+import { act, render, screen, waitFor, within } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { MockedFunction } from "vitest";
@@ -223,6 +223,229 @@ describe("appearance menu", () => {
 });
 
 describe("navigation and status bar", () => {
+  it("explains a rejected watch with the applied target and a safe recovery step", async () => {
+    const user = userEvent.setup();
+    const { invoke } = createTransport();
+    const original = invoke.getMockImplementation();
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "open_kubernetes_pod_watch")
+        throw {
+          code: "KUBERNETES_UNAVAILABLE",
+          action: command,
+          target: null,
+          retryable: true,
+          message: "synthetic-secret-detail",
+        };
+      return await original?.(command, args);
+    });
+    render(PilotApp, { props: { transport: { invoke, invokeChannel: async () => "stopped" } } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads{Enter}");
+    await screen.findByRole("row", { name: /api-0 Running ready/u });
+    await user.click(screen.getByRole("button", { name: "Start live watch" }));
+    await screen.findByRole("button", { name: "Reconnect live watch" });
+    const message = screen.getByText("Warning").closest("[role='status']");
+    expect(message).not.toBeNull();
+    if (message === null) throw new Error("watch warning is missing");
+    expect(message).toHaveTextContent(/watch/iu);
+    expect(message).toHaveTextContent(/synthetic-kubernetes/iu);
+    expect(message).toHaveTextContent(/workloads/iu);
+    expect(message).toHaveTextContent(/retry|reconnect|try again|check/iu);
+    await user.clear(namespace);
+    await user.type(namespace, "draft-only");
+    expect(message).not.toHaveTextContent("draft-only");
+    expect(message).not.toHaveTextContent("synthetic-secret-detail");
+  });
+  it.each(["reconnect", "refocus"] as const)(
+    "does not retry a forbidden list on %s until explicit submission",
+    async (trigger) => {
+      const user = userEvent.setup();
+      const { transport, invoke } = createTransport();
+      render(PilotApp, { props: { transport } });
+      await openView(user, "Workloads");
+      await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+      await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+      invoke.mockRejectedValueOnce({
+        code: "KUBERNETES_FORBIDDEN",
+        action: "list_kubernetes_pods",
+        target: null,
+        retryable: false,
+        message: "Denied.",
+      });
+      await user.click(screen.getByRole("button", { name: "List Pods" }));
+      await screen.findByRole("alert");
+      await openView(user, "Home");
+      if (trigger === "reconnect") {
+        await act(async () => {
+          window.dispatchEvent(new Event("offline"));
+          window.dispatchEvent(new Event("online"));
+        });
+      } else {
+        const visibility = vi.spyOn(document, "visibilityState", "get");
+        try {
+          await act(async () => {
+            visibility.mockReturnValue("hidden");
+            window.dispatchEvent(new Event("visibilitychange"));
+            visibility.mockReturnValue("visible");
+            window.dispatchEvent(new Event("visibilitychange"));
+          });
+        } finally {
+          visibility.mockRestore();
+        }
+      }
+      expect(
+        invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
+      ).toHaveLength(1);
+      await openView(user, "Workloads");
+      await user.click(screen.getByRole("button", { name: "List Pods" }));
+      await waitFor(() =>
+        expect(
+          invoke.mock.calls.filter(([command]) => command === "list_kubernetes_pods"),
+        ).toHaveLength(2),
+      );
+    },
+  );
+  it("keeps the replacement query stopped when the old watch stop rejects late", async () => {
+    const user = userEvent.setup();
+    const { invoke } = createTransport();
+    const original = invoke.getMockImplementation();
+    let handler: ((message: unknown) => void) | undefined;
+    let rejectStop: ((reason: unknown) => void) | undefined;
+    let finish: ((value: unknown) => void) | undefined;
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "list_kubernetes_pods")
+        return {
+          ...KUBERNETES_PODS,
+          namespace: args?.["namespace"],
+          items: [
+            {
+              ...KUBERNETES_PODS.items[0],
+              namespace: args?.["namespace"],
+              name: "replacement-pod",
+            },
+          ],
+        };
+      if (command === "open_kubernetes_pod_watch")
+        return { session_id: KUBERNETES_SESSION.session_id, subscription_id: "kube-watch-1" };
+      if (command === "acknowledge_kubernetes_pod_watch") return true;
+      if (command === "stop_kubernetes_pod_watch")
+        return await new Promise((_resolve, reject) => {
+          rejectStop = reject;
+        });
+      return await original?.(command, args);
+    });
+    const transport: IpcTransport = {
+      invoke,
+      invokeChannel: async (_command, _args, callback) => {
+        handler = callback;
+        return await new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    };
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads{Enter}");
+    await screen.findByRole("row", { name: /replacement-pod Running ready/u });
+    await user.click(screen.getByRole("button", { name: "Start live watch" }));
+    await waitFor(() => expect(handler).toBeTypeOf("function"));
+    const send = async (sequence: string, change: string): Promise<void> => {
+      if (handler === undefined) throw new Error("watch channel did not open");
+      handler({
+        session_id: KUBERNETES_SESSION.session_id,
+        subscription_id: "kube-watch-1",
+        generation: "1",
+        sequence,
+        change,
+        items: [],
+        pod: null,
+        uid: null,
+        name: null,
+      });
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "acknowledge_kubernetes_pod_watch",
+          expect.objectContaining({ sequence }),
+        ),
+      );
+    };
+    await send("1", "snapshot_begin");
+    await send("2", "snapshot_complete");
+    await screen.findByText("Live Pod updates are current.");
+    await user.clear(namespace);
+    await user.type(namespace, "replacement{Enter}");
+    await screen.findByRole("row", { name: /replacement-pod Running ready/u });
+    await waitFor(() => expect(rejectStop).toBeTypeOf("function"));
+    await act(async () => {
+      rejectStop?.(new Error("synthetic stop failure"));
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Start live watch" })).toBeEnabled(),
+    );
+    expect(screen.queryByRole("button", { name: "Reconnect live watch" })).not.toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /replacement-pod Running ready/u })).toBeInTheDocument();
+    expect(statusBar()).toHaveTextContent("namespace replacement");
+    finish?.("stopped");
+  });
+  it("explains a rejected session with its context and a safe recovery step", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    invoke.mockRejectedValueOnce({
+      code: "KUBERNETES_UNAVAILABLE",
+      action: "open_kubernetes_session",
+      target: null,
+      retryable: true,
+      message: "synthetic-secret-detail",
+    });
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/open|session/iu);
+    expect(alert).toHaveTextContent(/synthetic-kubernetes/iu);
+    expect(alert).toHaveTextContent(/unavailable|connect/iu);
+    expect(alert).toHaveTextContent(/retry|try again|check/iu);
+    expect(alert).not.toHaveTextContent("synthetic-secret-detail");
+    expect(alert).not.toHaveTextContent("kubecred-AAAAAAAAAAAAAAAAAAAAAA");
+  });
+  it("explains an unavailable Pod list without following the draft or revealing raw details", async () => {
+    const user = userEvent.setup();
+    const { transport, invoke } = createTransport();
+    render(PilotApp, { props: { transport } });
+    await openView(user, "Workloads");
+    await user.click(screen.getByRole("button", { name: "Load saved contexts" }));
+    await user.click(await screen.findByRole("button", { name: "Open Kubernetes session" }));
+    const namespace = screen.getByRole("textbox", { name: "Namespace" });
+    await user.clear(namespace);
+    await user.type(namespace, "workloads");
+    invoke.mockRejectedValueOnce({
+      code: "KUBERNETES_UNAVAILABLE",
+      action: "list_kubernetes_pods",
+      target: null,
+      retryable: true,
+      message: "synthetic-secret-detail",
+    });
+    await user.click(screen.getByRole("button", { name: "List Pods" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/list.*pod|pod.*list/iu);
+    expect(alert).toHaveTextContent(/synthetic-kubernetes/iu);
+    expect(alert).toHaveTextContent(/workloads/iu);
+    expect(alert).toHaveTextContent(/unavailable|connect/iu);
+    expect(alert).toHaveTextContent(/retry|try again|check/iu);
+    await user.clear(namespace);
+    await user.type(namespace, "draft-only");
+    expect(alert).not.toHaveTextContent("draft-only");
+    expect(alert).not.toHaveTextContent("synthetic-secret-detail");
+  });
   it("shows an open context without claiming the initial draft was applied", async () => {
     const user = userEvent.setup();
     const { transport, invoke } = createTransport();
