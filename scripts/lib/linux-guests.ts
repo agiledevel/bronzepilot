@@ -247,6 +247,7 @@ export type GuestOperation =
  * Acquisition verifies a standalone base. Overlay creation must be exclusive,
  * verify its backing link, and refresh the base observations before launch.
  * Boot and probe may read from the owned child but cannot acquire or mutate host assets.
+ * Reap confirms child exit only when it completes without a cleanup failure.
  * Check base integrity before removal. The release-ownership operation only
  * prepares release. It must not schedule or perform release, even after abort.
  * A missed deadline retains ownership of unresolved effects for recovery.
@@ -322,7 +323,7 @@ export async function runGuest(
   ports: GuestPorts,
   signal: AbortSignal,
 ): Promise<GuestResult> {
-  const { observations: observed, nonce } = ports;
+  const { nonce } = ports;
   let stage = "preflight";
   let status = 0;
   let cleanupStage: string | undefined;
@@ -332,7 +333,9 @@ export async function runGuest(
   let pendingBoot: Promise<void> | undefined;
   const workSignal = AbortSignal.any([signal, AbortSignal.timeout(3_600_000)]);
   const interrupted = () =>
-    signal.aborted ? cancellationStatus(signal.reason) || 1 : cancellationStatus(observed.signal);
+    signal.aborted
+      ? cancellationStatus(signal.reason) || 1
+      : cancellationStatus(ports.observations.signal);
   const cancelled = () =>
     workSignal.aborted ? cancellationStatus(workSignal.reason) || 1 : interrupted();
 
@@ -357,18 +360,19 @@ export async function runGuest(
         else mutationPending = operation !== "probe";
       }
       operationSignal.throwIfAborted();
-      if (observed.signal) throw new Error("Guest run interrupted");
+      if (ports.observations.signal) throw new Error("Guest run interrupted");
     } catch (error) {
       status =
         cancelled() ||
         cancellationStatus(operationSignal.reason) ||
-        (launched ? observed.childStatus : 0) ||
+        (launched ? ports.observations.childStatus : 0) ||
         1;
       throw error;
     }
   }
   try {
     workSignal.throwIfAborted();
+    const observed = ports.observations;
     const image = parseGuestManifest(observed.manifest).images.find((entry) => entry.id === id);
     if (!image || !observed.reservationAvailable || !observed.safeRunDirectory) {
       throw new Error("Guest preflight failed");
@@ -376,18 +380,19 @@ export async function runGuest(
 
     ownership = "retain";
     await work("acquisition");
-    verifyBase(observed, image);
+    verifyBase(ports.observations, image);
     await work("overlay");
-    verifyBase(observed, image);
+    verifyBase(ports.observations, image);
     await work("launch");
     await work("boot");
     await work("probe");
-    status = observed.childStatus;
+    const proof = ports.observations;
+    status = proof.childStatus;
     if (status === 0) {
-      if (observed.overflow || observed.failure !== null) {
-        status = observed.failure === "hung-child" ? 124 : 1;
+      if (proof.overflow || proof.failure !== null) {
+        status = proof.failure === "hung-child" ? 124 : 1;
       } else {
-        validateGuestReport(observed.report, nonce, id);
+        validateGuestReport(proof.report, nonce, id);
       }
     }
   } catch {
@@ -406,9 +411,9 @@ export async function runGuest(
         if (
           withinCleanup() &&
           (await settledBeforeDeadline(ports.perform(operation, cleanupSignal), cleanupSignal)) &&
-          withinCleanup()
+          withinCleanup() &&
+          !ports.observations.cleanupFailure
         ) {
-          if (observed.cleanupFailure) cleanupStage ??= operation;
           return true;
         }
       } catch {
@@ -420,16 +425,18 @@ export async function runGuest(
 
     if (launched) await cleanup("shutdown");
     const reaped = !launched || (await cleanup("reap"));
-    if (status === 0 && observed.childStatus !== 0) {
-      status = observed.childStatus;
+    const { childStatus } = ports.observations;
+    if (status === 0 && childStatus !== 0) {
+      status = childStatus;
       stage = "reap";
     }
     if (pendingBoot && !(await settledBeforeDeadline(pendingBoot, cleanupSignal))) {
       cleanupStage ??= "boot";
     } else {
-      const removed = reaped && (await cleanup("remove-assets"));
+      const removed =
+        reaped && !ports.observations.cleanupFailure && (await cleanup("remove-assets"));
       const restored = await cleanup("verify-restoration");
-      if (removed && restored && !cleanupStage && !observed.cleanupFailure) {
+      if (removed && restored && !cleanupStage && !ports.observations.cleanupFailure) {
         const prepared = await cleanup("release-ownership");
         // Commit the terminal disposition in this turn, even if the abort timer
         // has not yet fired. The port can only prepare and never commits release.
@@ -437,7 +444,7 @@ export async function runGuest(
           ownership === "retain" &&
           prepared &&
           !cleanupStage &&
-          !observed.cleanupFailure &&
+          !ports.observations.cleanupFailure &&
           withinCleanup()
         ) {
           ownership = "release-authorized";
