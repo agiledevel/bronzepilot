@@ -1,6 +1,6 @@
 # 0022: Run CI in parallel lanes and verify locally with one command
 
-Date: 2026-12-26. Status: implemented under the owner's request to optimize the pipelines and local testing; hosted timings pending the first pull request. Amends [0014](0014-ci-scope-and-caching.md), [0016](0016-ci-test-tiering.md), [0018](0018-ci-feedback-and-cache-budgets.md) and [0020](0020-dependency-notice-generation.md).
+Date: 2026-12-26. Status: implemented under the owner's request to optimize the pipelines and local testing; measured on the first pull request. Amends [0014](0014-ci-scope-and-caching.md), [0016](0016-ci-test-tiering.md), [0018](0018-ci-feedback-and-cache-budgets.md) and [0020](0020-dependency-notice-generation.md).
 
 ## Context
 
@@ -27,11 +27,27 @@ Notices, contracts, the inventory and most advisory scans do not depend on the s
 - **Smaller debug builds.** Development builds keep line tables for first-party code and no debug information for dependencies. CI used environment variables for part of this before.
 - **Faster test runners.** Vitest runs scripts in Node and only renderer tests in jsdom. Playwright runs tests within a file in parallel.
 
-## Measured and expected effect
+## Measured effect
 
 Local, on the development host (24 threads), 2026-12-26: `pnpm verify --all` ran 28 checks in 127 seconds, including a cold debug build, both Rust feature sets, the native suite and the production build. The same steps add up to 338 seconds. Unit tests went from 7 to about 4 seconds and browser tests from 31 to 16 seconds when run alone.
 
-Hosted, estimated from the step timings above and not measured: about 200 to 290 seconds for the slowest pull request lane instead of 450, and about 550 instead of 899 on `main`. **CodeQL for Rust is then the longest required check**, at 516 to 582 seconds whenever Rust inputs changed. Extraction takes about 200 seconds and queries about 240, and neither has a setting that keeps the analysis complete.
+Hosted, in seconds per job, on the first pull request:
+
+| Lane     | System       | No cache ([51868599821](https://github.com/agiledevel/talos-pilot/actions/runs/51868599821)) | Warm cache ([51869832966](https://github.com/agiledevel/talos-pilot/actions/runs/51869832966)) |
+| -------- | ------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| shared   | ubuntu-22.04 | 85                                                                                           | 73                                                                                             |
+| renderer | ubuntu-22.04 | failed                                                                                       | 135                                                                                            |
+| helper   | ubuntu-22.04 | 82                                                                                           | 13                                                                                             |
+| helper   | macos-15     | 120                                                                                          | not run                                                                                        |
+| helper   | windows-2022 | 119                                                                                          | 91                                                                                             |
+| rust     | ubuntu-22.04 | 471                                                                                          | 264                                                                                            |
+| rust     | macos-15     | 449                                                                                          | 179                                                                                            |
+| rust     | windows-2022 | 523                                                                                          | 280                                                                                            |
+| package  | ubuntu-22.04 | 353                                                                                          | 151                                                                                            |
+| package  | macos-15     | 483                                                                                          | not run                                                                                        |
+| package  | windows-2022 | 599                                                                                          | 266                                                                                            |
+
+The renderer job of the first run failed at an early step, and that was fixed before the second run. With a warm cache the slowest desktop lane took 280 seconds instead of 450. Two macOS jobs were cancelled in the warm run, because GitHub had no free macOS runner within 15 minutes; both had passed in the run before. `main`, with its Intel macOS runner, is not measured yet. **CodeQL for Rust is now the longest required check**, at 528 and 545 seconds in these runs. It runs whenever Rust inputs changed. Extraction takes about 200 seconds and queries about 240, and neither has a setting that keeps the analysis complete.
 
 ## Alternatives
 
@@ -43,4 +59,6 @@ Hosted, estimated from the step timings above and not measured: about 200 to 290
 
 A pull request starts ten desktop jobs (`shared` and nine lane jobs) instead of three, and three of them use macOS runners. A push to `main` starts six macOS jobs, one above the limit of five concurrent macOS jobs on the free plan, so one of them waits. The first run after this change is cold on every lane.
 
-Unit tests cover the lane evidence, cache retention and check selection. Workflows pass the pinned actionlint and ShellCheck. The hosted behavior, the Windows archive fix and the cache sizes are unverified until the first pull request runs; record its timings here.
+Unit tests cover the lane evidence, cache retention and check selection. Workflows pass the pinned actionlint and ShellCheck. The lanes, the required result and the Windows archive fix ran on GitHub as described above. Six macOS jobs on `main`, the cache sizes after several merges and the reuse of pull request evidence are unverified until the first merges.
+
+macOS capacity is the remaining risk. A job that waits longer than 15 minutes for a runner is cancelled and fails the required result. Run the failed jobs again; it is not a code failure.

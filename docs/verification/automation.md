@@ -302,4 +302,4 @@ This local reproduction is Linux x86_64 evidence only.
 - **Every build** failed from 2026-11-11, when the exception in [decision 0021](../decisions/0021-temporary-build-advisory-applicability.md) expired.
 - **Security scans** failed from 2026-12-07 on five new Trivy findings in Go and npm dependencies.
 
-The corrections are in the 2026-12-26 dependency and CI change. Linux results are recorded there; the Windows corrections need a hosted run.
+The corrections are in the 2026-12-26 dependency and CI change. Linux results are recorded there. The Windows native job then failed three cases for a second reason: WebView2 lists the script that the content security policy blocked as a page resource. The assertions now accept exactly that entry and require a separate violation for each blocked script. The job passed at `a31c7c7` ([51872267565](https://github.com/agiledevel/talos-pilot/actions/runs/51872267565)).
