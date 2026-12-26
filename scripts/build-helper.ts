@@ -1,5 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,9 +45,11 @@ const outputDirectory = resolve(root, "src-tauri/binaries");
 const executable = platform.goos === "windows" ? "talos-pilot-helper.exe" : "talos-pilot-helper";
 const output = resolve(outputDirectory, executable);
 
-// This directory is a generated build resource. Keeping one target binary here
-// prevents a later bundle from accidentally packaging stale cross-target output.
-rmSync(outputDirectory, { recursive: true, force: true });
+// A parallel Cargo build may copy this resource directory at any moment, so the
+// helper is built beside it and replaced in one step.
+const stagingDirectory = resolve(root, "src-tauri/target/helper");
+const staged = resolve(stagingDirectory, executable);
+mkdirSync(stagingDirectory, { recursive: true });
 mkdirSync(outputDirectory, { recursive: true });
 execFileSync(
   "go",
@@ -49,7 +59,7 @@ execFileSync(
     "-ldflags",
     `-X main.buildIdentity=${buildIdentity}`,
     "-o",
-    output,
+    staged,
     "./cmd/talos-pilot-helper",
   ],
   {
@@ -63,4 +73,12 @@ execFileSync(
     stdio: "inherit",
   },
 );
+renameSync(staged, output);
+// Keeping one target binary here prevents a later bundle from accidentally
+// packaging stale cross-target output.
+for (const entry of readdirSync(outputDirectory)) {
+  if (entry !== executable) {
+    rmSync(resolve(outputDirectory, entry), { recursive: true, force: true });
+  }
+}
 console.info(`Built helper for ${target}: ${output}`);
