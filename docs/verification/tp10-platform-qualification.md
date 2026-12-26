@@ -61,10 +61,20 @@ governs draft attachments only. Qualification still uses its full matrix and a
 separate retained artifact for each target. See the [release workflow contract](../ci-release.md#tag-free-package-qualification)
 and [reviewed draft selection](../ci-release.md#reviewed-draft-selection).
 
-Keep the three TP10 downloads in separate target directories under a fresh
-qualification directory. Use the same run and a single recorded attempt for the
-set. Capture the full source SHA, version, run ID and attempt, target artifact
-IDs, `provenance.json` and `SHA256SUMS.txt`. From the matching checkout run:
+1. Keep the three original TP10 downloads in separate target directories.
+   Preserve them intact as evidence from the same run and attempt. Record the
+   full source SHA, version, run ID and attempt, and target artifact IDs.
+   Each target contributes one installer, `<target>-provenance.json` and
+   `<target>-SHA256SUMS.txt`.
+2. Check all entries in the three target directories before copying. Reject
+   subdirectories, symlinks, other non-regular entries, and any filename
+   collision, including names the destination filesystem treats as equivalent.
+   Create a fresh, empty verification directory outside the original downloads.
+   Copy every entry directly into it with its exact filename and bytes, without
+   overwriting any destination file. Stop on a collision or copy error. Retain
+   the originals and discard only the incomplete copy.
+3. Use that single flat directory as `<dir>`. It must contain nine regular files
+   directly at its root. From the matching checkout run:
 
 ```sh
 pnpm release:verify --directory "<dir>" --mode qualification \
@@ -72,9 +82,12 @@ pnpm release:verify --directory "<dir>" --mode qualification \
   --targets aarch64-apple-darwin,x86_64-apple-darwin,x86_64-pc-windows-msvc
 ```
 
-Confirm run and attempt against the provenance and selected downloads. Work on
-copies for missing, foreign, swapped and altered-byte negatives. Each bad set
-must fail before it is used. See [release asset tests](../../scripts/release-assets.test.ts)
+Require the clean flat set to verify all three targets and installers, and
+confirm the recorded run and attempt against the provenance and downloads.
+Preserve the verified set. Create a separate copy of it for each missing,
+foreign, swapped or altered-byte case. Require the expected rejection for
+each change and record the first failure if the clean set fails or a negative
+case fails for a different reason. See [release asset tests](../../scripts/release-assets.test.ts)
 and [artifact tests](../../scripts/lib/artifacts.test.ts). Build-output helper
 hashes identify the inputs to bundling. Record package, extracted helper and
 installed helper hashes separately to account for packaging transformations.
