@@ -38,6 +38,8 @@ export type NodeDecision =
       phase: "stopped";
       failurePhase: string;
       normalContent: false;
+      installerContent: false;
+      retryAllowed: false;
     };
 
 /** Validate an invented ordered node trace against independent expected identity. */

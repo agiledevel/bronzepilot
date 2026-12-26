@@ -157,6 +157,7 @@ describe("D7 synthetic durable CA receipt", () => {
     const overrides: Record<string, string> = {
       "second bootstrap": "bootstrap-count",
       "wrong source": "binding:source",
+      "missing durable receipt": "record-not-durable:receipt",
     };
     const reason = overrides[_name] ?? _name.toLowerCase().replaceAll(" ", "-");
     const phase = /bootstrap/.test(_name)
@@ -249,7 +250,9 @@ describe("D7 independent receipt provenance", () => {
     const last = trace.records[8];
     if (!early || !last) throw new Error("synthetic journal invariant");
     early.type = "version";
+    early.path = "/version";
     last.type = "reread";
+    last.path = "";
     hashSyntheticJournal(trace.records);
     expect(verifyReceipts(expected, trace)).toMatchObject({
       kind: "refused",
@@ -259,5 +262,22 @@ describe("D7 independent receipt provenance", () => {
       reason: "version-before-receipt",
       dispatch: false,
     });
+  });
+});
+
+it("requires the first operator request to target /version", () => {
+  const { expected, trace } = syntheticReceipts();
+  const request = trace.records[8];
+  if (!request) throw new Error("synthetic request invariant");
+  request.path = "/healthz";
+  hashSyntheticJournal(trace.records);
+  expect(verifyReceipts(expected, trace)).toMatchObject({
+    kind: "refused",
+    synthetic: true,
+    run: expected.run,
+    target: expected.server,
+    phase: "dispatch",
+    reason: "first-request-path",
+    dispatch: false,
   });
 });

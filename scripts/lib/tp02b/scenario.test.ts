@@ -144,7 +144,7 @@ describe("D8 integrated synthetic outcome", () => {
     [
       "oversized evidence",
       ({ trace }) => {
-        for (const record of trace.records) record.message = "x".repeat(3900);
+        for (const record of trace.records) record.message = "x".repeat(3700);
         updateEvidenceCounters(trace);
       },
     ],
@@ -274,6 +274,7 @@ describe("D8 integrated synthetic outcome", () => {
     const { expected } = fixture;
     const overrides: Record<string, string> = {
       "mismatched run": "run-mismatch",
+      "lost final receipt": "publication-missing:receipt",
       "raw private key in evidence": "sensitive-content",
       "oversized phase record": "record-size",
       "oversized evidence": "evidence-size",
@@ -286,27 +287,29 @@ describe("D8 integrated synthetic outcome", () => {
     const phase =
       _name === "mismatched run"
         ? "identity"
-        : _name === "wrong resumed UID" || _name === "watch not recovered"
-          ? "watch"
-          : _name === "missing CA receipt"
-            ? "receipt"
-            : /node|worker|boot/.test(_name)
-              ? "node"
-              : /firmware/.test(_name)
-                ? "firmware"
-                : /image/.test(_name)
-                  ? "closure"
-                  : /socket/.test(_name)
-                    ? "socket"
-                    : /process/.test(_name)
-                      ? "supervisor"
-                      : /pod|Kubernetes|UID|watch/.test(_name)
-                        ? "kubernetes"
-                        : /Talos/.test(_name)
-                          ? "talos"
-                          : /cleanup|disposal|reaped/.test(_name)
-                            ? "cleanup"
-                            : "evidence";
+        : _name === "lost final receipt"
+          ? "publication"
+          : _name === "wrong resumed UID" || _name === "watch not recovered"
+            ? "watch"
+            : _name === "missing CA receipt"
+              ? "receipt"
+              : /node|worker|boot/.test(_name)
+                ? "node"
+                : /firmware/.test(_name)
+                  ? "firmware"
+                  : /image/.test(_name)
+                    ? "closure"
+                    : /socket/.test(_name)
+                      ? "socket"
+                      : /process/.test(_name)
+                        ? "supervisor"
+                        : /pod|Kubernetes|UID|watch/.test(_name)
+                          ? "kubernetes"
+                          : /Talos/.test(_name)
+                            ? "talos"
+                            : /cleanup|disposal|reaped/.test(_name)
+                              ? "cleanup"
+                              : "evidence";
     expect(verifyScenario(fixture.expected, fixture.trace)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
@@ -449,7 +452,7 @@ it("counts the actual supervisor stream even when the counter understates it", (
 describe("D8 actual serialized evidence limits", () => {
   it("rejects more than 64 KiB of real serialized records with consistent counters", () => {
     const { expected, trace } = syntheticScenario();
-    for (const record of trace.records) record.message = "x".repeat(3900);
+    for (const record of trace.records) record.message = "x".repeat(3700);
     trace.recordBytes = trace.records.map(
       (record) => new TextEncoder().encode(JSON.stringify(record)).length,
     );
@@ -495,4 +498,142 @@ describe("D8 actual serialized evidence limits", () => {
       success: false,
     });
   });
+});
+
+describe("D8 independently bound embedded module expectations", () => {
+  it("rejects coordinated replacement of closure reference metadata", () => {
+    const { expected, trace } = syntheticScenario();
+    const embedded = trace.closure.expected.roots[0];
+    const observed = trace.closure.observed.roots[0];
+    const query = trace.closure.expected.queries[0];
+    if (!embedded || !observed || !query) throw new Error("synthetic closure invariant");
+    embedded.tag = "replacement";
+    observed.tag = "replacement";
+    query.reference = "replacement";
+    trace.closure.expected.expandedReferences[0] = `${embedded.repository}:replacement`;
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "closure",
+      reason: "closure-expectation",
+      success: false,
+    });
+  });
+  it("rejects coordinated replacement of node launcher identity", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.node.expected.launcher = "replacement";
+    trace.node.trace.identity.launcher = "replacement";
+    const rebind = trace.node.trace.events[9];
+    if (!rebind) throw new Error("synthetic rebind invariant");
+    rebind.launcher = "replacement";
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "node",
+      reason: "node-expectation",
+      success: false,
+    });
+  });
+  it("rejects coordinated replacement of socket harness identity", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.socket.expected.harness = "replacement";
+    trace.socket.trace.harness = "replacement";
+    for (const collection of [
+      trace.socket.trace.inspected,
+      trace.socket.trace.rechecked,
+      trace.socket.trace.receipt.identities,
+      trace.socket.trace.acknowledgementDetails,
+    ])
+      for (const socket of collection) socket.owner = "replacement";
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "socket",
+      reason: "socket-expectation",
+      success: false,
+    });
+  });
+  it("rejects coordinated replacement of supervisor process identity", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.supervisor.expected.process = "replacement";
+    for (const index of [3, 10]) {
+      const event = trace.supervisor.trace.events[index];
+      if (!event) throw new Error("synthetic process invariant");
+      event.process = "replacement";
+    }
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "supervisor",
+      reason: "supervisor-expectation",
+      success: false,
+    });
+  });
+  it("propagates an independently supplied OCI blob-size refusal without reading blob bytes", async () => {
+    const { syntheticDeclaredBlob } = await import("./synthetic");
+    const { expected, trace } = syntheticScenario();
+    const closure = syntheticDeclaredBlob(512 * 1024 * 1024 + 1);
+    expected.closure = structuredClone(closure.expected);
+    trace.closure = { expected: structuredClone(closure.expected), observed: closure.observed };
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "closure",
+      reason: "closure:blob-size",
+      success: false,
+    });
+    expect(closure.blobReads()).toBe(0);
+  });
+});
+
+describe("D8 per-record evidence binding", () => {
+  it.each(["source", "base", "lockHash", "manifestHash"] as const)(
+    "rejects one mismatched record %s while counters remain exact",
+    (field) => {
+      const { expected, trace } = syntheticScenario();
+      const record = trace.records[0];
+      if (!record) throw new Error("synthetic evidence invariant");
+      record[field] = "f".repeat(record[field].length);
+      updateEvidenceCounters(trace);
+      expect(verifyScenario(expected, trace)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: "evidence",
+        reason: `evidence-binding:${field}`,
+        success: false,
+      });
+    },
+  );
+  it.each(["missing", "duplicate"] as const)(
+    "rejects a %s phase record with accurate counters",
+    (fault) => {
+      const { expected, trace } = syntheticScenario();
+      const record = trace.records[0];
+      if (!record) throw new Error("synthetic evidence invariant");
+      if (fault === "missing") trace.records.shift();
+      else trace.records.push(structuredClone(record));
+      updateEvidenceCounters(trace);
+      expect(verifyScenario(expected, trace)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: "evidence",
+        reason: `${fault}-phase-record`,
+        success: false,
+      });
+    },
+  );
 });

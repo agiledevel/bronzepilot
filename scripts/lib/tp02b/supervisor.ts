@@ -26,6 +26,7 @@ export type SupervisorDecision =
       target: string;
       phase: string;
       reason: string;
+      failedApply?: { node: string; action: string };
       cleanup: "complete" | "retained";
       reservation: "released" | "retained";
     };

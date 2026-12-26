@@ -17,6 +17,7 @@ export interface FirmwareProbe {
 export interface LaunchExpectation {
   run: string;
   executable: string;
+  executablePin: { size: number; sha256: string };
   dataDirectory: string;
   libraries: { path: string; sha256: string; size: number }[];
   priorVarsObject: string;

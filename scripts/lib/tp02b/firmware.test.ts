@@ -335,6 +335,7 @@ describe("D2 independent bundle and VARS identity", () => {
         }
       : {
           kind: "refused",
+          synthetic: true,
           phase: "handoff",
           run: expected.run,
           target: expected.node,
@@ -342,5 +343,19 @@ describe("D2 independent bundle and VARS identity", () => {
           next: "stopped",
         };
     expect(decision).toEqual(wanted);
+  });
+});
+
+it("rejects replaced executable bytes even at the independently pinned path", () => {
+  const { expected, observed } = syntheticLaunch();
+  observed.executableContent.sha256 = "f".repeat(64);
+  expect(checkLaunch(expected, observed)).toMatchObject({
+    kind: "refused",
+    synthetic: true,
+    run: expected.run,
+    target: expected.node,
+    phase: "bundle",
+    reason: "executable-pin",
+    next: "stopped",
   });
 });

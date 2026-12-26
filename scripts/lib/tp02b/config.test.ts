@@ -411,3 +411,28 @@ describe("D3–D4 role and isolated trust gates", () => {
     });
   });
 });
+
+describe("D3 interrupted selector release", () => {
+  it.each(["interrupted", "ambiguous"])(
+    "closes the lane and forbids retry after %s release",
+    (outcome) => {
+      const { expected, trace } = syntheticNode();
+      const release = trace.events[7];
+      if (!release || release.outcome === undefined) throw new Error("synthetic release invariant");
+      release.outcome = outcome;
+      trace.events.splice(8, 0, structuredClone(release));
+      expect(advanceNode(expected, trace)).toMatchObject({
+        kind: "refused",
+        synthetic: true,
+        run: expected.run,
+        target: expected.node,
+        phase: "stopped",
+        failurePhase: "release",
+        reason: `release-${outcome}`,
+        normalContent: false,
+        installerContent: false,
+        retryAllowed: false,
+      });
+    },
+  );
+});

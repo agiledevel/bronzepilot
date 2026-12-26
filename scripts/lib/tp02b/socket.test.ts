@@ -126,6 +126,7 @@ describe("D5 synthetic socket identity", () => {
       "stale receipt",
       ({ trace }) => {
         trace.receipt.consumedMs = 6001;
+        trace.acknowledgementMs = 6002;
       },
     ],
     [
@@ -255,6 +256,7 @@ describe("D5 distinct synthetic socket sets", () => {
     const { expected, trace, receiptIdentities } = syntheticSocketSet(2);
     Object.assign(trace.receipt, { identities: receiptIdentities });
     trace.acknowledged.pop();
+    trace.acknowledgementDetails.pop();
     expect(advanceSocket(expected, trace)).toMatchObject({
       kind: "refused",
       phase: "acknowledge",

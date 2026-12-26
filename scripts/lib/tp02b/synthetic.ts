@@ -24,7 +24,7 @@ function object(value: string): StoredObject {
 function edge(
   value: StoredObject,
   mediaType: string,
-  declaredSize = value.bytes.length,
+  declaredSize = value.virtual?.advertisedBytes ?? value.bytes.length,
 ): Descriptor {
   return { digest: value.digest, size: declaredSize, mediaType };
 }
@@ -33,12 +33,23 @@ function edge(
 export function syntheticClosure(
   firstBlobBytes?: Uint8Array,
   blobSizes?: Record<number, number>,
+  generatedTailBytes = 0,
 ): {
   expected: ClosureExpectation;
   observed: { roots: RootLock[]; objects: StoredObject[]; responses: Record<string, string[]> };
 } {
   const blobs = Array.from({ length: 76 }, (_, n) => object(`invented-blob-${n}`));
-  if (firstBlobBytes) blobs[0] = { digest: syntheticDigest(firstBlobBytes), bytes: firstBlobBytes };
+  if (firstBlobBytes) {
+    if (generatedTailBytes > 0) {
+      const emitted = new Uint8Array(firstBlobBytes.length + generatedTailBytes);
+      emitted.set(firstBlobBytes);
+      blobs[0] = {
+        digest: syntheticDigest(emitted),
+        bytes: firstBlobBytes,
+        virtual: { advertisedBytes: emitted.length, generatedTailBytes },
+      };
+    } else blobs[0] = { digest: syntheticDigest(firstBlobBytes), bytes: firstBlobBytes };
+  }
   const roots: RootLock[] = [];
   const objects: StoredObject[] = [...blobs];
   const responses: Record<string, string[]> = {};
@@ -119,6 +130,11 @@ export function syntheticClosure(
     ]),
   };
   return { expected, observed: { roots, objects, responses } };
+}
+
+/** Builds a small pinned source with a nonzero generated tail. */
+export function syntheticVirtualClosure() {
+  return syntheticClosure(new Uint8Array([3, 5, 7]), undefined, 4);
 }
 
 /** Builds a pinned JSON index with a controlled extension nesting depth. */
@@ -280,6 +296,7 @@ export function syntheticLaunch() {
   const expected: LaunchExpectation = {
     run: "run-1",
     executable: "/synthetic/qemu-system-x86_64",
+    executablePin: { size: 1024, sha256: "a".repeat(64) },
     libraries: [{ path: "/synthetic/lib/qemu.so", sha256: "e".repeat(64), size: 128 }],
     priorVarsObject: "vars-1",
     freshResetAuthorized: false,
@@ -309,6 +326,7 @@ export function syntheticLaunch() {
   firstVars.member = member(firstVars.path, expected.varsSha256);
   const observed = {
     executable: expected.executable,
+    executableContent: structuredClone(expected.executablePin),
     librariesVerified: true,
     libraries: structuredClone(expected.libraries),
     dataDirectory: expected.dataDirectory,
@@ -413,7 +431,12 @@ export function syntheticNode() {
       { type: "trust", boot: "boot-1", resolver: true, talosIdentity: "cp1", contentBytes: 0 },
       { type: "durable-proof", boot: "boot-1" },
       { type: "installer-only", boot: "boot-1" },
-      { type: "authenticated-release", boot: "boot-1", selector: 'disk.dev_path == "/dev/vda"' },
+      {
+        type: "authenticated-release",
+        boot: "boot-1",
+        selector: 'disk.dev_path == "/dev/vda"',
+        outcome: "applied",
+      },
       { type: "reboot", boot: "boot-2", previousBoot: "boot-1" },
       {
         type: "rebind",
@@ -553,17 +576,20 @@ export function syntheticSupervisor() {
   const trace = {
     loggingAvailable: true,
     phases: [
-      "boot",
-      "create",
-      "bridge",
-      "authenticated-readiness",
-      "apply",
-      "bootstrap",
-      "export",
-      "membership",
-      "build",
-      "harnesses",
-    ].map((phase, index) => ({ phase, start: 10 + index * 2, end: 11 + index * 2 })),
+      ...["boot", "create", "bridge", "authenticated-readiness"].map((phase) => ({
+        phase,
+        node: "",
+        action: "",
+      })),
+      ...["cp1", "cp2", "cp3", "worker"].flatMap((node) =>
+        ["hold", "release"].map((action) => ({ phase: "apply", node, action })),
+      ),
+      ...["bootstrap", "export", "membership", "build", "harnesses"].map((phase) => ({
+        phase,
+        node: "",
+        action: "",
+      })),
+    ].map((item, index) => ({ ...item, start: 10 + index * 2, end: 11 + index * 2 })),
     admission: {
       hostCpus: 16,
       allocatedCpus: 12,
@@ -612,6 +638,7 @@ export function syntheticSupervisor() {
 interface SyntheticJournalRecord {
   sequence: number;
   type: string;
+  path: string;
   run: string;
   durable: boolean;
   binding: ReceiptExpectation;
@@ -630,6 +657,7 @@ export function hashSyntheticJournal(records: SyntheticJournalRecord[]): void {
         JSON.stringify({
           sequence: record.sequence,
           type: record.type,
+          path: record.path,
           run: record.run,
           durable: record.durable,
           binding: record.binding,
@@ -729,6 +757,7 @@ export function syntheticReceipts() {
       },
     ].map((record) => ({
       ...record,
+      path: record.type === "version" ? "/version" : "",
       binding: structuredClone(expected),
       nodeProofs: [...expected.nodeProofs],
     })),
@@ -857,6 +886,10 @@ export function syntheticScenario() {
     phase,
     run: expected.run,
     sanitized: true,
+    source: expected.source,
+    base: expected.base,
+    lockHash: expected.lockHash,
+    manifestHash: expected.manifestHash,
     message: `synthetic ${phase}`,
   }));
   const recordBytes = records.map((record) => encoder.encode(JSON.stringify(record)).length);

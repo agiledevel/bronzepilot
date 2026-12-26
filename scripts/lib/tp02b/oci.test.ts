@@ -513,3 +513,20 @@ describe("D1 verifier declared-blob preflight", () => {
     expect(blobReads() > 0).toBe(readsExpected);
   });
 });
+
+it("accepts a pinned virtual source with a nonzero generated tail within the byte cap", async () => {
+  const { syntheticVirtualClosure } = await import("./synthetic");
+  const { expected, observed } = syntheticVirtualClosure();
+  const blob = observed.objects[0];
+  if (!blob?.virtual) throw new Error("synthetic virtual invariant");
+  expect(blob.virtual.generatedTailBytes).toBe(4);
+  expect(blob.virtual.advertisedBytes).toBe(7);
+  expect(verifyClosure(expected, observed)).toEqual({
+    kind: "verified",
+    synthetic: true,
+    run: expected.run,
+    target: expected.target,
+    phase: "closure",
+    served: expected.roots.flatMap((root) => [root.index.digest, root.manifest.digest]),
+  });
+});

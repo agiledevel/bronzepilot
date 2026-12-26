@@ -359,10 +359,13 @@ describe("D6 phase deadlines", () => {
     durations: readonly (readonly [string, number])[],
   ) {
     const overrides = new Map(durations);
+    const used = new Set<string>();
     let at = 10;
     for (const phase of trace.phases) {
       phase.start = at;
-      phase.end = at + (overrides.get(phase.phase) ?? 1);
+      const duration = used.has(phase.phase) ? 1 : (overrides.get(phase.phase) ?? 1);
+      used.add(phase.phase);
+      phase.end = at + duration;
       at = phase.end + 1;
     }
     const offset = Math.max(0, at - 299);
@@ -572,6 +575,88 @@ describe("D6 mandatory ordered phases", () => {
       dispatch: false,
       cleanup: "retained",
       reservation: "retained",
+    });
+  });
+});
+
+describe("D6 ordered phases and independent apply deadlines", () => {
+  function setApplyDuration(
+    trace: ReturnType<typeof syntheticSupervisor>["trace"],
+    node: string,
+    action: string,
+    duration: number,
+  ): void {
+    const target = trace.phases.find(
+      (phase) => phase.phase === "apply" && phase.node === node && phase.action === action,
+    );
+    if (!target) throw new Error("synthetic apply invariant");
+    const delta = duration - (target.end - target.start);
+    target.end += delta;
+    let seen = false;
+    for (const phase of trace.phases) {
+      if (phase === target) {
+        seen = true;
+        continue;
+      }
+      if (seen) {
+        phase.start += delta;
+        phase.end += delta;
+      }
+    }
+    for (const event of trace.events.slice(8)) {
+      event.at += delta;
+      if (event.doneAt !== undefined) event.doneAt += delta;
+    }
+  }
+  it("refuses an out-of-order phase permutation even when timestamps remain chronological", () => {
+    const { expected, trace } = syntheticSupervisor();
+    const bridge = trace.phases[2];
+    const readiness = trace.phases[3];
+    if (!bridge || !readiness) throw new Error("synthetic phase invariant");
+    [bridge.phase, readiness.phase] = [readiness.phase, bridge.phase];
+    expect(advanceSupervisor(expected, trace)).toMatchObject({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.process,
+      phase: "execution",
+      reason: "phase-order",
+      dispatch: false,
+    });
+  });
+  it.each(
+    ["cp1", "cp2", "cp3", "worker"].flatMap((node) =>
+      ["hold", "release"].map((action) => [node, action] as const),
+    ),
+  )("bounds %s %s apply independently", (node, action) => {
+    const { expected, trace } = syntheticSupervisor();
+    setApplyDuration(trace, node, action, 30001);
+    expect(advanceSupervisor(expected, trace)).toMatchObject({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.process,
+      phase: "execution",
+      reason: "deadline:apply",
+      failedApply: { node, action },
+      dispatch: false,
+    });
+  });
+  it.each(
+    ["cp1", "cp2", "cp3", "worker"].flatMap((node) =>
+      ["hold", "release"].map((action) => [node, action] as const),
+    ),
+  )("accepts %s %s apply at exactly 30 seconds", (node, action) => {
+    const { expected, trace } = syntheticSupervisor();
+    setApplyDuration(trace, node, action, 30000);
+    expect(advanceSupervisor(expected, trace)).toEqual({
+      kind: "complete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.process,
+      phase: "cleanup",
+      cleanup: "complete",
+      reservation: "released",
     });
   });
 });
