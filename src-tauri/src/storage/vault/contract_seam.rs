@@ -10,7 +10,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use keyring::{Entry, Error, credential::CredentialApi};
+use keyring_core::{Credential, Entry, Error, Result as KeyringResult, api::CredentialApi};
 
 use super::{KEY, ReadOutcome, Store, VaultError};
 use crate::storage::EncryptionKey;
@@ -24,7 +24,7 @@ fn unavailable() -> Error {
 }
 
 impl CredentialApi for MockCredential {
-    fn set_secret(&self, secret: &[u8]) -> keyring::Result<()> {
+    fn set_secret(&self, secret: &[u8]) -> KeyringResult<()> {
         let mut store = self.0.lock().map_err(|_| unavailable())?;
         let value = String::from_utf8(secret.to_vec())
             .map_err(|error| Error::BadEncoding(error.into_bytes()))?;
@@ -36,7 +36,7 @@ impl CredentialApi for MockCredential {
         }
     }
 
-    fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+    fn get_secret(&self) -> KeyringResult<Vec<u8>> {
         let mut store = self.0.lock().map_err(|_| unavailable())?;
         store.reads += 1;
         match store.outcome {
@@ -49,9 +49,18 @@ impl CredentialApi for MockCredential {
         }
     }
 
-    fn delete_credential(&self) -> keyring::Result<()> {
+    fn delete_credential(&self) -> KeyringResult<()> {
         Err(unavailable())
     }
+
+    fn get_credential(&self) -> KeyringResult<Option<Arc<Credential>>> {
+        Ok(None)
+    }
+
+    fn get_specifiers(&self) -> Option<(String, String)> {
+        None
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -78,7 +87,7 @@ pub(in crate::storage::vault) fn entry_override() -> Option<Result<Entry, VaultE
         if setup_fails {
             Some(Err(VaultError::Unavailable))
         } else {
-            Some(Ok(Entry::new_with_credential(Box::new(MockCredential(
+            Some(Ok(Entry::new_with_credential(Arc::new(MockCredential(
                 state,
             )))))
         }

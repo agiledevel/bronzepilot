@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use keyring::{Entry, Error as KeyringError};
+use keyring_core::{Entry, Error as KeyringError};
 use secrecy::SecretBox;
 use zeroize::Zeroizing;
 
@@ -85,8 +85,13 @@ impl PlatformVault {
         if let Some(entry) = contract::seam::entry_override() {
             return entry;
         }
-        Entry::new(SERVICE_NAME, ACCOUNT_NAME).map_err(|_| VaultError::Unavailable)
+        native_entry(SERVICE_NAME, ACCOUNT_NAME)
     }
+}
+
+// TP14 stage two connects the native providers after locking lookup compatibility.
+fn native_entry(_service: &str, _account: &str) -> Result<Entry, VaultError> {
+    Err(VaultError::Unavailable)
 }
 
 impl Default for PlatformVault {
@@ -168,7 +173,7 @@ fn key_from_encoded(encoded: String) -> Result<EncryptionKey, VaultError> {
 mod tests {
     use secrecy::{ExposeSecret, SecretBox};
 
-    use super::{VaultError, key_from_bytes, key_from_encoded, load_or_create_entry};
+    use super::{VaultError, key_from_bytes, key_from_encoded, load_or_create_entry, native_entry};
     use crate::storage::{Database, ProfileMetadata};
 
     #[test]
@@ -191,7 +196,7 @@ mod tests {
     #[ignore = "requires an unlocked native OS credential vault"]
     fn native_vault_key_survives_database_reopen() {
         let account = format!("integration-{}", std::process::id());
-        let entry = keyring::Entry::new("dev.bronzepilot.integration", &account)
+        let entry = native_entry("dev.bronzepilot.integration", &account)
             .unwrap_or_else(|_| panic!("native vault entry should be valid"));
         let database_dir = tempfile::tempdir()
             .unwrap_or_else(|_| panic!("temporary database directory should be created"));
