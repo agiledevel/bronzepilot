@@ -255,6 +255,7 @@ describe("Talos baseline contract", () => {
       const cargo = calls.slice(1);
       const preflights = cargo.filter((call) => call.args.includes("--list"));
       expect(preflights).toHaveLength(4);
+      expect(preflights.every((call) => call.output === "capture")).toBe(true);
       expect(
         preflights.every(
           (call) =>
@@ -471,7 +472,10 @@ describe("Talos baseline contract", () => {
             executionLimit = call.maxOutputBytes;
             const stdout =
               _kind === "oversized output"
-                ? `${resultFor(selected ?? "")}${executionOutput}${"x".repeat(Math.min(call.maxOutputBytes, 64 * 1024 * 1024))}`
+                ? resultFor(selected ?? "").replace(
+                    "synthetic-sensitive-output",
+                    `${executionOutput}${"x".repeat(Math.min(call.maxOutputBytes, 64 * 1024 * 1024))}`,
+                  )
                 : executionOutput;
             return { ...ok, stdout };
           }

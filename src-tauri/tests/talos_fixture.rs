@@ -1441,7 +1441,7 @@ mod reader_credential_contract {
 
     use super::{Fixture, FixtureManifest, import};
 
-    fn synthetic_config(role: Option<&str>) -> Zeroizing<Vec<u8>> {
+    fn synthetic_config(role: Option<&str>, also_admin: bool) -> Zeroizing<Vec<u8>> {
         let mut params = CertificateParams::new(Vec::new())
             .unwrap_or_else(|_| panic!("synthetic certificate parameters must be valid"));
         params
@@ -1451,6 +1451,13 @@ mod reader_credential_contract {
             params
                 .distinguished_name
                 .push(DnType::OrganizationName, role);
+        }
+        // rcgen replaces duplicate DnType entries; the custom form uses the same
+        // organization OID while retaining a second distinct DN entry.
+        if also_admin {
+            params
+                .distinguished_name
+                .push(DnType::CustomDnType(vec![2, 5, 4, 10]), "os:admin");
         }
         let key = KeyPair::generate().unwrap_or_else(|_| panic!("synthetic key generation failed"));
         let mut authority = CertificateParams::new(Vec::new())
@@ -1465,6 +1472,17 @@ mod reader_credential_contract {
         let cert = params
             .signed_by(&key, &issuer)
             .unwrap_or_else(|_| panic!("synthetic certificate generation failed"));
+        if also_admin {
+            let der: &[u8] = cert.der().as_ref();
+            assert!(
+                der.windows(b"\x06\x03\x55\x04\x0a\x0c\x09os:reader".len())
+                    .any(|part| part == b"\x06\x03\x55\x04\x0a\x0c\x09os:reader")
+            );
+            assert!(
+                der.windows(b"\x06\x03\x55\x04\x0a\x0c\x08os:admin".len())
+                    .any(|part| part == b"\x06\x03\x55\x04\x0a\x0c\x08os:admin")
+            );
+        }
         let certificate = STANDARD.encode(cert.pem());
         let ca = STANDARD.encode(authority_cert.pem());
         let private_key = STANDARD.encode(key.serialize_pem());
@@ -1489,13 +1507,13 @@ mod reader_credential_contract {
     #[test]
     fn reader_identity_accepts_the_reader_certificate_role() {
         let fixture = synthetic_fixture();
-        let valid = synthetic_config(Some("os:reader"));
+        let valid = synthetic_config(Some("os:reader"), false);
         let _ = import(&fixture, &valid, &fixture.manifest.reader_context);
     }
 
-    fn reject_relabeled_role(role: Option<&str>) {
+    fn reject_relabeled_role(role: Option<&str>, also_admin: bool) {
         let fixture = synthetic_fixture();
-        let relabeled = synthetic_config(role);
+        let relabeled = synthetic_config(role, also_admin);
         let rejected = std::panic::catch_unwind(AssertUnwindSafe(|| {
             import(&fixture, &relabeled, &fixture.manifest.reader_context)
         }));
@@ -1517,16 +1535,20 @@ mod reader_credential_contract {
 
     #[test]
     fn reader_identity_rejects_relabelled_admin_certificate_before_probe() {
-        reject_relabeled_role(Some("os:admin"));
+        reject_relabeled_role(Some("os:admin"), false);
     }
 
     #[test]
     fn reader_identity_rejects_relabelled_backup_certificate_before_probe() {
-        reject_relabeled_role(Some("os:etcd:backup"));
+        reject_relabeled_role(Some("os:etcd:backup"), false);
     }
 
     #[test]
     fn reader_identity_rejects_certificate_without_role_before_probe() {
-        reject_relabeled_role(None);
+        reject_relabeled_role(None, false);
+    }
+    #[test]
+    fn reader_identity_rejects_mixed_reader_and_admin_roles_before_probe() {
+        reject_relabeled_role(Some("os:reader"), true);
     }
 }
