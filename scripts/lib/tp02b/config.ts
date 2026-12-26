@@ -21,7 +21,15 @@ export interface NodeExpectation {
 export type NodeDecision =
   | { kind: "pending" }
   | { kind: "admit"; synthetic: true; phase: "normal"; installerReleases: 1 }
-  | { kind: "refused"; synthetic: true; phase: "stopped"; normalContent: false };
+  | {
+      kind: "refused";
+      synthetic: true;
+      run: string;
+      target: string;
+      reason: string;
+      phase: "stopped";
+      normalContent: false;
+    };
 
 /** Validate an invented ordered node trace against independent expected identity. */
 export function advanceNode(_expected: NodeExpectation, _trace: unknown): NodeDecision {

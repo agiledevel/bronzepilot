@@ -95,6 +95,8 @@ export function syntheticClosure(): {
     ];
   }
   const expected: ClosureExpectation = {
+    run: "run-1",
+    target: "synthetic-closure",
     roots: structuredClone(roots),
     expandedReferences: roots.map((root) => `${root.repository}:${root.tag}`),
     queries: roots.map((root) => ({
@@ -147,6 +149,7 @@ function probes(names: string[]): FirmwareProbe[] {
 /** Builds invented firmware metadata with complete probe tables and two owned stores. */
 export function syntheticLaunch() {
   const expected: LaunchExpectation = {
+    run: "run-1",
     executable: "/synthetic/qemu-system-x86_64",
     dataDirectory: "/synthetic/share",
     biosSha256: "b".repeat(64),

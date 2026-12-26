@@ -276,3 +276,51 @@ describe("D3–D4 synthetic installation and clock", () => {
     });
   });
 });
+
+it("reports the first node identity failure before a later trust fault", () => {
+  const { expected, trace } = syntheticNode();
+  trace.identity.lease = "10.79.0.250";
+  const trust = trace.events[4];
+  if (!trust) throw new Error("synthetic trust invariant");
+  trust.resolver = false;
+  expect(advanceNode(expected, trace)).toMatchObject({
+    kind: "refused",
+    run: expected.run,
+    target: expected.node,
+    reason: "identity",
+  });
+});
+
+describe("D4 independent clock tolerance boundaries", () => {
+  it("accepts L1 at 60 seconds and its RTC at 5 seconds from L1", () => {
+    const { expected, trace } = syntheticNode();
+    const clock = trace.events[3];
+    if (!clock || clock.utcMs === undefined) throw new Error("synthetic clock invariant");
+    clock.l1Ms = clock.utcMs + 60000;
+    clock.rtcMs = clock.l1Ms + 5000;
+    const nextClock = trace.events[10];
+    if (!nextClock || nextClock.utcMs === undefined)
+      throw new Error("synthetic next clock invariant");
+    nextClock.l1Ms = nextClock.utcMs + 60000;
+    nextClock.rtcMs = nextClock.l1Ms + 5000;
+    expect(advanceNode(expected, trace)).toMatchObject({
+      kind: "admit",
+      synthetic: true,
+      phase: "normal",
+    });
+  });
+  it("refuses L1 beyond 60 seconds even if RTC tracks L1", () => {
+    const { expected, trace } = syntheticNode();
+    const clock = trace.events[3];
+    if (!clock || clock.utcMs === undefined) throw new Error("synthetic clock invariant");
+    clock.l1Ms = clock.utcMs + 60001;
+    clock.rtcMs = clock.l1Ms;
+    expect(advanceNode(expected, trace)).toMatchObject({
+      kind: "refused",
+      run: expected.run,
+      target: expected.node,
+      reason: "clock-l1",
+      normalContent: false,
+    });
+  });
+});

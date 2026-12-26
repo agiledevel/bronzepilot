@@ -187,3 +187,15 @@ describe("D5 synthetic socket identity", () => {
     });
   });
 });
+
+it("reports the earliest synthetic socket inspection fault with run and harness", () => {
+  const { expected, trace } = syntheticSocket();
+  trace.namespace = "other";
+  trace.receipt.uses = 2;
+  expect(advanceSocket(expected, trace)).toMatchObject({
+    kind: "refused",
+    run: expected.run,
+    target: expected.harness,
+    reason: "namespace",
+  });
+});

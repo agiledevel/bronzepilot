@@ -11,7 +11,14 @@ export interface ReceiptExpectation {
 export type ReceiptDecision =
   | { kind: "pending" }
   | { kind: "committed"; synthetic: true; dispatch: true }
-  | { kind: "refused"; synthetic: true; dispatch: false };
+  | {
+      kind: "refused";
+      synthetic: true;
+      run: string;
+      target: string;
+      reason: string;
+      dispatch: false;
+    };
 /** Check invented journal records and publication ordering without file access. */
 export function verifyReceipts(_expected: ReceiptExpectation, _trace: unknown): ReceiptDecision {
   return { kind: "pending" };
@@ -21,7 +28,14 @@ export function verifyReceipts(_expected: ReceiptExpectation, _trace: unknown): 
 export type ScenarioDecision =
   | { kind: "pending" }
   | { kind: "complete"; synthetic: true; innerCleanup: "orderly"; outerCleanup: "complete" }
-  | { kind: "incomplete"; synthetic: true; success: false };
+  | {
+      kind: "incomplete";
+      synthetic: true;
+      run: string;
+      target: string;
+      reason: string;
+      success: false;
+    };
 /** Validate an invented integrated trace against independently supplied pins. */
 export function verifyScenario(_expected: ReceiptExpectation, _trace: unknown): ScenarioDecision {
   return { kind: "pending" };

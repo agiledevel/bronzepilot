@@ -14,6 +14,8 @@ export type SupervisorDecision =
       kind: "refused";
       synthetic: true;
       dispatch: false;
+      run: string;
+      target: string;
       reason: string;
       cleanup: "complete" | "retained";
       reservation: "released" | "retained";

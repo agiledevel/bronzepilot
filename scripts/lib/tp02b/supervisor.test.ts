@@ -287,3 +287,149 @@ describe("D6 synthetic supervisor", () => {
     });
   });
 });
+
+describe("D6 phase deadlines", () => {
+  const phases = [
+    ["boot", 180000],
+    ["create", 600000],
+    ["bridge", 120000],
+    ["authenticated-readiness", 300000],
+    ["apply", 30000],
+    ["bootstrap", 30000],
+    ["export", 30000],
+    ["membership", 120000],
+  ] as const;
+  function insertPhases(
+    trace: ReturnType<typeof syntheticSupervisor>["trace"],
+    durations: readonly (readonly [string, number])[],
+  ) {
+    let at = 10;
+    const inserted = durations.flatMap(([phase, duration]) => {
+      const start = { type: `phase:${phase}:start`, at };
+      at += duration;
+      return [start, { type: `phase:${phase}:end`, at }];
+    });
+    for (const event of trace.events.slice(8)) {
+      event.at += at;
+      if (event.doneAt !== undefined) event.doneAt += at;
+    }
+    trace.events.splice(8, 0, ...inserted);
+  }
+  it.each(phases)("permits %s at the inclusive %i ms boundary", (phase, limit) => {
+    const { expected, trace } = syntheticSupervisor();
+    insertPhases(trace, [[phase, limit]]);
+    expect(advanceSupervisor(expected, trace)).toMatchObject({ kind: "complete", synthetic: true });
+  });
+  it.each(phases)("stops on %s duration greater than %i ms", (phase, limit) => {
+    const { expected, trace } = syntheticSupervisor();
+    insertPhases(trace, [[phase, limit + 1]]);
+    expect(advanceSupervisor(expected, trace)).toMatchObject({
+      kind: "refused",
+      dispatch: false,
+      reason: `deadline:${phase}`,
+    });
+  });
+  it.each([
+    [2700000, "complete"],
+    [2700001, "refused"],
+  ] as const)("bounds combined build and harness time at 45 minutes (%i ms)", (total, kind) => {
+    const { expected, trace } = syntheticSupervisor();
+    insertPhases(trace, [
+      ["build", 600000],
+      ["harnesses", total - 600000],
+    ]);
+    expect(advanceSupervisor(expected, trace)).toMatchObject({ kind, synthetic: true });
+  });
+});
+
+it("binds the first latched supervisor failure to its run and process", () => {
+  const { expected, trace } = syntheticSupervisor();
+  const first = trace.events[0];
+  const later = trace.events[10];
+  if (!first || !later) throw new Error("synthetic event invariant");
+  first.type = "lost-journal";
+  later.process = "reused";
+  expect(advanceSupervisor(expected, trace)).toMatchObject({
+    kind: "refused",
+    run: expected.run,
+    target: expected.process,
+    reason: "lost-journal",
+  });
+});
+
+describe("D6 deadline escalation and hard-end boundaries", () => {
+  function escalation() {
+    const fixture = syntheticSupervisor();
+    const powerdown = fixture.trace.events[14];
+    const exit = fixture.trace.events[15];
+    const reap = fixture.trace.events[16];
+    const cleanup = fixture.trace.events[17];
+    if (!powerdown || !exit || !reap || !cleanup) throw new Error("synthetic cleanup invariant");
+    powerdown.doneAt = powerdown.at + 45000;
+    const term = { type: "outer-term", at: powerdown.doneAt, doneAt: powerdown.doneAt + 15000 };
+    const kill = { type: "outer-kill", at: term.doneAt, doneAt: term.doneAt + 15000 };
+    exit.at = kill.doneAt + 1;
+    reap.at = exit.at + 1;
+    cleanup.at = reap.at + 1;
+    cleanup.doneAt = cleanup.at + 1;
+    fixture.trace.events.splice(15, 0, term, kill);
+    return fixture;
+  }
+  it("permits bounded powerdown and both escalation stages", () => {
+    const { expected, trace } = escalation();
+    expect(advanceSupervisor(expected, trace)).toMatchObject({ kind: "complete", synthetic: true });
+  });
+  it.each([
+    [15, "outer-term"],
+    [16, "outer-kill"],
+  ] as const)("refuses an overlong %s escalation", (index, phase) => {
+    const { expected, trace } = escalation();
+    const event = trace.events[index];
+    if (!event || event.doneAt === undefined) throw new Error("synthetic escalation invariant");
+    event.doneAt = event.at + 15001;
+    expect(advanceSupervisor(expected, trace)).toMatchObject({
+      kind: "refused",
+      dispatch: false,
+      reason: `deadline:${phase}`,
+    });
+  });
+  it("permits dispatch stop at exactly 70 minutes and cleanup at exactly 75", () => {
+    const { expected, trace } = syntheticSupervisor();
+    const stop = trace.events[9];
+    const recovery = trace.events[10];
+    const destroy = trace.events[11];
+    const terminate = trace.events[12];
+    const survivor = trace.events[13];
+    const powerdown = trace.events[14];
+    const exit = trace.events[15];
+    const reap = trace.events[16];
+    const cleanup = trace.events[17];
+    if (
+      !stop ||
+      !recovery ||
+      !destroy ||
+      !terminate ||
+      !survivor ||
+      !powerdown ||
+      !exit ||
+      !reap ||
+      !cleanup
+    )
+      throw new Error("synthetic cleanup invariant");
+    stop.at = 4200000;
+    recovery.at = 4200001;
+    destroy.at = 4200002;
+    destroy.doneAt = 4200003;
+    terminate.at = 4200004;
+    terminate.doneAt = 4200005;
+    survivor.at = 4200006;
+    survivor.doneAt = 4200007;
+    powerdown.at = 4499990;
+    powerdown.doneAt = 4499991;
+    exit.at = 4499992;
+    reap.at = 4499993;
+    cleanup.at = 4499994;
+    cleanup.doneAt = 4500000;
+    expect(advanceSupervisor(expected, trace)).toMatchObject({ kind: "complete", synthetic: true });
+  });
+});

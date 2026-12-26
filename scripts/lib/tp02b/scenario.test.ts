@@ -255,3 +255,49 @@ describe("D8 integrated synthetic outcome", () => {
     });
   });
 });
+
+it("reports the first incomplete outcome with run and fixture server", () => {
+  const { expected, trace } = syntheticScenario();
+  trace.run = "other";
+  trace.publication.pop();
+  expect(verifyScenario(expected, trace)).toMatchObject({
+    kind: "incomplete",
+    run: expected.run,
+    target: expected.server,
+    reason: "run-mismatch",
+  });
+});
+
+describe("D8 publication barriers", () => {
+  it.each([0, 1, 2, 3, 4, 5, 6, 7])(
+    "cannot complete when publication step %i is absent",
+    (index) => {
+      const { expected, trace } = syntheticScenario();
+      trace.publication.splice(index, 1);
+      expect(verifyScenario(expected, trace)).toMatchObject({
+        kind: "incomplete",
+        run: expected.run,
+        target: expected.server,
+        success: false,
+      });
+    },
+  );
+  it("does not report success when the renamed publication lacks directory sync", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.publication = [
+      "exclusive",
+      "write",
+      "sync",
+      "reread",
+      "non-overwriting-rename",
+      "final-readback",
+      "receipt",
+    ];
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      run: expected.run,
+      target: expected.server,
+      success: false,
+    });
+  });
+});

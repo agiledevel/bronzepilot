@@ -239,3 +239,15 @@ describe("D2 synthetic firmware handoff", () => {
     });
   });
 });
+
+it("reports the first probe failure with the expected run and node", () => {
+  const { expected, observed } = syntheticLaunch();
+  observed.code.splice(4, 1);
+  observed.gateCount = 0;
+  expect(checkLaunch(expected, observed)).toMatchObject({
+    kind: "refused",
+    run: expected.run,
+    target: expected.node,
+    reason: "probe-order",
+  });
+});

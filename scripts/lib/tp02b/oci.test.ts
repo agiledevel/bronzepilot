@@ -212,3 +212,77 @@ describe("D1 synthetic descriptor closure", () => {
     });
   });
 });
+
+describe("D1 nesting and logical accounting boundaries", () => {
+  function nested(depth: number): unknown {
+    let value: unknown = 0;
+    for (let index = 0; index < depth; index += 1) value = [value];
+    return value;
+  }
+  const mib = 1024 * 1024;
+  const digest = (digit: string) => `sha256:${digit.repeat(64)}`;
+  it("permits depth 32 and exactly 1 GiB of distinct logical content", async () => {
+    const { checkClosureBounds } = await import("./oci");
+    expect(
+      checkClosureBounds(nested(32), [
+        { digest: digest("a"), declaredBytes: 512 * mib },
+        { digest: digest("b"), declaredBytes: 512 * mib },
+        { digest: digest("a"), declaredBytes: 512 * mib },
+      ]),
+    ).toEqual({ kind: "within-bounds", synthetic: true, distinctBytes: 1024 * mib });
+  });
+  it.each([
+    ["depth", nested(33), [], "depth"],
+    [
+      "single blob",
+      nested(1),
+      [{ digest: digest("a"), declaredBytes: 512 * mib + 1 }],
+      "blob-size",
+    ],
+    [
+      "aggregate",
+      nested(1),
+      [
+        { digest: digest("a"), declaredBytes: 512 * mib },
+        { digest: digest("b"), declaredBytes: 512 * mib },
+        { digest: digest("c"), declaredBytes: 1 },
+      ],
+      "store-size",
+    ],
+    ["negative", nested(1), [{ digest: digest("a"), declaredBytes: -1 }], "invalid-size"],
+    [
+      "unsafe integer",
+      nested(1),
+      [{ digest: digest("a"), declaredBytes: Number.MAX_SAFE_INTEGER + 1 }],
+      "invalid-size",
+    ],
+    [
+      "conflicting duplicate lengths",
+      nested(1),
+      [
+        { digest: digest("a"), declaredBytes: 1 },
+        { digest: digest("a"), declaredBytes: 2 },
+      ],
+      "invalid-size",
+    ],
+  ])("rejects %s without allocating declared bytes", async (_label, document, entries, reason) => {
+    const { checkClosureBounds } = await import("./oci");
+    expect(checkClosureBounds(document, entries)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      reason,
+    });
+  });
+});
+
+it("binds the earliest closure refusal to the expected run and target", () => {
+  const { expected, observed } = syntheticClosure();
+  observed.roots.pop();
+  observed.objects.pop();
+  expect(verifyClosure(expected, observed)).toMatchObject({
+    kind: "refused",
+    run: expected.run,
+    target: expected.target,
+    reason: "root-set",
+  });
+});

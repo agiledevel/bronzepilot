@@ -144,3 +144,15 @@ describe("D7 synthetic durable CA receipt", () => {
     });
   });
 });
+
+it("reports the earliest journal failure with run and fixture server", () => {
+  const { expected, trace } = syntheticReceipts();
+  trace.bootstrapCount = 2;
+  trace.export.server = "https://example.invalid";
+  expect(verifyReceipts(expected, trace)).toMatchObject({
+    kind: "refused",
+    run: expected.run,
+    target: expected.server,
+    reason: "bootstrap-count",
+  });
+});

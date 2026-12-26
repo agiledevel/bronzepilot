@@ -15,6 +15,7 @@ export interface FirmwareProbe {
 
 /** Independently pinned bundle and donors for a simulated launch. */
 export interface LaunchExpectation {
+  run: string;
   executable: string;
   dataDirectory: string;
   biosSha256: string;
@@ -28,7 +29,14 @@ export interface LaunchExpectation {
 export type LaunchDecision =
   | { kind: "pending" }
   | { kind: "admit"; synthetic: true; next: "handoff" }
-  | { kind: "refused"; synthetic: true; reason: string; next: "stopped" };
+  | {
+      kind: "refused";
+      synthetic: true;
+      run: string;
+      target: string;
+      reason: string;
+      next: "stopped";
+    };
 
 /**
  * Check a fabricated package inventory, probe order, flash ownership and history.

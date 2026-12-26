@@ -12,7 +12,14 @@ export interface SocketExpectation {
 export type SocketDecision =
   | { kind: "pending" }
   | { kind: "acknowledged"; synthetic: true; count: number }
-  | { kind: "refused"; synthetic: true; laterDispatch: false };
+  | {
+      kind: "refused";
+      synthetic: true;
+      run: string;
+      target: string;
+      reason: string;
+      laterDispatch: false;
+    };
 
 /** Check fabricated inspection, receipt, recheck and acknowledgement events. */
 export function advanceSocket(_expected: SocketExpectation, _trace: unknown): SocketDecision {
