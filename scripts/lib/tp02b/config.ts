@@ -2,6 +2,7 @@
 export interface NodeExpectation {
   run: string;
   node: string;
+  role: "control-plane" | "worker";
   address: string;
   boot: string;
   launcher: string;
@@ -20,7 +21,14 @@ export interface NodeExpectation {
 /** A synthetic decision carries no authority to open a real registry lane. */
 export type NodeDecision =
   | { kind: "pending" }
-  | { kind: "admit"; synthetic: true; phase: "normal"; installerReleases: 1 }
+  | {
+      kind: "admit";
+      synthetic: true;
+      run: string;
+      target: string;
+      phase: "normal";
+      installerReleases: 1;
+    }
   | {
       kind: "refused";
       synthetic: true;
@@ -28,6 +36,7 @@ export type NodeDecision =
       target: string;
       reason: string;
       phase: "stopped";
+      failurePhase: string;
       normalContent: false;
     };
 

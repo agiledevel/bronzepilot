@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ClosureExpectation, Descriptor, RootLock, StoredObject } from "./oci";
 import type { FirmwareProbe, LaunchExpectation } from "./firmware";
+import type { ReceiptExpectation } from "./receipts";
 
 const encoder = new TextEncoder();
 const dockerIndex = "application/vnd.docker.distribution.manifest.list.v2+json";
@@ -20,16 +21,24 @@ function object(value: string): StoredObject {
   return { digest: syntheticDigest(bytes), bytes };
 }
 
-function edge(value: StoredObject, mediaType: string): Descriptor {
-  return { digest: value.digest, size: value.bytes.length, mediaType };
+function edge(
+  value: StoredObject,
+  mediaType: string,
+  declaredSize = value.bytes.length,
+): Descriptor {
+  return { digest: value.digest, size: declaredSize, mediaType };
 }
 
 /** Builds an independent synthetic graph with the reviewed graph's edge counts. */
-export function syntheticClosure(): {
+export function syntheticClosure(
+  firstBlobBytes?: Uint8Array,
+  blobSizes?: Record<number, number>,
+): {
   expected: ClosureExpectation;
   observed: { roots: RootLock[]; objects: StoredObject[]; responses: Record<string, string[]> };
 } {
   const blobs = Array.from({ length: 76 }, (_, n) => object(`invented-blob-${n}`));
+  if (firstBlobBytes) blobs[0] = { digest: syntheticDigest(firstBlobBytes), bytes: firstBlobBytes };
   const roots: RootLock[] = [];
   const objects: StoredObject[] = [...blobs];
   const responses: Record<string, string[]> = {};
@@ -39,7 +48,7 @@ export function syntheticClosure(): {
     const indexType = n < 6 ? dockerIndex : ociIndex;
     const configObject = blobs[n];
     if (!configObject) throw new Error("synthetic blob invariant");
-    const config = edge(configObject, "application/vnd.synthetic.config+json");
+    const config = edge(configObject, "application/vnd.synthetic.config+json", blobSizes?.[n]);
     const layers: Descriptor[] = [];
     const count = n < 7 ? 10 : 9;
     for (let layer = 0; layer < count; layer += 1) {
@@ -47,7 +56,7 @@ export function syntheticClosure(): {
         position < 60 ? position : position < 72 ? position - 60 : 60 + ((position - 72) % 16);
       const blob = blobs[blobIndex];
       if (!blob) throw new Error("synthetic blob invariant");
-      layers.push(edge(blob, n < 6 ? dockerLayer : ociLayer));
+      layers.push(edge(blob, n < 6 ? dockerLayer : ociLayer, blobSizes?.[blobIndex]));
       position += 1;
     }
     const manifestObject = object(
@@ -70,7 +79,7 @@ export function syntheticClosure(): {
       JSON.stringify({ schemaVersion: 2, mediaType: indexType, manifests: children }),
     );
     const root: RootLock = {
-      repository: `example.test/repo-${n}`,
+      repository: `example.test/repo-${n === 1 ? 0 : n}`,
       tag: `tag-${n}`,
       index: edge(indexObject, indexType),
       indexHttpType: indexType,
@@ -87,6 +96,7 @@ export function syntheticClosure(): {
     objects.push(indexObject, manifestObject);
     responses[root.repository] = [
       ...new Set([
+        ...(responses[root.repository] ?? []),
         root.index.digest,
         root.manifest.digest,
         config.digest,
@@ -99,13 +109,132 @@ export function syntheticClosure(): {
     target: "synthetic-closure",
     roots: structuredClone(roots),
     expandedReferences: roots.map((root) => `${root.repository}:${root.tag}`),
-    queries: roots.map((root) => ({
-      repository: root.repository,
-      reference: root.tag,
-      accept: [root.indexHttpType],
-    })),
+    queries: roots.flatMap((root) => [
+      { repository: root.repository, reference: root.tag, accept: [root.indexHttpType] },
+      {
+        repository: root.repository,
+        reference: root.manifest.digest,
+        accept: [root.manifestHttpType],
+      },
+    ]),
   };
   return { expected, observed: { roots, objects, responses } };
+}
+
+/** Builds a pinned JSON index with a controlled extension nesting depth. */
+export function syntheticNestedClosure(depth: number) {
+  const fixture = syntheticClosure();
+  const root = fixture.observed.roots[0];
+  if (!root) throw new Error("synthetic root invariant");
+  const oldDigest = root.index.digest;
+  const object = fixture.observed.objects.find((item) => item.digest === oldDigest);
+  if (!object) throw new Error("synthetic index invariant");
+  const original: unknown = JSON.parse(new TextDecoder().decode(object.bytes));
+  if (typeof original !== "object" || original === null || Array.isArray(original))
+    throw new Error("synthetic index shape invariant");
+  let nested: unknown = "value";
+  for (let level = 1; level < depth; level += 1) nested = [nested];
+  const bytes = encoder.encode(JSON.stringify({ ...original, "x-synthetic": nested }));
+  const digest = syntheticDigest(bytes);
+  object.bytes = bytes;
+  object.digest = digest;
+  root.index.digest = digest;
+  root.index.size = bytes.length;
+  const expectedRoot = fixture.expected.roots[0];
+  if (!expectedRoot) throw new Error("synthetic expected root invariant");
+  expectedRoot.index = structuredClone(root.index);
+  const responses = fixture.observed.responses[root.repository];
+  if (!responses) throw new Error("synthetic repository invariant");
+  const index = responses.indexOf(oldDigest);
+  if (index < 0) throw new Error("synthetic response invariant");
+  responses[index] = digest;
+  return fixture;
+}
+
+/** Builds a pinned valid JSON index at an exact synthetic document byte size. */
+export function syntheticIndexSize(size: number) {
+  const fixture = syntheticClosure();
+  const root = fixture.observed.roots[0];
+  if (!root) throw new Error("synthetic root invariant");
+  const oldDigest = root.index.digest;
+  const object = fixture.observed.objects.find((item) => item.digest === oldDigest);
+  if (!object) throw new Error("synthetic index invariant");
+  const original: unknown = JSON.parse(new TextDecoder().decode(object.bytes));
+  if (typeof original !== "object" || original === null || Array.isArray(original))
+    throw new Error("synthetic index shape invariant");
+  const empty = encoder.encode(JSON.stringify({ ...original, "x-synthetic": "" })).length;
+  const bytes = encoder.encode(
+    JSON.stringify({ ...original, "x-synthetic": "x".repeat(size - empty) }),
+  );
+  if (bytes.length !== size) throw new Error("synthetic document size invariant");
+  const digest = syntheticDigest(bytes);
+  object.bytes = bytes;
+  object.digest = digest;
+  root.index.digest = digest;
+  root.index.size = bytes.length;
+  const expectedRoot = fixture.expected.roots[0];
+  if (!expectedRoot) throw new Error("synthetic expected root invariant");
+  expectedRoot.index = structuredClone(root.index);
+  const responses = fixture.observed.responses[root.repository];
+  if (!responses) throw new Error("synthetic repository invariant");
+  const index = responses.indexOf(oldDigest);
+  if (index < 0) throw new Error("synthetic response invariant");
+  responses[index] = digest;
+  return fixture;
+}
+
+/** Builds independently pinned declared-size metadata and instruments invented blob reads. */
+export function syntheticLogicalStore(extraBytes: number) {
+  const half = 512 * 1024 * 1024;
+  const sample = syntheticClosure(undefined, { 0: half, 1: half });
+  const overhead = sample.observed.objects
+    .slice(2)
+    .reduce((sum, item) => sum + item.bytes.length, 0);
+  const secondSize = half - overhead + extraBytes;
+  const fixture = syntheticClosure(undefined, { 0: half, 1: secondSize });
+  let reads = 0;
+  for (const blob of fixture.observed.objects.slice(0, 76)) {
+    const bytes = blob.bytes;
+    Object.defineProperty(blob, "bytes", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        return bytes;
+      },
+    });
+  }
+  return { ...fixture, blobReads: () => reads };
+}
+
+/** Builds independently pinned declared blob metadata and counts actual blob reads. */
+export function syntheticDeclaredBlob(size: number) {
+  const fixture = syntheticClosure(undefined, { 0: size });
+  let reads = 0;
+  for (const blob of fixture.observed.objects.slice(0, 76)) {
+    const bytes = blob.bytes;
+    Object.defineProperty(blob, "bytes", {
+      enumerable: true,
+      get() {
+        reads += 1;
+        return bytes;
+      },
+    });
+  }
+  return { ...fixture, blobReads: () => reads };
+}
+
+/** Builds an exactly 8 MiB materialized closure using invented blob bytes. */
+export function syntheticInputCap() {
+  const sampleLength = 1024 * 1024;
+  const sample = syntheticClosure(new Uint8Array(sampleLength));
+  const overhead =
+    sample.observed.objects.reduce((sum, item) => sum + item.bytes.length, 0) - sampleLength;
+  const blob = sample.observed.objects[0];
+  if (!blob) throw new Error("synthetic blob invariant");
+  blob.bytes = new Uint8Array();
+  const targetLength = 8 * 1024 * 1024 - overhead;
+  const fixture = syntheticClosure(new Uint8Array(targetLength));
+  return fixture;
 }
 
 const prefixes = [
@@ -151,6 +280,9 @@ export function syntheticLaunch() {
   const expected: LaunchExpectation = {
     run: "run-1",
     executable: "/synthetic/qemu-system-x86_64",
+    libraries: [{ path: "/synthetic/lib/qemu.so", sha256: "e".repeat(64), size: 128 }],
+    priorVarsObject: "vars-1",
+    freshResetAuthorized: false,
     dataDirectory: "/synthetic/share",
     biosSha256: "b".repeat(64),
     codeSha256: "c".repeat(64),
@@ -178,6 +310,7 @@ export function syntheticLaunch() {
   const observed = {
     executable: expected.executable,
     librariesVerified: true,
+    libraries: structuredClone(expected.libraries),
     dataDirectory: expected.dataDirectory,
     bios: { size: 262144, sha256: expected.biosSha256 },
     machine: "q35-10.0",
@@ -228,6 +361,7 @@ export function syntheticNode() {
   const expected = {
     run: "run-1",
     node: "cp1",
+    role: "control-plane" as "control-plane" | "worker",
     address: "10.79.0.2",
     boot: "boot-1",
     launcher: "launcher-1",
@@ -245,6 +379,9 @@ export function syntheticNode() {
   const common = {
     mirror: "https://10.79.0.1:5000",
     hosts: ["factory.talos.dev", "ghcr.io", "registry.k8s.io"],
+    mirrorPaths: { "factory.talos.dev": "/factory", "ghcr.io": "/ghcr", "registry.k8s.io": "/k8s" },
+    role: "control-plane",
+    timeTimeoutFallback: false,
     skipFallback: true,
     ca: "synthetic-ca",
     root: "synthetic-ca",
@@ -257,9 +394,9 @@ export function syntheticNode() {
   };
   const trace = {
     identity: { ...expected, route: "10.79.0.0/24", lease: expected.address },
-    held: { ...common, selector: "false" },
-    released: { ...common, selector: 'disk.dev_path == "/dev/vda"' },
-    stored: { ...common, selector: "false" },
+    held: { ...structuredClone(common), selector: "false" },
+    released: { ...structuredClone(common), selector: 'disk.dev_path == "/dev/vda"' },
+    stored: { ...structuredClone(common), selector: "false" },
     events: [
       { type: "blank-disk", boot: "boot-1", disk: "disk-1", count: 1 },
       { type: "apply-hold", boot: "boot-1" },
@@ -372,13 +509,36 @@ export function syntheticSocket() {
       issuedMs: 1000,
       consumedMs: 2000,
       uses: 1,
+      identities: [structuredClone(socket)],
     },
     rechecked: [structuredClone(socket)],
     acknowledged: ["18446744073709551600"],
+    acknowledgementDetails: [structuredClone(socket)],
     afterRecheckTransition: false,
     acknowledgementMs: 3000,
   };
   return { expected, trace };
+}
+
+/** Builds distinct fabricated socket identities and consistent receipts without socket access. */
+export function syntheticSocketSet(count: number) {
+  const fixture = syntheticSocket();
+  const base = fixture.trace.inspected[0];
+  if (!base) throw new Error("synthetic socket invariant");
+  const sockets = Array.from({ length: count }, (_, index) => ({
+    ...structuredClone(base),
+    fd: `fd-${index + 3}`,
+    inode: `${100000 + index}`,
+    local: `10.79.0.2:${40000 + index}`,
+    cookie: [123, index + 1],
+  }));
+  fixture.trace.inspected = structuredClone(sockets);
+  fixture.trace.rechecked = structuredClone(sockets);
+  fixture.trace.sanitizedLines = count;
+  fixture.trace.acknowledged = sockets.map((socket) => socket.inode);
+  fixture.trace.acknowledgementDetails = structuredClone(sockets);
+  fixture.trace.receipt.identities = structuredClone(sockets);
+  return { ...fixture, receiptIdentities: structuredClone(sockets) };
 }
 
 /** Invents one admitted attempt and orderly containment, with integer times. */
@@ -392,6 +552,18 @@ export function syntheticSupervisor() {
   };
   const trace = {
     loggingAvailable: true,
+    phases: [
+      "boot",
+      "create",
+      "bridge",
+      "authenticated-readiness",
+      "apply",
+      "bootstrap",
+      "export",
+      "membership",
+      "build",
+      "harnesses",
+    ].map((phase, index) => ({ phase, start: 10 + index * 2, end: 11 + index * 2 })),
     admission: {
       hostCpus: 16,
       allocatedCpus: 12,
@@ -442,6 +614,8 @@ interface SyntheticJournalRecord {
   type: string;
   run: string;
   durable: boolean;
+  binding: ReceiptExpectation;
+  nodeProofs: string[];
   previousHash: string;
   hash: string;
 }
@@ -458,6 +632,8 @@ export function hashSyntheticJournal(records: SyntheticJournalRecord[]): void {
           type: record.type,
           run: record.run,
           durable: record.durable,
+          binding: record.binding,
+          nodeProofs: record.nodeProofs,
           previousHash,
         }),
       ),
@@ -483,10 +659,11 @@ export function syntheticReceipts() {
     lockHash: "c".repeat(64),
     manifestHash: syntheticDigest(encoder.encode(JSON.stringify(manifestBefore))).slice(7),
     server: "https://10.79.0.1:6443",
+    nodeProofs: ["cp1:boot-2-cp1", "cp2:boot-2-cp2", "cp3:boot-2-cp3", "worker:boot-2-worker"],
   };
   const trace = {
-    binding: { ...expected },
-    nodeProofs: ["cp1:boot-2-cp1", "cp2:boot-2-cp2", "cp3:boot-2-cp3", "worker:boot-2-worker"],
+    binding: structuredClone(expected),
+    nodeProofs: [...expected.nodeProofs],
     bootstrapCount: 1,
     bootstrapAuthenticated: true,
     export: {
@@ -550,7 +727,11 @@ export function syntheticReceipts() {
         previousHash: "",
         hash: "",
       },
-    ],
+    ].map((record) => ({
+      ...record,
+      binding: structuredClone(expected),
+      nodeProofs: [...expected.nodeProofs],
+    })),
     originalIdentity: { object: "manifest-1", hash: expected.manifestHash },
     recheckedIdentity: { object: "manifest-1", hash: expected.manifestHash },
     manifestBefore: structuredClone(manifestBefore),
@@ -589,6 +770,12 @@ export function syntheticNodes() {
     const media = `media-${node}`;
     const namespace = `net-${node}`;
     const peer = 10 + index;
+    const role = node === "worker" ? "worker" : "control-plane";
+    fixture.expected.role = role;
+    fixture.trace.identity.role = role;
+    fixture.trace.held.role = role;
+    fixture.trace.released.role = role;
+    fixture.trace.stored.role = role;
     Object.assign(fixture.expected, {
       node,
       address,
@@ -630,26 +817,68 @@ export function syntheticNodes() {
 
 /** Builds a bounded invented integrated outcome and publication sequence. */
 export function syntheticScenario() {
-  const { expected, trace: receipt } = syntheticReceipts();
+  const { expected: receiptExpected, trace: receipt } = syntheticReceipts();
+  const closure = syntheticClosure();
+  const launch = syntheticLaunch();
+  const node = syntheticNode();
+  const nodes = syntheticNodes();
+  const socket = syntheticSocket();
+  const supervisor = syntheticSupervisor();
+  const expected = {
+    ...receiptExpected,
+    closure: structuredClone(closure.expected),
+    launch: structuredClone(launch.expected),
+    node: structuredClone(node.expected),
+    nodes: nodes.map((item) => structuredClone(item.expected)),
+    socket: structuredClone(socket.expected),
+    supervisor: structuredClone(supervisor.expected),
+    expectedUid: "uid-watch",
+    evidencePhases: [
+      "prepare",
+      "boot",
+      "create",
+      "bridge",
+      "ready",
+      "hold",
+      "clock",
+      "trust",
+      "release",
+      "reboot",
+      "bootstrap",
+      "export",
+      "manifest",
+      "talos",
+      "kubernetes",
+      "inner-cleanup",
+      "outer-cleanup",
+    ],
+  };
+  const records = expected.evidencePhases.map((phase) => ({
+    phase,
+    run: expected.run,
+    sanitized: true,
+    message: `synthetic ${phase}`,
+  }));
+  const recordBytes = records.map((record) => encoder.encode(JSON.stringify(record)).length);
   const trace = {
     receipt,
-    closure: syntheticClosure(),
-    launch: syntheticLaunch(),
-    node: syntheticNode(),
-    nodes: syntheticNodes(),
-    socket: syntheticSocket(),
-    supervisor: syntheticSupervisor(),
+    closure,
+    launch,
+    node,
+    nodes,
+    socket,
+    supervisor,
     run: expected.run,
     lockHash: expected.lockHash,
     eventCount: 100,
-    recordBytes: [1024, 1024, 1024],
-    totalEvidenceBytes: 3072,
+    events: Array.from({ length: 100 }, (_, index) => `event-${index}`),
+    recordBytes,
+    totalEvidenceBytes: recordBytes.reduce((sum, size) => sum + size, 0),
     streamBytes: [1000, 1000],
+    supervisorStreams: [new Uint8Array(1000), new Uint8Array(1000)],
     journalBytes: 4000,
-    records: [
-      { phase: "talos", run: expected.run, sanitized: true },
-      { phase: "kubernetes", run: expected.run, sanitized: true },
-    ],
+    journal: new Uint8Array(4000),
+    records,
     talosVersion: "v1.14.9",
     talos: [
       "reads_and_streams_the_allowlisted_fixture",

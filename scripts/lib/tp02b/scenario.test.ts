@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { verifyScenario } from "./receipts";
-import { syntheticScenario } from "./synthetic";
+import { hashSyntheticJournal, syntheticScenario } from "./synthetic";
+
+function updateEvidenceCounters(trace: ReturnType<typeof syntheticScenario>["trace"]): void {
+  trace.recordBytes = trace.records.map(
+    (record) => new TextEncoder().encode(JSON.stringify(record)).length,
+  );
+  trace.totalEvidenceBytes = trace.recordBytes.reduce((sum, size) => sum + size, 0);
+}
 
 describe("D8 integrated synthetic outcome", () => {
   it("reports only synthetic success after complete evidence and both cleanup results", () => {
@@ -8,6 +15,9 @@ describe("D8 integrated synthetic outcome", () => {
     expect(verifyScenario(expected, trace)).toEqual({
       kind: "complete",
       synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "complete",
       innerCleanup: "orderly",
       outerCleanup: "complete",
     });
@@ -79,14 +89,16 @@ describe("D8 integrated synthetic outcome", () => {
       "raw private key in evidence",
       ({ trace }) => {
         const record = trace.records[0];
-        if (record) Object.assign(record, { privateKey: "synthetic private data" });
+        if (record) record.message = "-----BEGIN PRIVATE KEY-----";
+        updateEvidenceCounters(trace);
       },
     ],
     [
       "identifier in public summary",
       ({ trace }) => {
         const record = trace.records[0];
-        if (record) Object.assign(record, { summary: "pid 12345" });
+        if (record) record.message = "pid 12345";
+        updateEvidenceCounters(trace);
       },
     ],
     [
@@ -117,31 +129,37 @@ describe("D8 integrated synthetic outcome", () => {
     [
       "too many events",
       ({ trace }) => {
-        trace.eventCount = 1025;
+        trace.events = Array.from({ length: 1025 }, (_, index) => `event-${index}`);
+        trace.eventCount = trace.events.length;
       },
     ],
     [
       "oversized phase record",
       ({ trace }) => {
-        trace.recordBytes[0] = 4097;
+        const record = trace.records[0];
+        if (record) record.message = "x".repeat(4097);
+        updateEvidenceCounters(trace);
       },
     ],
     [
       "oversized evidence",
       ({ trace }) => {
-        trace.totalEvidenceBytes = 65537;
+        for (const record of trace.records) record.message = "x".repeat(3900);
+        updateEvidenceCounters(trace);
       },
     ],
     [
       "oversized stream",
       ({ trace }) => {
+        trace.supervisorStreams[0] = new Uint8Array(65537);
         trace.streamBytes[0] = 65537;
       },
     ],
     [
       "oversized journal",
       ({ trace }) => {
-        trace.journalBytes = 262145;
+        trace.journal = new Uint8Array(262145);
+        trace.journalBytes = trace.journal.length;
       },
     ],
     [
@@ -149,6 +167,7 @@ describe("D8 integrated synthetic outcome", () => {
       ({ trace }) => {
         const record = trace.records[0];
         if (record) record.sanitized = false;
+        updateEvidenceCounters(trace);
       },
     ],
     [
@@ -242,15 +261,59 @@ describe("D8 integrated synthetic outcome", () => {
       "missing CA receipt",
       ({ trace }) => {
         trace.receipt.records.splice(7, 1);
+        trace.receipt.records.forEach((record, index) => {
+          record.sequence = index + 1;
+        });
+        hashSyntheticJournal(trace.receipt.records);
       },
     ],
   ];
   it.each(faults)("marks %s incomplete", (_name, mutate) => {
     const fixture = syntheticScenario();
     mutate(fixture);
+    const { expected } = fixture;
+    const overrides: Record<string, string> = {
+      "mismatched run": "run-mismatch",
+      "raw private key in evidence": "sensitive-content",
+      "oversized phase record": "record-size",
+      "oversized evidence": "evidence-size",
+      "oversized stream": "stream-size",
+      "oversized journal": "journal-size",
+      "too many events": "event-limit",
+      "wrong resumed UID": "watch-identity",
+    };
+    const reason = overrides[_name] ?? _name.toLowerCase().replaceAll(" ", "-");
+    const phase =
+      _name === "mismatched run"
+        ? "identity"
+        : _name === "wrong resumed UID" || _name === "watch not recovered"
+          ? "watch"
+          : _name === "missing CA receipt"
+            ? "receipt"
+            : /node|worker|boot/.test(_name)
+              ? "node"
+              : /firmware/.test(_name)
+                ? "firmware"
+                : /image/.test(_name)
+                  ? "closure"
+                  : /socket/.test(_name)
+                    ? "socket"
+                    : /process/.test(_name)
+                      ? "supervisor"
+                      : /pod|Kubernetes|UID|watch/.test(_name)
+                        ? "kubernetes"
+                        : /Talos/.test(_name)
+                          ? "talos"
+                          : /cleanup|disposal|reaped/.test(_name)
+                            ? "cleanup"
+                            : "evidence";
     expect(verifyScenario(fixture.expected, fixture.trace)).toMatchObject({
       kind: "incomplete",
       synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase,
+      reason,
       success: false,
     });
   });
@@ -264,7 +327,9 @@ it("reports the first incomplete outcome with run and fixture server", () => {
     kind: "incomplete",
     run: expected.run,
     target: expected.server,
+    phase: "identity",
     reason: "run-mismatch",
+    success: false,
   });
 });
 
@@ -273,16 +338,20 @@ describe("D8 publication barriers", () => {
     "cannot complete when publication step %i is absent",
     (index) => {
       const { expected, trace } = syntheticScenario();
+      const missing = trace.publication[index];
+      if (!missing) throw new Error("synthetic publication invariant");
       trace.publication.splice(index, 1);
       expect(verifyScenario(expected, trace)).toMatchObject({
         kind: "incomplete",
         run: expected.run,
         target: expected.server,
+        phase: "publication",
+        reason: `publication-missing:${missing}`,
         success: false,
       });
     },
   );
-  it("does not report success when the renamed publication lacks directory sync", () => {
+  it("does not report success when directory sync follows the final receipt", () => {
     const { expected, trace } = syntheticScenario();
     trace.publication = [
       "exclusive",
@@ -292,11 +361,137 @@ describe("D8 publication barriers", () => {
       "non-overwriting-rename",
       "final-readback",
       "receipt",
+      "directory-sync",
     ];
     expect(verifyScenario(expected, trace)).toMatchObject({
       kind: "incomplete",
       run: expected.run,
       target: expected.server,
+      phase: "publication",
+      reason: "directory-sync-after-receipt",
+      success: false,
+    });
+  });
+});
+
+describe("D8 independently pinned integrated evidence", () => {
+  it("rejects coordinated replacement of embedded and observed firmware pins", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.launch.expected.codeSha256 = "f".repeat(64);
+    const donor = trace.launch.observed.code[0];
+    const code = trace.launch.observed.stores[0];
+    if (!donor?.member || !code) throw new Error("synthetic firmware invariant");
+    donor.member.sha256 = trace.launch.expected.codeSha256;
+    code.sha256 = trace.launch.expected.codeSha256;
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      phase: "firmware",
+      run: expected.run,
+      target: expected.server,
+      reason: "firmware-expectation",
+      success: false,
+    });
+  });
+  it("rejects a replaced expected and observed watch UID", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.expectedUid = "replacement";
+    trace.resumedUid = "replacement";
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      phase: "watch",
+      run: expected.run,
+      target: expected.server,
+      reason: "watch-identity",
+      success: false,
+    });
+  });
+  it("counts actual serialized evidence bytes rather than supplied counters", () => {
+    const { expected, trace } = syntheticScenario();
+    const record = trace.records[0];
+    if (!record) throw new Error("synthetic evidence invariant");
+    record.message = "x".repeat(4097);
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      phase: "evidence",
+      run: expected.run,
+      target: expected.server,
+      reason: "record-size",
+      success: false,
+    });
+  });
+  it("counts actual events rather than the declared event count", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.events = Array.from({ length: 1025 }, (_, index) => `event-${index}`);
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      phase: "evidence",
+      run: expected.run,
+      target: expected.server,
+      reason: "event-limit",
+      success: false,
+    });
+  });
+});
+
+it("counts the actual supervisor stream even when the counter understates it", () => {
+  const { expected, trace } = syntheticScenario();
+  trace.supervisorStreams[0] = new Uint8Array(65537);
+  expect(verifyScenario(expected, trace)).toMatchObject({
+    kind: "incomplete",
+    phase: "evidence",
+    run: expected.run,
+    target: expected.server,
+    reason: "stream-size",
+    success: false,
+  });
+});
+
+describe("D8 actual serialized evidence limits", () => {
+  it("rejects more than 64 KiB of real serialized records with consistent counters", () => {
+    const { expected, trace } = syntheticScenario();
+    for (const record of trace.records) record.message = "x".repeat(3900);
+    trace.recordBytes = trace.records.map(
+      (record) => new TextEncoder().encode(JSON.stringify(record)).length,
+    );
+    trace.totalEvidenceBytes = trace.recordBytes.reduce((sum, size) => sum + size, 0);
+    expect(trace.recordBytes.every((size) => size <= 4096)).toBe(true);
+    expect(trace.totalEvidenceBytes).toBeGreaterThan(65536);
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      phase: "evidence",
+      run: expected.run,
+      target: expected.server,
+      reason: "evidence-size",
+      success: false,
+    });
+  });
+  it("rejects an oversized actual journal despite a small declared counter", () => {
+    const { expected, trace } = syntheticScenario();
+    trace.journal = new Uint8Array(262145);
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      phase: "evidence",
+      run: expected.run,
+      target: expected.server,
+      reason: "journal-size",
+      success: false,
+    });
+  });
+  it("rejects sensitive material inside an otherwise valid evidence field", () => {
+    const { expected, trace } = syntheticScenario();
+    const record = trace.records[0];
+    if (!record) throw new Error("synthetic evidence invariant");
+    record.message = "-----BEGIN PRIVATE KEY-----";
+    trace.recordBytes = trace.records.map(
+      (item) => new TextEncoder().encode(JSON.stringify(item)).length,
+    );
+    trace.totalEvidenceBytes = trace.recordBytes.reduce((sum, size) => sum + size, 0);
+    expect(verifyScenario(expected, trace)).toMatchObject({
+      kind: "incomplete",
+      phase: "evidence",
+      run: expected.run,
+      target: expected.server,
+      reason: "sensitive-content",
       success: false,
     });
   });

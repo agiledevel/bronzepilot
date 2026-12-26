@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { advanceNode } from "./config";
-import { syntheticNode } from "./synthetic";
+import { syntheticNode, syntheticNodes } from "./synthetic";
 
 describe("D3–D4 synthetic installation and clock", () => {
   it("admits normal content only after held proof, one release and new-boot proof", () => {
@@ -8,6 +8,8 @@ describe("D3–D4 synthetic installation and clock", () => {
     expect(advanceNode(expected, trace)).toEqual({
       kind: "admit",
       synthetic: true,
+      run: expected.run,
+      target: expected.node,
       phase: "normal",
       installerReleases: 1,
     });
@@ -18,19 +20,15 @@ describe("D3–D4 synthetic installation and clock", () => {
     ["cp3", "10.79.0.4"],
     ["worker", "10.79.0.5"],
   ])("accepts independently bound node %s", (node, address) => {
-    const { expected, trace } = syntheticNode();
-    expected.node = node;
-    expected.address = address;
-    trace.identity.node = node;
-    trace.identity.address = address;
-    trace.identity.lease = address;
-    for (const event of trace.events) {
-      if (event.talosIdentity !== undefined) event.talosIdentity = node;
-      if (event.lease !== undefined) event.lease = address;
-    }
+    const fixture = syntheticNodes().find((item) => item.expected.node === node);
+    if (!fixture || fixture.expected.address !== address)
+      throw new Error("synthetic node identity invariant");
+    const { expected, trace } = fixture;
     expect(advanceNode(expected, trace)).toMatchObject({
       kind: "admit",
       synthetic: true,
+      run: expected.run,
+      target: expected.node,
       phase: "normal",
     });
   });
@@ -112,7 +110,10 @@ describe("D3–D4 synthetic installation and clock", () => {
       "L1 outside tolerance",
       ({ trace }) => {
         const event = trace.events[3];
-        if (event && event.l1Ms !== undefined) event.l1Ms += 60001;
+        if (event && event.l1Ms !== undefined) {
+          event.l1Ms += 60001;
+          event.rtcMs = event.l1Ms;
+        }
       },
     ],
     [
@@ -205,9 +206,9 @@ describe("D3–D4 synthetic installation and clock", () => {
     ],
     [
       "invalid certificate time",
-      ({ trace }) => {
-        const event = trace.events[3];
-        if (event) event.utcMs = 0;
+      ({ expected, trace }) => {
+        expected.certificateNotAfterMs = expected.utcAnchorMs + 999;
+        trace.identity.certificateNotAfterMs = expected.certificateNotAfterMs;
       },
     ],
     [
@@ -268,9 +269,30 @@ describe("D3–D4 synthetic installation and clock", () => {
   it.each(faults)("refuses %s and keeps normal content closed", (_name, mutate) => {
     const fixture = syntheticNode();
     mutate(fixture);
+    const { expected } = fixture;
+    const overrides: Record<string, string> = {
+      "foreign address": "identity",
+      "lease drift": "identity",
+      "invalid certificate time": "certificate-validity",
+      "L1 outside tolerance": "clock-l1",
+    };
+    const reason = overrides[_name] ?? _name.toLowerCase().replaceAll(" ", "-");
+    const failurePhase = /clock|rtc|L1|certificate|time exchange/.test(_name)
+      ? "clock"
+      : /address|identity|lease|route|MAC|media|interface/.test(_name)
+        ? "identity"
+        : /selector|installer|config|mirror|root|SAN|time source|prefetch|discovery|override/.test(
+              _name,
+            )
+          ? "configuration"
+          : "transition";
     expect(advanceNode(fixture.expected, fixture.trace)).toMatchObject({
       kind: "refused",
       synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      failurePhase,
+      reason,
       phase: "stopped",
       normalContent: false,
     });
@@ -287,7 +309,10 @@ it("reports the first node identity failure before a later trust fault", () => {
     kind: "refused",
     run: expected.run,
     target: expected.node,
+    phase: "stopped",
+    failurePhase: "identity",
     reason: "identity",
+    normalContent: false,
   });
 });
 
@@ -306,6 +331,8 @@ describe("D4 independent clock tolerance boundaries", () => {
     expect(advanceNode(expected, trace)).toMatchObject({
       kind: "admit",
       synthetic: true,
+      run: expected.run,
+      target: expected.node,
       phase: "normal",
     });
   });
@@ -320,6 +347,66 @@ describe("D4 independent clock tolerance boundaries", () => {
       run: expected.run,
       target: expected.node,
       reason: "clock-l1",
+      normalContent: false,
+    });
+  });
+});
+
+describe("D3–D4 role and isolated trust gates", () => {
+  it("refuses a worker configuration on an independently expected control plane", () => {
+    const { expected, trace } = syntheticNode();
+    trace.held.role = "worker";
+    trace.stored.role = "worker";
+    trace.released.role = "worker";
+    expect(advanceNode(expected, trace)).toMatchObject({
+      kind: "refused",
+      phase: "stopped",
+      failurePhase: "configuration",
+      run: expected.run,
+      target: expected.node,
+      reason: "role",
+      normalContent: false,
+    });
+  });
+  it("refuses colliding mirror paths with all hosts still present", () => {
+    const { expected, trace } = syntheticNode();
+    for (const config of [trace.held, trace.stored, trace.released])
+      config.mirrorPaths["ghcr.io"] = config.mirrorPaths["factory.talos.dev"];
+    expect(advanceNode(expected, trace)).toMatchObject({
+      kind: "refused",
+      phase: "stopped",
+      failurePhase: "configuration",
+      run: expected.run,
+      target: expected.node,
+      reason: "mirror-path-collision",
+      normalContent: false,
+    });
+  });
+  it("refuses time timeout fallback", () => {
+    const { expected, trace } = syntheticNode();
+    for (const config of [trace.held, trace.stored, trace.released])
+      config.timeTimeoutFallback = true;
+    expect(advanceNode(expected, trace)).toMatchObject({
+      kind: "refused",
+      phase: "stopped",
+      failurePhase: "configuration",
+      run: expected.run,
+      target: expected.node,
+      reason: "time-fallback",
+      normalContent: false,
+    });
+  });
+  it("refuses a certificate outside validity while UTC projection remains exact", () => {
+    const { expected, trace } = syntheticNode();
+    expected.certificateNotAfterMs = expected.utcAnchorMs + 999;
+    trace.identity.certificateNotAfterMs = expected.certificateNotAfterMs;
+    expect(advanceNode(expected, trace)).toMatchObject({
+      kind: "refused",
+      phase: "stopped",
+      failurePhase: "clock",
+      run: expected.run,
+      target: expected.node,
+      reason: "certificate-validity",
       normalContent: false,
     });
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { verifyClosure } from "./oci";
-import { syntheticClosure } from "./synthetic";
+import { syntheticClosure, syntheticDeclaredBlob, syntheticIndexSize } from "./synthetic";
 
 describe("D1 synthetic descriptor closure", () => {
   it("accepts the independently pinned complete ordered graph", () => {
@@ -26,6 +26,19 @@ describe("D1 synthetic descriptor closure", () => {
     }
     expect([...mediaByDigest.values()].filter((media) => media.size === 2)).toHaveLength(12);
     expect(verifyClosure(expected, observed)).toMatchObject({ kind: "verified", synthetic: true });
+    const served = expected.roots.flatMap((root) => [root.index.digest, root.manifest.digest]);
+    expect(verifyClosure(expected, observed)).toEqual({
+      kind: "verified",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "closure",
+      served,
+    });
+    const shared = expected.roots.filter((root) => root.repository === "example.test/repo-0");
+    expect(shared).toHaveLength(2);
+    for (const root of shared)
+      expect(observed.responses[root.repository]).toContain(root.manifest.digest);
   });
 
   const faults: [string, (fixture: ReturnType<typeof syntheticClosure>) => void][] = [
@@ -106,10 +119,10 @@ describe("D1 synthetic descriptor closure", () => {
     ],
     [
       "oversized document",
-      ({ observed }) => {
-        const root = observed.roots[0];
-        const object = observed.objects.find((item) => item.digest === root?.index.digest);
-        if (object) object.bytes = new Uint8Array(256 * 1024 + 1);
+      ({ expected, observed }) => {
+        const isolated = syntheticIndexSize(256 * 1024 + 1);
+        Object.assign(expected, isolated.expected);
+        Object.assign(observed, isolated.observed);
       },
     ],
     [
@@ -183,7 +196,7 @@ describe("D1 synthetic descriptor closure", () => {
       "cross repository reachability",
       ({ observed }) => {
         const first = observed.roots[0];
-        const other = observed.roots[1];
+        const other = observed.roots[2];
         if (first && other) observed.responses[first.repository]?.push(other.manifest.digest);
       },
     ],
@@ -196,18 +209,41 @@ describe("D1 synthetic descriptor closure", () => {
     ],
     [
       "overflowing declared blob",
-      ({ observed }) => {
-        const root = observed.roots[0];
-        if (root) root.config.size = 512 * 1024 * 1024 + 1;
+      ({ expected, observed }) => {
+        const isolated = syntheticDeclaredBlob(512 * 1024 * 1024 + 1);
+        Object.assign(expected, isolated.expected);
+        Object.assign(observed, isolated.observed);
       },
     ],
   ];
   it.each(faults)("refuses %s without serving bytes", (_name, mutate) => {
     const fixture = syntheticClosure();
     mutate(fixture);
+    const { expected } = fixture;
+    const overrides: Record<string, string> = {
+      "extra root": "root-set",
+      "missing root": "root-set",
+      "oversized document": "document-size",
+      "overflowing declared blob": "blob-size",
+      "unsupported accept": "unacceptable-representation",
+    };
+    const reason = overrides[_name] ?? _name.toLowerCase().replaceAll(" ", "-");
+    const phase =
+      _name === "unsupported accept" ||
+      _name.includes("repository") ||
+      _name.includes("response") ||
+      _name.includes("served")
+        ? "query"
+        : _name.includes("object") || _name === "changed bytes"
+          ? "content"
+          : "metadata";
     expect(verifyClosure(fixture.expected, fixture.observed)).toMatchObject({
       kind: "refused",
       synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase,
+      reason,
       served: [],
     });
   });
@@ -220,16 +256,28 @@ describe("D1 nesting and logical accounting boundaries", () => {
     return value;
   }
   const mib = 1024 * 1024;
+  const context = { run: "run-1", target: "synthetic-closure" };
   const digest = (digit: string) => `sha256:${digit.repeat(64)}`;
   it("permits depth 32 and exactly 1 GiB of distinct logical content", async () => {
     const { checkClosureBounds } = await import("./oci");
     expect(
-      checkClosureBounds(nested(32), [
-        { digest: digest("a"), declaredBytes: 512 * mib },
-        { digest: digest("b"), declaredBytes: 512 * mib },
-        { digest: digest("a"), declaredBytes: 512 * mib },
-      ]),
-    ).toEqual({ kind: "within-bounds", synthetic: true, distinctBytes: 1024 * mib });
+      checkClosureBounds(
+        nested(32),
+        [
+          { digest: digest("a"), declaredBytes: 512 * mib },
+          { digest: digest("b"), declaredBytes: 512 * mib },
+          { digest: digest("a"), declaredBytes: 512 * mib },
+        ],
+        context,
+      ),
+    ).toEqual({
+      kind: "within-bounds",
+      synthetic: true,
+      run: context.run,
+      target: context.target,
+      phase: "metadata",
+      distinctBytes: 1024 * mib,
+    });
   });
   it.each([
     ["depth", nested(33), [], "depth"],
@@ -267,9 +315,12 @@ describe("D1 nesting and logical accounting boundaries", () => {
     ],
   ])("rejects %s without allocating declared bytes", async (_label, document, entries, reason) => {
     const { checkClosureBounds } = await import("./oci");
-    expect(checkClosureBounds(document, entries)).toEqual({
+    expect(checkClosureBounds(document, entries, context)).toEqual({
       kind: "refused",
       synthetic: true,
+      run: context.run,
+      target: context.target,
+      phase: "metadata",
       reason,
     });
   });
@@ -283,6 +334,182 @@ it("binds the earliest closure refusal to the expected run and target", () => {
     kind: "refused",
     run: expected.run,
     target: expected.target,
+    phase: "metadata",
     reason: "root-set",
+    served: [],
+  });
+});
+
+it("refuses an unacceptable digest representation with its exact cause and no served output", () => {
+  const { expected, observed } = syntheticClosure();
+  const query = expected.queries[1];
+  if (!query) throw new Error("synthetic query invariant");
+  query.accept = ["application/not-supported"];
+  expect(verifyClosure(expected, observed)).toEqual({
+    kind: "refused",
+    synthetic: true,
+    run: expected.run,
+    target: expected.target,
+    phase: "query",
+    reason: "unacceptable-representation",
+    served: [],
+  });
+});
+
+describe("D1 verifier-level total input boundary", () => {
+  it("accepts a pinned closure with exactly 8 MiB of actual in-memory bytes", async () => {
+    const { syntheticInputCap } = await import("./synthetic");
+    const { expected, observed } = syntheticInputCap();
+    expect(observed.objects.reduce((sum, item) => sum + item.bytes.length, 0)).toBe(
+      8 * 1024 * 1024,
+    );
+    const blob = observed.objects[0];
+    if (!blob) throw new Error("synthetic blob invariant");
+    blob.virtual = { advertisedBytes: blob.bytes.length, generatedTailBytes: 0 };
+    expect(verifyClosure(expected, observed)).toMatchObject({
+      kind: "verified",
+      run: expected.run,
+      target: expected.target,
+      phase: "closure",
+      synthetic: true,
+    });
+  });
+  it("refuses an unadvertised virtual byte beyond 8 MiB before serving", async () => {
+    const { syntheticInputCap } = await import("./synthetic");
+    const { expected, observed } = syntheticInputCap();
+    const blob = observed.objects[0];
+    if (!blob) throw new Error("synthetic blob invariant");
+    expect(observed.objects.reduce((sum, item) => sum + item.bytes.length, 0)).toBe(
+      8 * 1024 * 1024,
+    );
+    blob.virtual = { advertisedBytes: blob.bytes.length, generatedTailBytes: 1 };
+    expect(verifyClosure(expected, observed)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "input",
+      reason: "input-limit",
+      served: [],
+    });
+  });
+});
+
+describe("D1 verifier declared-store preflight", () => {
+  function declaredTotal(expected: ReturnType<typeof syntheticClosure>["expected"]): number {
+    const entries = expected.roots.flatMap((root) => [
+      root.index,
+      root.manifest,
+      root.config,
+      ...root.layers,
+    ]);
+    const distinct = new Map(entries.map((entry) => [entry.digest, entry.size]));
+    return [...distinct.values()].reduce((sum, size) => sum + size, 0);
+  }
+  it("rejects one byte over 1 GiB before reading any synthetic blob", async () => {
+    const { syntheticLogicalStore } = await import("./synthetic");
+    const { expected, observed, blobReads } = syntheticLogicalStore(1);
+    expect(declaredTotal(expected)).toBe(1024 * 1024 * 1024 + 1);
+    expect(blobReads()).toBe(0);
+    expect(verifyClosure(expected, observed)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "metadata",
+      reason: "store-size",
+      served: [],
+    });
+    expect(blobReads()).toBe(0);
+  });
+  it("lets 1 GiB of declared metadata reach independent blob content validation", async () => {
+    const { syntheticLogicalStore } = await import("./synthetic");
+    const { expected, observed, blobReads } = syntheticLogicalStore(0);
+    expect(declaredTotal(expected)).toBe(1024 * 1024 * 1024);
+    expect(blobReads()).toBe(0);
+    expect(verifyClosure(expected, observed)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "content",
+      reason: "content-size",
+      served: [],
+    });
+    expect(blobReads()).toBeGreaterThan(0);
+  });
+});
+
+describe("D1 verifier-level JSON nesting", () => {
+  it("accepts independently pinned valid JSON at depth 32", async () => {
+    const { syntheticNestedClosure } = await import("./synthetic");
+    const { expected, observed } = syntheticNestedClosure(32);
+    expect(verifyClosure(expected, observed)).toMatchObject({
+      kind: "verified",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "closure",
+    });
+  });
+  it("refuses independently pinned valid JSON at depth 33", async () => {
+    const { syntheticNestedClosure } = await import("./synthetic");
+    const { expected, observed } = syntheticNestedClosure(33);
+    expect(verifyClosure(expected, observed)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "metadata",
+      reason: "depth",
+      served: [],
+    });
+  });
+});
+
+describe("D1 verifier-level original document limit", () => {
+  it("accepts a pinned valid JSON index at 256 KiB", async () => {
+    const { syntheticIndexSize } = await import("./synthetic");
+    const { expected, observed } = syntheticIndexSize(256 * 1024);
+    expect(verifyClosure(expected, observed)).toMatchObject({
+      kind: "verified",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "closure",
+    });
+  });
+  it("refuses a correctly pinned valid JSON index one byte over 256 KiB", async () => {
+    const { syntheticIndexSize } = await import("./synthetic");
+    const { expected, observed } = syntheticIndexSize(256 * 1024 + 1);
+    expect(verifyClosure(expected, observed)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "metadata",
+      reason: "document-size",
+      served: [],
+    });
+  });
+});
+
+describe("D1 verifier declared-blob preflight", () => {
+  it.each([
+    [512 * 1024 * 1024, "content", "content-size", true],
+    [512 * 1024 * 1024 + 1, "metadata", "blob-size", false],
+  ] as const)("checks a declared blob size of %i", async (size, phase, reason, readsExpected) => {
+    const { syntheticDeclaredBlob } = await import("./synthetic");
+    const { expected, observed, blobReads } = syntheticDeclaredBlob(size);
+    expect(verifyClosure(expected, observed)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase,
+      reason,
+      served: [],
+    });
+    expect(blobReads() > 0).toBe(readsExpected);
   });
 });

@@ -28,6 +28,8 @@ export interface RootLock {
 export interface StoredObject {
   digest: string;
   bytes: Uint8Array;
+  /** Optional synthetic byte stream emits extra zero bytes without allocating them. */
+  virtual?: { advertisedBytes: number; generatedTailBytes: number };
 }
 
 /** A simulated repository query; this is data, not a server request. */
@@ -49,12 +51,29 @@ export interface ClosureExpectation {
 /** Synthetic decision; pending means that the contract stub is unimplemented. */
 export type ClosureDecision =
   | { kind: "pending" }
-  | { kind: "verified"; synthetic: true; served: string[] }
-  | { kind: "refused"; synthetic: true; run: string; target: string; reason: string; served: [] };
+  | {
+      kind: "verified";
+      synthetic: true;
+      run: string;
+      target: string;
+      phase: "closure";
+      served: string[];
+    }
+  | {
+      kind: "refused";
+      synthetic: true;
+      run: string;
+      target: string;
+      reason: string;
+      phase: string;
+      served: [];
+    };
 
 /**
  * Validate original in-memory documents, content and simulated query reachability.
- * Inputs are untrusted; this stub never reads files, serves bytes or accesses a network.
+ * Inputs are untrusted. Validate bounded metadata and declared store sizes before
+ * opening blob byte sources, then enforce actual input limits and content identity.
+ * This stub never reads files, serves bytes or accesses a network.
  */
 export function verifyClosure(_expected: ClosureExpectation, _observed: unknown): ClosureDecision {
   return { kind: "pending" };
@@ -69,10 +88,20 @@ export interface ClosureSizeEntry {
 /** The parser and accounting preflight has no serving authority. */
 export type ClosureBoundsDecision =
   | { kind: "pending" }
-  | { kind: "within-bounds"; synthetic: true; distinctBytes: number }
+  | {
+      kind: "within-bounds";
+      synthetic: true;
+      run: string;
+      target: string;
+      phase: "metadata";
+      distinctBytes: number;
+    }
   | {
       kind: "refused";
       synthetic: true;
+      run: string;
+      target: string;
+      phase: "metadata";
       reason: "depth" | "blob-size" | "store-size" | "invalid-size";
     };
 
@@ -80,6 +109,10 @@ export type ClosureBoundsDecision =
  * Check a fabricated document's nesting and declared deduplicated content budget.
  * Depth counts JSON containers, including the root. No declared size allocates data.
  */
-export function checkClosureBounds(_document: unknown, _entries: unknown): ClosureBoundsDecision {
+export function checkClosureBounds(
+  _document: unknown,
+  _entries: unknown,
+  _context: { run: string; target: string },
+): ClosureBoundsDecision {
   return { kind: "pending" };
 }

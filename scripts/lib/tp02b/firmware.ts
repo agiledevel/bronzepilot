@@ -18,6 +18,9 @@ export interface LaunchExpectation {
   run: string;
   executable: string;
   dataDirectory: string;
+  libraries: { path: string; sha256: string; size: number }[];
+  priorVarsObject: string;
+  freshResetAuthorized: boolean;
   biosSha256: string;
   codeSha256: string;
   varsSha256: string;
@@ -28,13 +31,21 @@ export interface LaunchExpectation {
 /** A launch decision authorizes only a simulated transition. */
 export type LaunchDecision =
   | { kind: "pending" }
-  | { kind: "admit"; synthetic: true; next: "handoff" }
+  | {
+      kind: "admit";
+      synthetic: true;
+      run: string;
+      target: string;
+      phase: "handoff";
+      next: "handoff";
+    }
   | {
       kind: "refused";
       synthetic: true;
       run: string;
       target: string;
       reason: string;
+      phase: string;
       next: "stopped";
     };
 

@@ -9,13 +9,22 @@ export interface SupervisorExpectation {
 /** Simulated cleanup is distinct from observed real process exit and reaping. */
 export type SupervisorDecision =
   | { kind: "pending" }
-  | { kind: "complete"; synthetic: true; cleanup: "complete"; reservation: "released" }
+  | {
+      kind: "complete";
+      synthetic: true;
+      run: string;
+      target: string;
+      phase: "cleanup";
+      cleanup: "complete";
+      reservation: "released";
+    }
   | {
       kind: "refused";
       synthetic: true;
       dispatch: false;
       run: string;
       target: string;
+      phase: string;
       reason: string;
       cleanup: "complete" | "retained";
       reservation: "released" | "retained";

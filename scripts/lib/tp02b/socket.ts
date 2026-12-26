@@ -11,13 +11,21 @@ export interface SocketExpectation {
 /** A result models identity decisions only; it cannot operate on sockets. */
 export type SocketDecision =
   | { kind: "pending" }
-  | { kind: "acknowledged"; synthetic: true; count: number }
+  | {
+      kind: "acknowledged";
+      synthetic: true;
+      run: string;
+      target: string;
+      phase: "acknowledged";
+      count: number;
+    }
   | {
       kind: "refused";
       synthetic: true;
       run: string;
       target: string;
       reason: string;
+      phase: string;
       laterDispatch: false;
     };
 

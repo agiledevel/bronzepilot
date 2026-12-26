@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { checkLaunch } from "./firmware";
 import { syntheticLaunch } from "./synthetic";
 
+function markSuccessor(observed: ReturnType<typeof syntheticLaunch>["observed"]): void {
+  observed.successor = true;
+  const vars = observed.stores[1];
+  if (!vars) throw new Error("synthetic VARS invariant");
+  vars.writers = ["predecessor"];
+}
+
 describe("D2 synthetic firmware handoff", () => {
   it("admits only a complete pinned initial handoff", () => {
     const { expected, observed } = syntheticLaunch();
@@ -10,12 +17,15 @@ describe("D2 synthetic firmware handoff", () => {
     expect(checkLaunch(expected, observed)).toEqual({
       kind: "admit",
       synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase: "handoff",
       next: "handoff",
     });
   });
   it("accepts a successor with verified predecessor writes to the same VARS object", () => {
     const { expected, observed } = syntheticLaunch();
-    observed.successor = true;
+    markSuccessor(observed);
     const store = observed.stores[1];
     if (!store) throw new Error("synthetic VARS invariant");
     store.sha256 = "f".repeat(64);
@@ -23,6 +33,9 @@ describe("D2 synthetic firmware handoff", () => {
     expect(checkLaunch(expected, observed)).toEqual({
       kind: "admit",
       synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase: "handoff",
       next: "handoff",
     });
   });
@@ -201,7 +214,7 @@ describe("D2 synthetic firmware handoff", () => {
     [
       "replaced successor VARS object",
       ({ observed }) => {
-        observed.successor = true;
+        markSuccessor(observed);
         const store = observed.stores[1];
         if (store) store.object = "replacement";
       },
@@ -209,14 +222,14 @@ describe("D2 synthetic firmware handoff", () => {
     [
       "unverified predecessor history",
       ({ observed }) => {
-        observed.successor = true;
+        markSuccessor(observed);
         observed.previousVarsVerified = false;
       },
     ],
     [
       "changed successor CODE",
       ({ observed }) => {
-        observed.successor = true;
+        markSuccessor(observed);
         const store = observed.stores[0];
         if (store) store.sha256 = "f".repeat(64);
       },
@@ -224,7 +237,7 @@ describe("D2 synthetic firmware handoff", () => {
     [
       "active predecessor",
       ({ observed }) => {
-        observed.successor = true;
+        markSuccessor(observed);
         observed.predecessorQuiesced = false;
       },
     ],
@@ -232,9 +245,24 @@ describe("D2 synthetic firmware handoff", () => {
   it.each(faults)("refuses %s before handoff", (_name, mutate) => {
     const fixture = syntheticLaunch();
     mutate(fixture);
+    const { expected } = fixture;
+    const overrides: Record<string, string> = {
+      "missing secure probe": "probe-order",
+      "replaced successor VARS object": "vars-identity",
+    };
+    const reason = overrides[_name] ?? _name.toLowerCase().replaceAll(" ", "-");
+    const phase = /probe|donor|package|alias/.test(_name)
+      ? "probe"
+      : /store|flash|writer|predecessor|successor|gate/.test(_name)
+        ? "handoff"
+        : "bundle";
     expect(checkLaunch(fixture.expected, fixture.observed)).toMatchObject({
       kind: "refused",
       synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase,
+      reason,
       next: "stopped",
     });
   });
@@ -248,6 +276,71 @@ it("reports the first probe failure with the expected run and node", () => {
     kind: "refused",
     run: expected.run,
     target: expected.node,
+    phase: "probe",
     reason: "probe-order",
+    next: "stopped",
+  });
+});
+
+describe("D2 independent bundle and VARS identity", () => {
+  it("rejects a changed library despite the observed verification flag", () => {
+    const { expected, observed } = syntheticLaunch();
+    const library = observed.libraries[0];
+    if (!library) throw new Error("synthetic library invariant");
+    library.sha256 = "f".repeat(64);
+    expect(checkLaunch(expected, observed)).toMatchObject({
+      kind: "refused",
+      phase: "bundle",
+      run: expected.run,
+      target: expected.node,
+      reason: "library-pin",
+      next: "stopped",
+    });
+  });
+  it("rejects coordinated replacement of current and claimed previous VARS identities", () => {
+    const { expected, observed } = syntheticLaunch();
+    const vars = observed.stores[1];
+    if (!vars) throw new Error("synthetic VARS invariant");
+    markSuccessor(observed);
+    vars.object = "replacement";
+    observed.previousVarsObject = "replacement";
+    expect(checkLaunch(expected, observed)).toMatchObject({
+      kind: "refused",
+      phase: "handoff",
+      run: expected.run,
+      target: expected.node,
+      reason: "vars-identity",
+      next: "stopped",
+    });
+  });
+  it.each([true, false])("fresh reset requires independent authorization (%s)", (authorized) => {
+    const { expected, observed } = syntheticLaunch();
+    expected.freshResetAuthorized = authorized;
+    markSuccessor(observed);
+    observed.resetAuthorized = true;
+    const vars = observed.stores[1];
+    if (!vars) throw new Error("synthetic VARS invariant");
+    vars.object = "fresh-vars";
+    vars.writers = ["provisioner"];
+    observed.previousVarsObject = "fresh-vars";
+    const decision = checkLaunch(expected, observed);
+    const wanted = authorized
+      ? {
+          kind: "admit",
+          synthetic: true,
+          run: expected.run,
+          target: expected.node,
+          phase: "handoff",
+          next: "handoff",
+        }
+      : {
+          kind: "refused",
+          phase: "handoff",
+          run: expected.run,
+          target: expected.node,
+          reason: "reset-unauthorized",
+          next: "stopped",
+        };
+    expect(decision).toEqual(wanted);
   });
 });

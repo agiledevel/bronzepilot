@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { advanceSocket } from "./socket";
-import { syntheticSocket } from "./synthetic";
+import { syntheticSocket, syntheticSocketSet } from "./synthetic";
 
 describe("D5 synthetic socket identity", () => {
   it("acknowledges the same inspected set exactly once", () => {
@@ -8,6 +8,9 @@ describe("D5 synthetic socket identity", () => {
     expect(advanceSocket(expected, trace)).toEqual({
       kind: "acknowledged",
       synthetic: true,
+      run: expected.run,
+      target: expected.harness,
+      phase: "acknowledged",
       count: 1,
     });
   });
@@ -172,17 +175,35 @@ describe("D5 synthetic socket identity", () => {
     [
       "unbounded set",
       ({ trace }) => {
-        const socket = trace.inspected[0];
-        if (socket) trace.inspected = Array.from({ length: 65 }, () => structuredClone(socket));
+        const isolated = syntheticSocketSet(65);
+        Object.assign(trace, isolated.trace);
       },
     ],
   ];
   it.each(faults)("refuses %s without later dispatch", (_name, mutate) => {
     const fixture = syntheticSocket();
     mutate(fixture);
+    const { expected } = fixture;
+    const overrides: Record<string, string> = {
+      "namespace drift": "namespace",
+      "unbounded set": "socket-limit",
+      "missing acknowledgement": "partial-acknowledgement",
+    };
+    const reason = overrides[_name] ?? _name.toLowerCase().replaceAll(" ", "-");
+    const phase = /acknowledgement|state transition/.test(_name)
+      ? "acknowledge"
+      : /receipt/.test(_name)
+        ? "receipt"
+        : /recheck|replaced|closed|inode|descriptor/.test(_name)
+          ? "recheck"
+          : "inspect";
     expect(advanceSocket(fixture.expected, fixture.trace)).toMatchObject({
       kind: "refused",
       synthetic: true,
+      run: expected.run,
+      target: expected.harness,
+      phase,
+      reason,
       laterDispatch: false,
     });
   });
@@ -196,6 +217,67 @@ it("reports the earliest synthetic socket inspection fault with run and harness"
     kind: "refused",
     run: expected.run,
     target: expected.harness,
+    phase: "inspect",
     reason: "namespace",
+    laterDispatch: false,
+  });
+});
+
+describe("D5 distinct synthetic socket sets", () => {
+  it("accepts 64 independently distinct inspected and rechecked identities", async () => {
+    const { syntheticSocketSet } = await import("./synthetic");
+    const { expected, trace, receiptIdentities } = syntheticSocketSet(64);
+    Object.assign(trace.receipt, { identities: receiptIdentities });
+    expect(advanceSocket(expected, trace)).toMatchObject({
+      kind: "acknowledged",
+      synthetic: true,
+      run: expected.run,
+      target: expected.harness,
+      phase: "acknowledged",
+      count: 64,
+    });
+  });
+  it("refuses 65 distinct identities with consistent receipt and recheck", async () => {
+    const { syntheticSocketSet } = await import("./synthetic");
+    const { expected, trace, receiptIdentities } = syntheticSocketSet(65);
+    Object.assign(trace.receipt, { identities: receiptIdentities });
+    expect(advanceSocket(expected, trace)).toMatchObject({
+      kind: "refused",
+      phase: "inspect",
+      run: expected.run,
+      target: expected.harness,
+      reason: "socket-limit",
+      laterDispatch: false,
+    });
+  });
+  it("refuses partial acknowledgement of a valid two-socket identity set", async () => {
+    const { syntheticSocketSet } = await import("./synthetic");
+    const { expected, trace, receiptIdentities } = syntheticSocketSet(2);
+    Object.assign(trace.receipt, { identities: receiptIdentities });
+    trace.acknowledged.pop();
+    expect(advanceSocket(expected, trace)).toMatchObject({
+      kind: "refused",
+      phase: "acknowledge",
+      run: expected.run,
+      target: expected.harness,
+      reason: "partial-acknowledgement",
+      laterDispatch: false,
+    });
+  });
+});
+
+it("refuses an acknowledgement with a changed cookie for the same tuple and inode", async () => {
+  const { syntheticSocketSet } = await import("./synthetic");
+  const { expected, trace } = syntheticSocketSet(2);
+  const acknowledgement = trace.acknowledgementDetails[1];
+  if (!acknowledgement) throw new Error("synthetic acknowledgement invariant");
+  acknowledgement.cookie = [999, 999];
+  expect(advanceSocket(expected, trace)).toMatchObject({
+    kind: "refused",
+    phase: "acknowledge",
+    run: expected.run,
+    target: expected.harness,
+    reason: "acknowledgement-identity",
+    laterDispatch: false,
   });
 });
