@@ -1,6 +1,6 @@
 # 0024: Extend v1 from user needs and publish a read-only preview
 
-Date: 2026-12-26. Status: accepted by the owner. Changes sections 5, 7 and 9 of the [design](../design.md). Nothing here is implemented yet.
+Date: 2026-12-26. Status: accepted by the owner. Changes sections 5, 7 and 9 of the [design](../design.md). Nothing here is implemented yet. [0027](0027-argo-cd-and-flux.md) adds Argo CD and Flux.
 
 ## Context
 

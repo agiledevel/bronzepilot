@@ -1,4 +1,4 @@
-# Milestones 3 to 8
+# Milestones 3 to 9
 
 These are outlines. They fix which packet delivers each v1 feature, the order and the likely implementer, so nothing is lost between milestones. They are not detailed enough to implement.
 
@@ -25,20 +25,25 @@ Starts after TP29; TP31 may still be open. Order: `TP40 → TP41 → TP42 → (T
 
 ## Milestone 4: Kubernetes management
 
-Starts after TP49. Read and daily actions come first, general editing after them. Order: `TP50 → (TP51 → TP52 → TP53 and TP55 → TP54) → TP56 → TP57 → TP58 → TP59`.
+Starts after TP49. Read and daily actions come first, general editing after them. Order: `TP50 → (TP51 → TP52 → TP53 and TP55 → TP54) → TP56 → TP57 → TP58 → TP100 → (TP101 and TP102) → TP103 → TP104 → TP59`. The rules for Argo CD and Flux are in [0027](decisions/0027-argo-cd-and-flux.md).
 
-| Key  | Outcome                                                                                                                                          | Implementer                  |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| TP50 | Specification written and accepted                                                                                                               | SOL                          |
-| TP51 | Logs of a whole workload, which continue across a redeploy with the gap marked                                                                   | SOL backend, Haiku view      |
-| TP52 | Interactive terminal in a container, with resize, exit state and cleanup                                                                         | SOL backend, Haiku view      |
-| TP53 | Port forwarding on loopback, with an active list and explicit stop                                                                               | SOL backend, Haiku view      |
-| TP54 | Scale, restart, revisions and rollback, Job from CronJob, suspend and resume                                                                     | SOL backend, Haiku views     |
-| TP55 | Current CPU and memory from metrics-server beside requests and limits                                                                            | Haiku                        |
-| TP56 | Create, apply, patch, diff, export and delete with conflict handling. Force delete is a separate reviewed action                                 | SOL backend, Haiku editor    |
-| TP57 | Views and actions for network, storage, configuration, policy, access checks and autoscaling. Secrets are revealed explicitly and edited as text | SOL for Secrets, Haiku views |
-| TP58 | File copy and debug containers. Threat review                                                                                                    | SOL                          |
-| TP59 | A complete namespace workflow qualified on Kubernetes 1.35 to 1.37                                                                               | SOL                          |
+| Key   | Outcome                                                                                                                                                         | Implementer                  |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| TP50  | Specification written and accepted                                                                                                                              | SOL                          |
+| TP51  | Logs of a whole workload, which continue across a redeploy with the gap marked                                                                                  | SOL backend, Haiku view      |
+| TP52  | Interactive terminal in a container, with resize, exit state and cleanup                                                                                        | SOL backend, Haiku view      |
+| TP53  | Port forwarding on loopback, with an active list and explicit stop                                                                                              | SOL backend, Haiku view      |
+| TP54  | Scale, restart, revisions and rollback, Job from CronJob, suspend and resume                                                                                    | SOL backend, Haiku views     |
+| TP55  | Current CPU and memory from metrics-server beside requests and limits                                                                                           | Haiku                        |
+| TP56  | Create, apply, patch, diff, export and delete with conflict handling. Force delete is a separate reviewed action                                                | SOL backend, Haiku editor    |
+| TP57  | Views and actions for network, storage, configuration, policy, access checks and autoscaling. Secrets are revealed explicitly and edited as text                | SOL for Secrets, Haiku views |
+| TP58  | File copy and debug containers. Threat review                                                                                                                   | SOL                          |
+| TP100 | Argo CD and Flux are detected with version, installation type and missing permissions. Every object names its manager, and an edit warns what will happen to it | SOL backend, Haiku views     |
+| TP101 | Flux view: sources, Kustomizations and HelmReleases with a plain failure reason, tree, history, events and suspended objects                                    | Haiku                        |
+| TP102 | Argo CD view: applications, application sets and projects; why one is not synced or not healthy, linked to Pods, logs and events                                | Haiku                        |
+| TP103 | Refresh or reconcile, sync with the list of objects it removes, stop, pause and resume. A locked cluster refuses all of them                                    | SOL backend, Haiku views     |
+| TP104 | An edit of a managed object becomes a file to commit                                                                                                            | Haiku                        |
+| TP59  | A complete namespace workflow qualified on Kubernetes 1.35 to 1.37, and Argo CD and Flux on their supported versions                                            | SOL                          |
 
 ## Milestone 5: safe lifecycle operations
 
@@ -98,6 +103,24 @@ Starts after TP87. Order: `TP90 → (TP91 → TP94 and TP92 → TP93) → TP95 �
 | TP95 | The full version and platform matrix passes on clean systems                         | SOL            |
 | TP96 | v1 released by the owner                                                             | Haiku prepares |
 
+## Milestone 9: GitOps lifecycle
+
+An update after v1, so it starts after TP96. It completes Argo CD and Flux management ([0027](decisions/0027-argo-cd-and-flux.md)). Order: `TP110 → (TP111 → TP113 and TP112 → TP114) → TP115 → TP116 → (TP117 and TP118) → TP119 → TP120`.
+
+| Key   | Outcome                                                                                                                                                    | Implementer               |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| TP110 | Specification written and accepted. Threat review for Git credentials, Argo CD sessions and installation rights                                            | SOL                       |
+| TP111 | Flux preview: build, diff, objects that would be removed, and the rendered HelmRelease. It states what it could not check                                  | SOL                       |
+| TP112 | Argo CD session through a port forward, with its token in the vault and its certificate checked: real diff, rendered manifests and health of each resource | SOL backend, Haiku views  |
+| TP113 | Flux sources, credentials, Kustomizations and HelmReleases are created, edited and deleted with a preview                                                  | SOL backend, Haiku views  |
+| TP114 | Argo CD applications, application sets, projects and repositories are created, edited and deleted. A rollback shows its diff first                         | SOL backend, Haiku views  |
+| TP115 | Git credentials in the vault; clone, commit and push with a reviewed change                                                                                | SOL                       |
+| TP116 | Pull requests, deploy keys and rollback by revert                                                                                                          | SOL backend, Haiku views  |
+| TP117 | Flux is installed, upgraded, migrated and removed, through its operator or by bootstrap                                                                    | SOL backend, Haiku wizard |
+| TP118 | Argo CD is installed, upgraded, backed up and removed                                                                                                      | SOL backend, Haiku wizard |
+| TP119 | Notifications, image automation, Argo Rollouts, tenancy and several target clusters                                                                        | SOL backend, Haiku views  |
+| TP120 | Every step qualified on the supported versions, installation types and restricted identities                                                               | SOL                       |
+
 ## Where each v1 feature is delivered
 
 The rows are those of [section 5 of the design](design.md#5-supported-features). When a feature moves, change this table in the same pull request.
@@ -133,6 +156,14 @@ The rows are those of [section 5 of the design](design.md#5-supported-features).
 | Helm                                                               | TP81, TP82                                                 |
 | Related resources                                                  | Owner links TP28; topology TP86                            |
 | Bulk operations                                                    | TP85                                                       |
+
+| Argo CD and Flux feature   | Delivered by |
+| -------------------------- | ------------ |
+| Detection, managed objects | TP100        |
+| Flux status                | TP101        |
+| Argo CD status             | TP102        |
+| GitOps actions             | TP103        |
+| Export for Git             | TP104        |
 
 ## Where each safeguard is delivered
 

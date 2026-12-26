@@ -13,6 +13,7 @@
 - **Create clusters:** turn machines in Talos maintenance mode into a working cluster, step by step.
 - **See what is wrong:** node health, services, disks, network and live logs, next to Pods, events and resources.
 - **Manage Kubernetes:** browse and edit workloads, networking, storage, access rules and custom resources; open terminals, forward ports and manage Helm releases.
+- **Work with Argo CD and Flux:** see what they manage and why something is not deployed, then sync, pause or resume it.
 - **Change machines safely:** edit configuration with a preview, reuse patches, and upgrade Talos and Kubernetes node by node.
 - **Recover:** back up etcd and restore a cluster with guidance.
 

@@ -15,16 +15,17 @@ The [design](design.md) is the baseline. The earlier planning documents and sess
 
 ## Milestones
 
-| #   | Milestone                  | Finished when                                                                               | Rows      | Plan                                                                  |
-| --- | -------------------------- | ------------------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------- |
-| 1   | Foundation                 | The owner accepts the foundation on Linux (TP09)                                            | TP01–TP18 | [Below](#milestone-1-foundation)                                      |
-| 2   | Connections and read views | An operator can connect, inspect and read logs (TP29). The read-only preview follows (TP31) | TP20–TP31 | [Below](#milestone-2-rows), details in [milestone 2](milestone-2.md)  |
-| 3   | Creation and configuration | A disposable cluster is created, extended and reconfigured from the app                     | TP40–TP49 | [Outline](later-milestones.md#milestone-3-creation-and-configuration) |
-| 4   | Kubernetes management      | Daily work in a namespace needs no other tool                                               | TP50–TP59 | [Outline](later-milestones.md#milestone-4-kubernetes-management)      |
-| 5   | Safe lifecycle operations  | Upgrades, drains and resets are safe on three control planes                                | TP60–TP69 | [Outline](later-milestones.md#milestone-5-safe-lifecycle-operations)  |
-| 6   | Backup and recovery        | A deliberately broken control plane is restored                                             | TP70–TP74 | [Outline](later-milestones.md#milestone-6-backup-and-recovery)        |
-| 7   | Kubernetes completeness    | Every Kubernetes row of the design has a verified path                                      | TP80–TP87 | [Outline](later-milestones.md#milestone-7-kubernetes-completeness)    |
-| 8   | Release preparation        | v1 installs and works on every target system                                                | TP90–TP96 | [Outline](later-milestones.md#milestone-8-release-preparation)        |
+| #   | Milestone                  | Finished when                                                                               | Rows                   | Plan                                                                  |
+| --- | -------------------------- | ------------------------------------------------------------------------------------------- | ---------------------- | --------------------------------------------------------------------- |
+| 1   | Foundation                 | The owner accepts the foundation on Linux (TP09)                                            | TP01–TP18              | [Below](#milestone-1-foundation)                                      |
+| 2   | Connections and read views | An operator can connect, inspect and read logs (TP29). The read-only preview follows (TP31) | TP20–TP31              | [Below](#milestone-2-rows), details in [milestone 2](milestone-2.md)  |
+| 3   | Creation and configuration | A disposable cluster is created, extended and reconfigured from the app                     | TP40–TP49              | [Outline](later-milestones.md#milestone-3-creation-and-configuration) |
+| 4   | Kubernetes management      | Daily work in a namespace needs no other tool, with Argo CD and Flux too                    | TP50–TP59, TP100–TP104 | [Outline](later-milestones.md#milestone-4-kubernetes-management)      |
+| 5   | Safe lifecycle operations  | Upgrades, drains and resets are safe on three control planes                                | TP60–TP69              | [Outline](later-milestones.md#milestone-5-safe-lifecycle-operations)  |
+| 6   | Backup and recovery        | A deliberately broken control plane is restored                                             | TP70–TP74              | [Outline](later-milestones.md#milestone-6-backup-and-recovery)        |
+| 7   | Kubernetes completeness    | Every Kubernetes row of the design has a verified path                                      | TP80–TP87              | [Outline](later-milestones.md#milestone-7-kubernetes-completeness)    |
+| 8   | Release preparation        | v1 installs and works on every target system                                                | TP90–TP96              | [Outline](later-milestones.md#milestone-8-release-preparation)        |
+| 9   | GitOps lifecycle           | After v1: Argo CD and Flux are managed from installation to removal, with full Git support  | TP110–TP120            | [Outline](later-milestones.md#milestone-9-gitops-lifecycle)           |
 
 Milestones run in this order. TP31 waits for the owner's tag, so milestone 3 starts after TP29 and does not wait for it. The exact completion criteria are in [section 9 of the design](design.md#9-development-course). The owner decided on 2026-10-12 that milestone 1 may stay open for its macOS and Windows rows without blocking milestone 2.
 
@@ -32,21 +33,22 @@ Milestones run in this order. TP31 waits for the owner's tag, so milestone 3 sta
 
 Only the owner can do these. Agents prepare them and then wait.
 
-| Action                                                                                                                                                     | Needed for                         | Until then                    |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------- |
-| Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                                                         | TP01, and so every other row       | Nothing starts                |
-| Search the trademark registers for the name                                                                                                                | TP18, then TP31                    | No public package             |
-| Accept or reject the foundation, in writing                                                                                                                | TP09, then milestone 2             | Foundation fixes continue     |
-| Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                                                 | TP22                               | The design stays as it is     |
-| Decide between Talos 1.14 and 1.15 after TP09                                                                                                              | Milestone 2 fixtures               | Talos 1.14                    |
-| Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos))                                  | TP64                               | Upstream only                 |
-| Review the trust rules for kubeconfig exec plugins                                                                                                         | That part of TP23                  | Exec plugins stay rejected    |
-| Find two or three operators for a short test                                                                                                               | TP29                               | Milestone 2 stays open        |
-| Provide a Mac and a Windows 11 machine                                                                                                                     | TP10, TP14, v1                     | The preview covers Linux only |
-| Decide whether to add an explicit linking permission for Microsoft's WebView2 loader to the licence (recommended, [0026](decisions/0026-gpl-3-licence.md)) | TP10                               | No public Windows package     |
-| Review the specification of each new milestone                                                                                                             | TP40, TP50, TP60, TP70, TP80, TP90 | The milestone does not start  |
-| Push the test tag and the preview tag                                                                                                                      | TP15, TP31                         | Drafts only                   |
-| Provide signing credentials                                                                                                                                | TP93                               | Unsigned development packages |
+| Action                                                                                                                                                     | Needed for                                 | Until then                         |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------- |
+| Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                                                         | TP01, and so every other row               | Nothing starts                     |
+| Search the trademark registers for the name                                                                                                                | TP18, then TP31                            | No public package                  |
+| Accept or reject the foundation, in writing                                                                                                                | TP09, then milestone 2                     | Foundation fixes continue          |
+| Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                                                 | TP22                                       | The design stays as it is          |
+| Decide between Talos 1.14 and 1.15 after TP09                                                                                                              | Milestone 2 fixtures                       | Talos 1.14                         |
+| Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos))                                  | TP64                                       | Upstream only                      |
+| Review the trust rules for kubeconfig exec plugins                                                                                                         | That part of TP23                          | Exec plugins stay rejected         |
+| Find two or three operators for a short test                                                                                                               | TP29                                       | Milestone 2 stays open             |
+| Provide a Mac and a Windows 11 machine                                                                                                                     | TP10, TP14, v1                             | The preview covers Linux only      |
+| Decide whether to add an explicit linking permission for Microsoft's WebView2 loader to the licence (recommended, [0026](decisions/0026-gpl-3-licence.md)) | TP10                                       | No public Windows package          |
+| Review the specification of each new milestone                                                                                                             | TP40, TP50, TP60, TP70, TP80, TP90, TP110  | The milestone does not start       |
+| Push the test tag and the preview tag                                                                                                                      | TP15, TP31                                 | Drafts only                        |
+| Decide the [open Argo CD and Flux questions](decisions/0027-argo-cd-and-flux.md#open-for-the-specifications)                                               | TP100 for the versions, TP110 for the rest | The recommendations stay proposals |
+| Provide signing credentials                                                                                                                                | TP93                                       | Unsigned development packages      |
 
 ## Milestone 1: foundation
 

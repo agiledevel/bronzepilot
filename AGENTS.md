@@ -4,7 +4,7 @@ Bronzepilot is a local desktop cockpit for Talos Linux and Kubernetes: Tauri 2 a
 
 ## Goal and scope
 
-Start with the [implementation plan](docs/implementation-plan.md) for an owner-launched delivery run; it is the work queue, and [milestones 3 to 8](docs/later-milestones.md) are outlined separately. Otherwise work only on the assigned task. The [design](docs/design.md) is the locked baseline; read it before architecture or feature work. Check current `origin/main` first. GitHub issues and pull requests hold live plans, state and evidence; no ledger, status log or launch prompt is kept in the repository. Never start from a notification, an old plan in Git history or an unassigned pull request.
+Start with the [implementation plan](docs/implementation-plan.md) for an owner-launched delivery run; it is the work queue, and [milestones 3 to 9](docs/later-milestones.md) are outlined separately. Otherwise work only on the assigned task. The [design](docs/design.md) is the locked baseline; read it before architecture or feature work. Check current `origin/main` first. GitHub issues and pull requests hold live plans, state and evidence; no ledger, status log or launch prompt is kept in the repository. Never start from a notification, an old plan in Git history or an unassigned pull request.
 
 A material change to the stack, release scope, security boundaries or platform targets needs an owner decision, recorded in the design or a linked decision under `docs/decisions/`. Routine implementation, fixes, documentation and verification inside the assigned scope need no confirmation.
 
