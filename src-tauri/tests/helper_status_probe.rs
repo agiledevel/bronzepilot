@@ -23,6 +23,104 @@ use zeroize::Zeroizing;
 
 #[path = "support/watcher_cleanup.rs"]
 mod watcher_cleanup;
+#[path = "support/watcher_launch.rs"]
+mod watcher_launch;
+
+mod watcher_contract {
+    use std::{io, path::PathBuf};
+    /// One safe failure record, without executable paths or command data.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) struct Failure {
+        pub(super) stage: Stage,
+        pub(super) kind: io::ErrorKind,
+        pub(super) code: Option<i32>,
+    }
+
+    /// The point at which a launch operation failed.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Stage {
+        InitialSpawn,
+        #[cfg(target_os = "linux")]
+        RecoveryPreparation,
+        #[cfg(target_os = "linux")]
+        RecoverySpawn,
+        #[cfg(target_os = "linux")]
+        RegistrationRollback,
+    }
+
+    /// Terminal launch failure and the number of attempted spawns.
+    #[derive(Debug)]
+    pub(super) struct LaunchError {
+        pub(super) attempts: usize,
+        pub(super) failures: Vec<Failure>,
+    }
+
+    /// Owns the launched watcher and identifies the executable used by the fixture.
+    #[derive(Debug)]
+    pub(super) struct Launch {
+        pub(super) child: tokio::process::Child,
+        pub(super) executable: PathBuf,
+        pub(super) attempts: usize,
+        pub(super) initial_busy: bool,
+    }
+}
+
+fn spawn_owned_watcher(path: &Path) -> std::io::Result<tokio::process::Child> {
+    tokio::process::Command::new(path)
+        .arg("watch-stderr")
+        .kill_on_drop(true)
+        .spawn()
+}
+
+fn fixture_entries(directory: &Path) -> std::collections::BTreeSet<PathBuf> {
+    std::fs::read_dir(directory)
+        .unwrap_or_else(|e| panic!("read fixture entries: {e}"))
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| panic!("read fixture entry: {e}"))
+                .path()
+        })
+        .filter(|path| {
+            path.file_name()
+                .is_none_or(|name| name != "watcher-started")
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn assert_prepared_watcher(
+    peer: &Peer,
+    watcher: &Path,
+    baseline: &std::collections::BTreeSet<PathBuf>,
+    path: &Path,
+) {
+    use std::os::unix::fs::MetadataExt;
+    assert!(
+        path.parent() == Some(peer.dir.path()),
+        "recovery executable must remain in the fixture"
+    );
+    assert!(
+        path != watcher,
+        "recovery executable must differ from the watcher"
+    );
+    assert!(
+        path != peer.executable,
+        "recovery executable must differ from the peer"
+    );
+    let metadata = std::fs::metadata(path).unwrap_or_else(|e| panic!("prepared watcher: {e}"));
+    assert!(metadata.is_file());
+    for original in [watcher, peer.executable.as_path()] {
+        let other =
+            std::fs::metadata(original).unwrap_or_else(|e| panic!("original executable: {e}"));
+        assert_ne!((metadata.dev(), metadata.ino()), (other.dev(), other.ino()));
+    }
+    let mut expected = baseline.clone();
+    assert!(expected.insert(path.to_owned()));
+    assert!(
+        fixture_entries(peer.dir.path()) == expected,
+        "fixture must contain exactly one recovery executable"
+    );
+}
 
 const OVERLAP: Duration = Duration::from_secs(3);
 
@@ -877,18 +975,113 @@ async fn cancel_deadline_reaps_helper_while_descendant_keeps_stderr_open() {
 
 #[tokio::test]
 async fn descendant_control_waits_for_real_exit_and_removes_executable() {
+    descendant_control(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn descendant_control_recovers_when_original_watcher_is_busy() {
+    descendant_control(true).await;
+}
+
+async fn descendant_control(hold_writer: bool) {
     let peer = Peer::build();
-    std::fs::write(peer.dir.path().join("watcher-started"), b"")
-        .unwrap_or_else(|e| panic!("register owned watcher: {e}"));
-    let mut child = tokio::process::Command::new(
-        peer.dir
-            .path()
-            .join(format!("watcher{}", std::env::consts::EXE_SUFFIX)),
-    )
-    .arg("watch-stderr")
-    .kill_on_drop(true)
-    .spawn()
-    .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e}"));
+    let watcher = peer
+        .dir
+        .path()
+        .join(format!("watcher{}", std::env::consts::EXE_SUFFIX));
+    let writer = hold_writer.then(|| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&watcher)
+            .unwrap_or_else(|e| panic!("hold watcher writer: {e}"))
+    });
+    let initial_entries = fixture_entries(peer.dir.path());
+    let preparations = std::cell::Cell::new(0);
+    let attempts_observed = std::cell::Cell::new(0);
+    let initial_busy = std::cell::Cell::new(false);
+    let mut paths = Vec::new();
+    let mut spawn = |path: &Path| {
+        assert!(peer.dir.path().join("watcher-started").exists());
+        if attempts_observed.get() == 0 {
+            assert!(path == watcher, "first spawn must use the original watcher");
+            assert_eq!(preparations.get(), 0);
+            assert!(
+                fixture_entries(peer.dir.path()) == initial_entries,
+                "unexpected fixture entries at initial spawn"
+            );
+        } else {
+            assert_eq!(attempts_observed.get(), 1);
+            assert!(
+                initial_busy.get(),
+                "recovery requires an actual busy result"
+            );
+            assert_eq!(preparations.get(), 1);
+            #[cfg(target_os = "linux")]
+            assert_prepared_watcher(&peer, &watcher, &initial_entries, path);
+            #[cfg(not(target_os = "linux"))]
+            panic!("recovery spawn is only supported on Linux");
+        }
+        paths.push(path.to_owned());
+        let result = spawn_owned_watcher(path);
+        if attempts_observed.get() == 0 {
+            initial_busy.set(result.as_ref().err().is_some_and(|e| {
+                e.kind() == std::io::ErrorKind::ExecutableFileBusy && e.raw_os_error() == Some(26)
+            }));
+        }
+        attempts_observed.set(attempts_observed.get() + 1);
+        result
+    };
+    let mut before_copy = || {
+        assert_eq!(attempts_observed.get(), 1);
+        assert!(
+            initial_busy.get(),
+            "preparation requires an actual busy result"
+        );
+        assert_eq!(preparations.get(), 0);
+        assert!(
+            fixture_entries(peer.dir.path()) == initial_entries,
+            "fixture changed before recovery preparation"
+        );
+        preparations.set(preparations.get() + 1);
+        Ok(())
+    };
+    let launch = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
+        .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e:?}"));
+    if hold_writer {
+        assert!(
+            initial_busy.get(),
+            "held writer must cause an actual busy result"
+        );
+    }
+    if initial_busy.get() {
+        assert_eq!(preparations.get(), 1);
+        assert_eq!(paths.len(), 2);
+        assert!(
+            paths[0] == watcher,
+            "first spawn must use the original watcher"
+        );
+        assert!(
+            paths[1] == launch.executable,
+            "second spawn must use the recovery executable"
+        );
+        assert_eq!(launch.attempts, 2);
+        assert!(launch.initial_busy);
+    } else {
+        assert_eq!(preparations.get(), 0);
+        assert!(
+            paths == vec![watcher.clone()],
+            "uncontended launch must spawn only the original watcher"
+        );
+        assert_eq!(launch.attempts, 1);
+        assert!(!launch.initial_busy);
+        assert!(
+            launch.executable == watcher,
+            "uncontended launch must use the original watcher"
+        );
+    }
+    assert!(peer.dir.path().join("watcher-started").exists());
+    let mut child = launch.child;
     peer.marker("descendant-ready").await;
     assert!(
         child
@@ -904,6 +1097,7 @@ async fn descendant_control_waits_for_real_exit_and_removes_executable() {
         .unwrap_or_else(|e| panic!("wait for descendant: {e}"));
     assert!(result.success());
     peer.marker("descendant-exit").await;
+    drop(writer);
     std::fs::remove_file(&peer.executable)
         .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
     assert!(!peer.executable.exists());
@@ -913,6 +1107,303 @@ async fn descendant_control_waits_for_real_exit_and_removes_executable() {
         !directory.exists(),
         "watcher executable and fixture directory must be removed"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn old_direct_spawn_reports_busy_while_writer_is_open() {
+    let peer = Peer::build();
+    let watcher = peer.dir.path().join("watcher");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&watcher)
+        .unwrap_or_else(|e| panic!("hold watcher writer: {e}"));
+    let error = spawn_owned_watcher(&watcher)
+        .err()
+        .unwrap_or_else(|| panic!("held watcher must fail"));
+    assert_eq!(error.kind(), std::io::ErrorKind::ExecutableFileBusy);
+    assert_eq!(error.raw_os_error(), Some(26));
+    drop(writer);
+    let directory = peer.dir.path().to_owned();
+    drop(peer);
+    assert!(!directory.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn busy_watcher_recovers_on_a_distinct_executable() {
+    use std::os::unix::fs::MetadataExt;
+    let peer = Peer::build();
+    let watcher = peer.dir.path().join("watcher");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&watcher)
+        .unwrap_or_else(|e| panic!("hold watcher writer: {e}"));
+    let initial_entries = fixture_entries(peer.dir.path());
+    let initial_busy = std::cell::Cell::new(false);
+    let preparations = std::cell::Cell::new(0);
+    let mut attempts = Vec::new();
+    let mut spawn = |path: &Path| {
+        assert!(peer.dir.path().join("watcher-started").exists());
+        if attempts.is_empty() {
+            assert_eq!(path, watcher);
+            assert_eq!(preparations.get(), 0);
+            assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        } else {
+            assert!(initial_busy.get());
+            assert_eq!(preparations.get(), 1);
+            assert_prepared_watcher(&peer, &watcher, &initial_entries, path);
+        }
+        let result = spawn_owned_watcher(path);
+        if attempts.is_empty() {
+            initial_busy.set(result.as_ref().err().is_some_and(|e| {
+                e.kind() == std::io::ErrorKind::ExecutableFileBusy && e.raw_os_error() == Some(26)
+            }));
+        }
+        attempts.push((
+            path.to_owned(),
+            result.as_ref().err().map(|e| (e.kind(), e.raw_os_error())),
+        ));
+        result
+    };
+    let mut before_copy = || {
+        assert!(initial_busy.get());
+        assert_eq!(preparations.get(), 0);
+        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        preparations.set(preparations.get() + 1);
+        Ok(())
+    };
+    let launch = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
+        .unwrap_or_else(|e| panic!("recover a busy watcher: {e:?}"));
+    assert_eq!(preparations.get(), 1);
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(
+        attempts[0],
+        (
+            watcher.clone(),
+            Some((std::io::ErrorKind::ExecutableFileBusy, Some(26)))
+        )
+    );
+    assert_eq!(attempts[1], (launch.executable.clone(), None));
+    assert_eq!(launch.attempts, 2);
+    assert!(launch.initial_busy);
+    let identity = |path: &Path| {
+        let metadata = std::fs::metadata(path).unwrap_or_else(|e| panic!("fixture metadata: {e}"));
+        (metadata.dev(), metadata.ino())
+    };
+    assert_ne!(identity(&launch.executable), identity(&watcher));
+    assert_ne!(identity(&launch.executable), identity(&peer.executable));
+    assert_ne!(identity(&watcher), identity(&peer.executable));
+    assert!(peer.dir.path().join("watcher-started").exists());
+    let mut child = launch.child;
+    peer.marker("descendant-ready").await;
+    assert!(
+        child
+            .try_wait()
+            .unwrap_or_else(|e| panic!("inspect watcher: {e}"))
+            .is_none()
+    );
+    assert!(std::fs::metadata(&watcher).is_ok());
+    std::fs::write(peer.dir.path().join("descendant-release"), b"")
+        .unwrap_or_else(|e| panic!("release descendant: {e}"));
+    assert!(
+        timeout(OVERLAP, child.wait())
+            .await
+            .unwrap_or_else(|_| panic!("watcher wait timed out"))
+            .unwrap_or_else(|e| panic!("wait for watcher: {e}"))
+            .success()
+    );
+    peer.marker("descendant-exit").await;
+    drop(writer);
+    std::fs::remove_file(&peer.executable).unwrap_or_else(|e| panic!("remove peer: {e}"));
+    assert!(!peer.executable.exists());
+    let directory = peer.dir.path().to_owned();
+    drop(peer);
+    assert!(!directory.exists());
+}
+
+#[tokio::test]
+async fn missing_watcher_reports_original_error_and_removes_fixture() {
+    let peer = Peer::build();
+    let watcher = peer.dir.path().join("missing-watcher");
+    let expected = tokio::process::Command::new(&watcher)
+        .arg("watch-stderr")
+        .spawn()
+        .err()
+        .unwrap_or_else(|| panic!("missing watcher must fail"));
+    let initial_entries = fixture_entries(peer.dir.path());
+    let preparations = std::cell::Cell::new(0);
+    let mut paths = Vec::new();
+    let mut spawn = |path: &Path| {
+        assert!(peer.dir.path().join("watcher-started").exists());
+        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        paths.push(path.to_owned());
+        spawn_owned_watcher(path)
+    };
+    let mut before_copy = || {
+        preparations.set(preparations.get() + 1);
+        Ok(())
+    };
+    let error = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
+        .err()
+        .unwrap_or_else(|| panic!("missing watcher must not launch"));
+    assert_eq!(preparations.get(), 0);
+    assert_eq!(paths, vec![watcher]);
+    assert_eq!(error.attempts, 1);
+    assert_eq!(
+        error.failures,
+        vec![watcher_contract::Failure {
+            stage: watcher_contract::Stage::InitialSpawn,
+            kind: expected.kind(),
+            code: expected.raw_os_error(),
+        }]
+    );
+    assert!(!peer.dir.path().join("watcher-started").exists());
+    let directory = peer.dir.path().to_owned();
+    drop(peer);
+    assert!(!directory.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_registration_rollback_is_reported() {
+    let peer = Peer::build();
+    let watcher = peer.dir.path().join("missing-watcher");
+    let marker = peer.dir.path().join("watcher-started");
+    let mut spawn = |path: &Path| {
+        std::fs::remove_file(&marker).unwrap_or_else(|e| panic!("replace registration: {e}"));
+        std::fs::create_dir(&marker).unwrap_or_else(|e| panic!("block rollback: {e}"));
+        spawn_owned_watcher(path)
+    };
+    let result = watcher_launch::launch(&peer.executable, &watcher, &mut || Ok(()), &mut spawn);
+    if marker.is_dir() {
+        std::fs::remove_dir(&marker).unwrap_or_else(|e| panic!("remove inert marker: {e}"));
+    }
+    let error = result
+        .err()
+        .unwrap_or_else(|| panic!("failed rollback must be reported"));
+    assert_eq!(error.attempts, 1);
+    assert_eq!(error.failures.len(), 2);
+    assert_eq!(
+        error.failures[0].stage,
+        watcher_contract::Stage::InitialSpawn
+    );
+    assert_eq!(error.failures[0].kind, std::io::ErrorKind::NotFound);
+    assert_eq!(
+        error.failures[1].stage,
+        watcher_contract::Stage::RegistrationRollback
+    );
+    assert_eq!(error.failures[1].code, Some(21));
+    let directory = peer.dir.path().to_owned();
+    drop(peer);
+    assert!(!directory.exists());
+}
+
+#[cfg(target_os = "linux")]
+async fn recovery_failure_case(prepare: bool) {
+    use watcher_contract::{Failure, Stage};
+    let peer = Peer::build();
+    let watcher = peer.dir.path().join("watcher");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&watcher)
+        .unwrap_or_else(|e| panic!("hold watcher writer: {e}"));
+    let initial_entries = fixture_entries(peer.dir.path());
+    let initial_busy = std::cell::Cell::new(false);
+    let preparations = std::cell::Cell::new(0);
+    let mut paths = Vec::new();
+    let mut spawn = |path: &Path| {
+        assert!(peer.dir.path().join("watcher-started").exists());
+        if paths.is_empty() {
+            assert_eq!(path, watcher);
+            assert_eq!(preparations.get(), 0);
+            assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        } else {
+            assert!(initial_busy.get());
+            assert_eq!(preparations.get(), 1);
+            assert_prepared_watcher(&peer, &watcher, &initial_entries, path);
+        }
+        paths.push(path.to_owned());
+        if paths.len() == 2 {
+            Err(std::io::Error::from_raw_os_error(26))
+        } else {
+            let result = spawn_owned_watcher(path);
+            initial_busy.set(result.as_ref().err().is_some_and(|e| {
+                e.kind() == std::io::ErrorKind::ExecutableFileBusy && e.raw_os_error() == Some(26)
+            }));
+            result
+        }
+    };
+    let mut copy_checked = false;
+    let mut before_copy = || {
+        assert!(initial_busy.get());
+        assert_eq!(preparations.get(), 0);
+        assert_eq!(fixture_entries(peer.dir.path()), initial_entries);
+        preparations.set(preparations.get() + 1);
+        copy_checked = true;
+        if prepare {
+            Err(std::io::Error::from_raw_os_error(5))
+        } else {
+            Ok(())
+        }
+    };
+    let error = watcher_launch::launch(&peer.executable, &watcher, &mut before_copy, &mut spawn)
+        .err()
+        .unwrap_or_else(|| panic!("injected recovery failure must fail"));
+    let expected_attempts = if prepare { 1 } else { 2 };
+    assert!(copy_checked);
+    assert_eq!(preparations.get(), 1);
+    assert_eq!(paths.len(), expected_attempts);
+    assert_eq!(paths[0], watcher);
+    if !prepare {
+        assert_ne!(paths[1], watcher);
+    }
+    assert_eq!(error.attempts, expected_attempts);
+    assert_eq!(error.failures.len(), 2);
+    assert_eq!(
+        error.failures[0],
+        Failure {
+            stage: Stage::InitialSpawn,
+            kind: std::io::ErrorKind::ExecutableFileBusy,
+            code: Some(26)
+        }
+    );
+    if prepare {
+        assert_eq!(
+            error.failures[1],
+            Failure {
+                stage: Stage::RecoveryPreparation,
+                kind: std::io::Error::from_raw_os_error(5).kind(),
+                code: Some(5)
+            }
+        );
+    } else {
+        assert_eq!(
+            error.failures[1],
+            Failure {
+                stage: Stage::RecoverySpawn,
+                kind: std::io::ErrorKind::ExecutableFileBusy,
+                code: Some(26)
+            }
+        );
+    }
+    assert!(!peer.dir.path().join("watcher-started").exists());
+    drop(writer);
+    let directory = peer.dir.path().to_owned();
+    drop(peer);
+    assert!(!directory.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn failed_recovery_preparation_retains_cause() {
+    recovery_failure_case(true).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn second_busy_spawn_is_terminal() {
+    recovery_failure_case(false).await;
 }
 
 #[test]
