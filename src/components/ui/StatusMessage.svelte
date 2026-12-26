@@ -44,5 +44,5 @@ container, which lets a control reference the message with `aria-describedby`.
 
 <div {...rest} class={["flex items-start gap-3 card p-3", TONE_SURFACES[tone], className]}>
   <span class={["mt-0.5 badge shrink-0", TONE_BADGES[tone]]}>{TONE_LABELS[tone]}</span>
-  <p>{message}</p>
+  <p class="min-w-0 wrap-anywhere">{message}</p>
 </div>

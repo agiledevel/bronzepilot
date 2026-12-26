@@ -110,8 +110,12 @@ shell is mounted, so popup content shares them, and removed on unmount.
       label: "Kubernetes",
       value: kubernetesContextSummary({
         session: workloads.session,
-        namespace: workloads.appliedNamespace,
+        namespace: null,
       }),
+      detail:
+        (workloads.appliedNamespace ?? "") === ""
+          ? undefined
+          : `namespace ${workloads.appliedNamespace}`,
     },
     { label: "Talos", value: talosContextSummary(probe) },
     {
