@@ -136,10 +136,19 @@ function comparisonCoverage(report: unknown) {
   };
 }
 
-it.each(["pass", "overrun"])(
-  "includes both captures and TP29 gaps in a %s comparison",
-  (status) => {
+const environments = ["packaged-native", "test-webview", "browser", "simulated"] as const;
+const coverageCases = environments.flatMap((environment) =>
+  ["pass", "overrun"].map((status) => ({ environment, status })),
+);
+
+it.each(coverageCases)(
+  "includes both captures and TP29 gaps in a $status comparison for $environment",
+  ({ status, environment }) => {
     const input = comparison();
+    for (const document of [input.baseline, input.candidate])
+      document.environment.kind = environment;
+    input.policy.environment = environment;
+    input.policy.conditions.environment.kind = environment;
     if (status === "overrun") {
       const trial = input.candidate.series[0]?.trials[4];
       if (!trial || !("launch" in trial)) throw new Error("fixture incomplete");
@@ -162,14 +171,28 @@ it.each(["pass", "overrun"])(
       expect(
         isRecord(missing) && typeof missing.reason === "string" && missing.reason.trim().length > 0,
       ).toBe(true);
+      for (const unavailable of environments.filter((kind) => kind !== environment)) {
+        const absent: unknown = capture.missing.find(
+          (entry: unknown) =>
+            isRecord(entry) && entry.environment === unavailable && !("load" in entry),
+        );
+        expect(
+          isRecord(absent) && typeof absent.reason === "string" && absent.reason.trim().length > 0,
+        ).toBe(true);
+      }
       for (const [scenario, target] of [
         ["profiles", 20],
+        ["multi-cluster", 3],
+        ["nodes", 100],
         ["discovery", 10000],
+        ["paginated-query", null],
+        ["virtualized-list", null],
+        ["logs", null],
       ] as const) {
         const gap: unknown = capture.coverage.find(
           (entry: unknown) => isRecord(entry) && entry.scenario === scenario,
         );
-        expect(gap).toMatchObject({ scenario, target, status: "unmeasured" });
+        expect(gap).toMatchObject({ scenario, target, represented: 0, status: "unmeasured" });
         expect(
           isRecord(gap) && typeof gap.reason === "string" && gap.reason.trim().length > 0,
         ).toBe(true);
