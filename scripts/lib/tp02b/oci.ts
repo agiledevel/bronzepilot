@@ -371,16 +371,33 @@ function queryClosure(
   return { served };
 }
 
+function ownershipFailure(expected: ClosureExpectation, receipt: unknown): string | undefined {
+  if (!isRecord(receipt)) return "ownership-missing";
+  if (receipt.run !== expected.run) return "ownership-run";
+  if (receipt.target !== expected.target) return "ownership-target";
+  if (receipt.ownerIncarnation !== expected.currentOwnerIncarnation) return "ownership-owner";
+  if (receipt.phase !== "consume") return "ownership-phase";
+  if (receipt.snapshotId !== expected.snapshotId) return "snapshot-id";
+  if (receipt.snapshotRun !== expected.snapshotRun || expected.snapshotRun !== expected.run)
+    return "snapshot-run";
+  if (
+    receipt.snapshotOwnerIncarnation !== expected.snapshotOwnerIncarnation ||
+    expected.snapshotOwnerIncarnation !== expected.currentOwnerIncarnation
+  )
+    return "snapshot-owner";
+  return undefined;
+}
+
 /**
  * Validate original in-memory documents, content and simulated query reachability.
  * Declared budgets are checked before reading any blob byte source. A refusal
  * carries the first failing phase and never retains a partial serving decision.
- * The receipt argument is a schema scaffold; ownership validation is not yet implemented.
+ * The receipt must name the current owner and the independently pinned snapshot.
  */
 export function verifyClosure(
   expected: ClosureExpectation,
   observed: unknown,
-  _consumptionReceipt: unknown,
+  consumptionReceipt: unknown,
 ): ClosureDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.target } as const;
   const refuse = (phase: string, reason: string): ClosureDecision => ({
@@ -390,6 +407,8 @@ export function verifyClosure(
     reason,
     served: [],
   });
+  const ownership = ownershipFailure(expected, consumptionReceipt);
+  if (ownership !== undefined) return refuse("content", ownership);
   if (
     !isRecord(observed) ||
     Object.keys(observed).length !== 3 ||
@@ -448,8 +467,16 @@ export function verifyClosure(
   } catch {
     return refuse("content", "unreadable-object");
   }
-  const query = queryClosure(expected, observed.responses);
-  return "reason" in query
-    ? refuse("query", query.reason)
-    : { ...scope, kind: "verified", phase: "closure", served: query.served };
+  try {
+    const query = queryClosure(expected, observed.responses);
+    if ("reason" in query) return refuse("query", query.reason);
+    // Reading the observed responses can invalidate the bytes checked earlier.
+    const changed = verifyContent(objects, sizes);
+    if (changed !== undefined) return refuse("content", "snapshot-changed");
+    const owner = ownershipFailure(expected, consumptionReceipt);
+    if (owner !== undefined) return refuse("content", owner);
+    return { ...scope, kind: "verified", phase: "closure", served: query.served };
+  } catch {
+    return refuse("content", "snapshot-changed");
+  }
 }

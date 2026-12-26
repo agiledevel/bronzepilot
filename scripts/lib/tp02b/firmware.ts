@@ -301,16 +301,40 @@ function handoffMismatch(
   return undefined;
 }
 
+function ownershipFailure(
+  expected: LaunchExpectation,
+  observed: Record<string, unknown>,
+  receipt: unknown,
+): string | undefined {
+  if (!isRecord(receipt)) return "ownership-missing";
+  if (receipt.run !== expected.run) return "ownership-run";
+  if (receipt.target !== expected.node) return "ownership-target";
+  if (receipt.ownerIncarnation !== expected.currentOwnerIncarnation) return "ownership-owner";
+  if (
+    receipt.phase !== expected.handoffPhase ||
+    observed.successor !== (expected.handoffPhase === "successor")
+  )
+    return "ownership-phase";
+  if (receipt.handoffRun !== expected.handoffRun || expected.handoffRun !== expected.run)
+    return "handoff-run";
+  if (
+    receipt.handoffOwnerIncarnation !== expected.handoffOwnerIncarnation ||
+    expected.handoffOwnerIncarnation !== expected.currentOwnerIncarnation
+  )
+    return "handoff-owner";
+  return undefined;
+}
+
 /**
  * Check invented launch metadata against independently pinned identities.
  * The first failed bundle, probe or handoff check stops the synthetic transition.
  * No executable, firmware, filesystem object or process is opened.
- * The receipt argument is a schema scaffold; ownership validation is not yet implemented.
+ * The current handoff must match the independently recorded run, owner and phase.
  */
 export function checkLaunch(
   expected: LaunchExpectation,
   observed: unknown,
-  _handoffReceipt: unknown,
+  handoffReceipt: unknown,
 ): LaunchDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.node } as const;
   const refuse = (phase: string, reason: string): LaunchDecision => ({
@@ -328,7 +352,8 @@ export function checkLaunch(
   const variables = donor(observed.vars, varsPaths, "vars", expected.varsSha256);
   if ("reason" in variables) return refuse("probe", variables.reason);
   const handoffFailure = handoffMismatch(expected, observed, code.size, variables.size);
-  return handoffFailure === undefined
+  const failure = handoffFailure ?? ownershipFailure(expected, observed, handoffReceipt);
+  return failure === undefined
     ? { ...scope, kind: "admit", phase: "handoff", next: "handoff" }
-    : refuse("handoff", handoffFailure);
+    : refuse("handoff", failure);
 }
