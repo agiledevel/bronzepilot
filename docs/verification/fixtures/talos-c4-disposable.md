@@ -58,7 +58,7 @@ named only that one and packets F1 to F5.
 | Versions                    | Talos machinery and `talosctl` v1.14.9, image `ghcr.io/siderolabs/talos:v1.14.9`, QEMU ISO preset for Talos v1.14.9, Kubernetes v1.36.8                                                                                    |
 | Host changes                | The [recorded commands](#applied-host-remediation-owner-approved-2026-10-09) with only the zone and bridge names replaced, removed in the same session by the [restoration checklist](#teardown-and-restoration-checklist) |
 | Actions on the fixture      | Those recorded below for F1, F3 and F4, with the new names                                                                                                                                                                 |
-| Rows                        | TP02, TP03, TP04, TP06, TP12, TP20 with its update TP20b, TP23, TP24, TP25, TP26 and TP29                                                                                                                                  |
+| Rows                        | TP02b, TP03, TP04, TP06, TP12, TP20 with its update TP20b, TP23, TP24, TP25, TP26 and TP29                                                                                                                                 |
 
 Use the [current runbook](runbook.md) for executable commands. Earlier fixture
 names, versions, CA fingerprints and commands below record the previous fixture.
@@ -67,7 +67,12 @@ The [F1](#f1-authorized-fixture-local-actions-2026-10-11),
 [F4](#f4-pod-watch-qualification-authorized-2026-10-13) scopes apply to the renamed
 fixture with the names above.
 
-The TP02 read-only preflights are the CLI SHA-256, `version --client` and
+The checked manifest retains the previous fixture's CA fingerprint, which is
+unusable for the renamed fixture. [TP02b (#15)](https://github.com/agiledevel/bronzepilot/issues/15)
+must record the SHA-256 of the new fixture's decoded inline CA before any
+Kubernetes request.
+
+The TP02b read-only preflights are the CLI SHA-256, `version --client` and
 `config contexts` on the existing empty scratch guard, then the runbook's host
 baseline and recorded restoration comparisons. Before harness dispatch, inspect
 the four explicit fixture credential files locally for permissions, selected

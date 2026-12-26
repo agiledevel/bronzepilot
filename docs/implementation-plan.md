@@ -57,7 +57,7 @@ Start in the evidence record at its [checkpoint table](verification/milestone-1.
 
 | Step | Slot A           | Slot B                      | Reason for the order                                                                                 |
 | ---- | ---------------- | --------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 1    | TP16             | TP02                        | The interface work and the Talos update share no files                                               |
+| 1    | TP16             | TP02a, then TP02b           | The interface work and the Talos update share no files                                               |
 | 2    | TP11             | TP05                        | TP11 changes the helper pipes, so it comes before live stream evidence                               |
 | 3    | TP13             | TP03 with TP12              | One issue and one fixture session cover both live rows                                               |
 | 4    | TP08a, harness   | TP04                        | Kubernetes 1.36 needs the fixture that step 3 releases                                               |
@@ -67,25 +67,26 @@ Start in the evidence record at its [checkpoint table](verification/milestone-1.
 
 TP15b follows TP07 when the owner can push the tag. TP14 and then TP10 wait for machines; that order lets TP10 test the final credential vault. TP18 waits for the owner and blocks only TP31.
 
-| Key  | Outcome                                                       | Depends on                 | Implementer                        | Reserves                              |
-| ---- | ------------------------------------------------------------- | -------------------------- | ---------------------------------- | ------------------------------------- |
-| TP01 | `main` passes its checks, security scans and native tests     | —                          | Orchestrator confirms, SOL repairs | —                                     |
-| TP02 | Talos 1.14 patch and fixture versions refreshed               | TP01                       | SOL                                | Talos fixture                         |
-| TP03 | Stalled Talos streams proved on a live node                   | TP02, TP11                 | SOL                                | Talos fixture                         |
-| TP04 | Kubernetes 1.35, 1.36 and 1.37 qualified                      | TP02                       | SOL                                | Docker daemon; Talos fixture for 1.36 |
-| TP05 | Clean Ubuntu 22.04 and Fedora desktop guests                  | TP01                       | SOL                                | KVM                                   |
-| TP06 | Installed AppImage, DEB and RPM qualified                     | TP02–TP05, TP11–TP13, TP16 | SOL                                | KVM, Talos fixture                    |
-| TP07 | Final Linux artifacts scanned and checked                     | TP06                       | Haiku                              | —                                     |
-| TP08 | Performance harness and enforced budgets                      | TP01; TP08b on TP07        | SOL                                | A quiet machine for TP08b             |
-| TP09 | Foundation accepted on Linux                                  | TP02–TP08, TP11–TP13, TP16 | Haiku                              | Owner                                 |
-| TP10 | Installed macOS and Windows packages qualified                | TP07, TP14                 | SOL                                | Mac, Windows 11 machine               |
-| TP11 | Helper status never waits for a probe                         | TP01                       | SOL                                | Helper protocol                       |
-| TP12 | Live cancellation during a reconnect attempt                  | TP02, TP11                 | SOL                                | Talos fixture                         |
-| TP13 | First migration does not fail with `DatabaseBusy`             | TP01                       | SOL                                | —                                     |
-| TP14 | Credential vault crate moved to keyring 4                     | TP01                       | SOL                                | macOS and Windows vaults              |
-| TP15 | One release published end to end as a draft                   | TP01; TP15b on TP07        | Haiku                              | Owner tag for TP15b                   |
-| TP16 | The shell shows only applied context and leaves room for data | TP01                       | Haiku                              | —                                     |
-| TP18 | Name cleared for a public package                             | TP01                       | Haiku                              | Owner                                 |
+| Key   | Outcome                                                                                              | Depends on                        | Implementer                        | Reserves                              |
+| ----- | ---------------------------------------------------------------------------------------------------- | --------------------------------- | ---------------------------------- | ------------------------------------- |
+| TP01  | `main` passes its checks, security scans and native tests                                            | —                                 | Orchestrator confirms, SOL repairs | —                                     |
+| TP02a | Talos and Kubernetes fixture pins, guarded bootstrap and baseline harness verified deterministically | TP01                              | SOL                                | —                                     |
+| TP02b | Refreshed Talos and Kubernetes fixture qualified live and host restoration proved                    | TP02a                             | SOL                                | Talos fixture                         |
+| TP03  | Stalled Talos streams proved on a live node                                                          | TP02b, TP11                       | SOL                                | Talos fixture                         |
+| TP04  | Kubernetes 1.35, 1.36 and 1.37 qualified                                                             | TP02b                             | SOL                                | Docker daemon; Talos fixture for 1.36 |
+| TP05  | Clean Ubuntu 22.04 and Fedora desktop guests                                                         | TP01                              | SOL                                | KVM                                   |
+| TP06  | Installed AppImage, DEB and RPM qualified                                                            | TP02b, TP03–TP05, TP11–TP13, TP16 | SOL                                | KVM, Talos fixture                    |
+| TP07  | Final Linux artifacts scanned and checked                                                            | TP06                              | Haiku                              | —                                     |
+| TP08  | Performance harness and enforced budgets                                                             | TP01; TP08b on TP07               | SOL                                | A quiet machine for TP08b             |
+| TP09  | Foundation accepted on Linux                                                                         | TP02b, TP03–TP08, TP11–TP13, TP16 | Haiku                              | Owner                                 |
+| TP10  | Installed macOS and Windows packages qualified                                                       | TP07, TP14                        | SOL                                | Mac, Windows 11 machine               |
+| TP11  | Helper status never waits for a probe                                                                | TP01                              | SOL                                | Helper protocol                       |
+| TP12  | Live cancellation during a reconnect attempt                                                         | TP02b, TP11                       | SOL                                | Talos fixture                         |
+| TP13  | First migration does not fail with `DatabaseBusy`                                                    | TP01                              | SOL                                | —                                     |
+| TP14  | Credential vault crate moved to keyring 4                                                            | TP01                              | SOL                                | macOS and Windows vaults              |
+| TP15  | One release published end to end as a draft                                                          | TP01; TP15b on TP07               | Haiku                              | Owner tag for TP15b                   |
+| TP16  | The shell shows only applied context and leaves room for data                                        | TP01                              | Haiku                              | —                                     |
+| TP18  | Name cleared for a public package                                                                    | TP01                              | Haiku                              | Owner                                 |
 
 ## Foundation rows
 
@@ -95,11 +96,19 @@ The temporary build advisory exception expired on 2026-11-11, so `main` could no
 
 ### TP02 — Refresh Talos and the fixture
 
-Move the Talos module, `talosctl`, the image and the fixture manifest together after checking the current patch in primary sources. Move the fixture's Kubernetes patch in the same session. Re-run the read, stream and Kubernetes harnesses under the [runbook](verification/fixtures/runbook.md). Never mix versions. The stall, reboot and cancellation cases belong to TP03 and TP12. `scripts/talos-fixture.ts` runs every case today, so add a selection and run only the four baseline cases: read and stream, reader and denied identities, wrong targets and authority, and endpoint failover.
+TP02 requires both parts. Dependencies on the full fixture result pass through TP02b.
+
+#### TP02a — Deterministic pins, bootstrap and harness
+
+Move the Talos module, `talosctl`, the image and the fixture manifest together after checking the current patch in primary sources. Move the fixture's Kubernetes patch in the same change. Verify the pinned CLI in a guarded bootstrap and prove that the launcher selects exactly the four baseline cases: read and stream, reader and denied identities, wrong targets and authority, and endpoint failover. Run the deterministic rejection tests and affected repository gates. [Issue #13](https://github.com/agiledevel/bronzepilot/issues/13)
 
 The new fixture is called `bronzepilot-c4` ([0025](decisions/0025-rename-to-bronzepilot.md)). The owner approved [its names, host commands and actions](verification/fixtures/talos-c4-disposable.md#renamed-fixture) for milestones 1 and 2 on 2026-12-26. Add the new versions to that entry first, then change the runbook, the manifest `tests/fixtures/talos-c4.json`, the probe namespace and the constants in both harnesses and their tests together.
 
 Use 1.14.9 or later, because [Talos advisories](https://github.com/siderolabs/talos/security/advisories) from November and December 2026 affect earlier 1.14 releases. The owner decided on 2026-12-26 that the first release stays on Talos 1.14 and Kubernetes 1.35–1.37. Review Talos 1.15 and Kubernetes 1.38 after TP09. That review weighs two advisories fixed only in 1.15: GHSA-3w6x-qqr2-7jqq and GHSA-p7p9-8vf7-3xmj.
+
+#### TP02b — Live fixture evidence and restoration
+
+After TP02a merges, provision the approved disposable fixture under the [allowlist](verification/fixtures/talos-c4-disposable.md#renamed-fixture) and [runbook](verification/fixtures/runbook.md). Record the ISO identity and digest. Replace the inherited, unusable Kubernetes CA fingerprint with the SHA-256 of the live fixture's decoded inline CA before Kubernetes dispatch. Run the four Talos baseline cases and Kubernetes list and watch harness, then prove host restoration in the same session. Stall, reboot and cancellation remain in TP03 and TP12. [Issue #15](https://github.com/agiledevel/bronzepilot/issues/15)
 
 ### TP03 — Prove stall detection live
 

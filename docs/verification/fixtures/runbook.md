@@ -22,11 +22,13 @@ Record the session on the active issue, and accepted results in the matching fil
 
 The fixture holds only synthetic credentials that Talos generates. It is created and destroyed inside one session. Nothing is left running between sessions.
 
+The checked manifest's `kubernetes.certificateAuthoritySha256` is inherited from the previous fixture and unusable for the renamed fixture. Live qualification requires [TP02b (#15)](https://github.com/agiledevel/bronzepilot/issues/15) to record the new fixture's CA fingerprint before any Kubernetes request. See [step 6](#step-6-run-the-baseline-harnesses).
+
 ## Rules
 
 - Touch only this fixture. Never contact, inspect, or change any other Docker, libvirt, Talos, or Kubernetes cluster, including the owner's `Win11 Jump` virtual machine.
 - Change host firewall and network configuration only by the remediation block below, and remove it before the session ends. The F4 allowlist also permits one exact fixture-endpoint TCP socket reset as a live watch interruption; it leaves host configuration unchanged.
-- For TP02, issue the two role-scoped client configurations and run the four read and stream cases. The later rows that qualify worker reboot and worker QEMU `SIGSTOP` or `SIGCONT` use the separate F1 scope.
+- For TP02b, issue the two role-scoped client configurations and run the four read and stream cases. The later rows that qualify worker reboot and worker QEMU `SIGSTOP` or `SIGCONT` use the separate F1 scope.
 - Kubernetes actions are authorized only once the allowlist names them.
 - **Never let `talosctl` load the host's ambient configuration.** The host has an owner configuration at `~/.talos/config` whose contexts point at owner clusters. Set the guard in step 1 before any `talosctl` command, and give every command that contacts a server an explicit `--talosconfig /tmp/tpc4/...` file. The commands without that flag are the local `version --client` and `config contexts` checks, plus `cluster create` and `cluster destroy` in the forms below. Unset ambient `KUBECONFIG` before bootstrap.
 - **Amend the allowlist before an action it does not yet authorize, never afterwards.**
