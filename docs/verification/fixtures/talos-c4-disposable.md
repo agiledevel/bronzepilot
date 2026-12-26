@@ -506,7 +506,9 @@ Talos baseline and Kubernetes commands on the renamed fixture.
 [`scripts/talos-fixture.ts`](../../../scripts/talos-fixture.ts) takes file
 references, requires the checked identity and exact endpoint and node scopes,
 and rebuilds the packaged helper once. The baseline suite lists the four
-fixed test names before it runs any of them.
+fixed test names before it runs any of them and verifies exactly one
+successful result per case from bounded, private output. The reader import
+requires the leaf certificate's sole Talos role to be `os:reader`.
 [`src-tauri/tests/talos_fixture.rs`](../../../src-tauri/tests/talos_fixture.rs)
 then proves the authenticated `Version` read, the node-pinned `MachineStatus`
 projection, session-scoped cancellation of a live stream, a worker target that is

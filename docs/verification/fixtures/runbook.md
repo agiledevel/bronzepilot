@@ -214,7 +214,11 @@ The script takes external Talos credential references and the checked manifest.
 It builds the helper once, checks that each exact Rust test name is present, and
 runs the four baseline cases serially: authenticated read and stream, reader
 and denied identities, target and authority rejection, and endpoint failover.
-Require all four results. Save the full output privately in issue scratch.
+The reader test checks that its leaf certificate carries only the `os:reader`
+subject organization before probing. The launcher privately captures each
+process's output, capped at 64 KiB per stream, and requires one successful
+execution with the exact selected name per case. Save the launcher exit
+status and sanitized summary in issue scratch.
 
 Before Kubernetes dispatch, inspect the fixture kubeconfig locally. Require
 the selected admin context `admin@bronzepilot-c4` and its selected cluster server

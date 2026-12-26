@@ -20,7 +20,7 @@ const BASELINE = [
 ];
 const ENDPOINTS = ["10.79.0.2", "10.79.0.3", "10.79.0.4"];
 const MAX_CONFIG_BYTES = 64 * 1024;
-const MAX_LIST_BYTES = 64 * 1024;
+const MAX_OUTPUT_BYTES = 64 * 1024;
 
 /** Explicit file references and the single approved suite for the Talos fixture. */
 export interface TalosFixtureArguments {
@@ -33,13 +33,13 @@ export interface TalosFixtureArguments {
   readonly repositoryRoot: string;
 }
 
-/** A synchronous process invocation; listing output is bounded and live output is inherited. */
+/** A synchronous process invocation with private, bounded output capture. */
 export interface TalosFixtureInvocation {
   readonly command: string;
   readonly args: readonly string[];
   readonly cwd: string;
   readonly environment: Readonly<Record<string, string>>;
-  readonly output: "capture" | "inherit";
+  readonly output: "capture";
   readonly maxOutputBytes: number;
 }
 
@@ -48,6 +48,7 @@ export interface TalosFixtureResult {
   readonly status: number | null;
   readonly signal: string | null;
   readonly stdout: string;
+  readonly outputLimitExceeded?: boolean;
 }
 
 /** Injected synchronous runner, used to isolate child process execution. */
@@ -98,8 +99,8 @@ export function runTalosFixture(
     args: ["helper:build"],
     cwd,
     environment: {},
-    output: "inherit",
-    maxOutputBytes: MAX_LIST_BYTES,
+    output: "capture",
+    maxOutputBytes: MAX_OUTPUT_BYTES,
   });
   const tests = BASELINE.map((name) => ({
     name,
@@ -120,7 +121,7 @@ export function runTalosFixture(
     ],
     cwd,
     environment,
-    maxOutputBytes: MAX_LIST_BYTES,
+    maxOutputBytes: MAX_OUTPUT_BYTES,
   }));
   for (const { name, ...test } of tests) {
     const listing = runStage(runner, "test listing", {
@@ -128,9 +129,6 @@ export function runTalosFixture(
       args: [...test.args, "--list"],
       output: "capture",
     });
-    if (Buffer.byteLength(listing) > MAX_LIST_BYTES) {
-      throw new Error("Talos baseline test listing exceeded its byte limit.");
-    }
     const lines = listing.trim().split(/\r?\n/u).filter(Boolean);
     if (
       lines[0] !== `${name}: test` ||
@@ -141,9 +139,39 @@ export function runTalosFixture(
     }
   }
   for (const { name, ...test } of tests) {
-    runStage(runner, `live test ${name}`, { ...test, output: "inherit" });
+    const execution = runStage(runner, `live test ${name}`, { ...test, output: "capture" });
+    requireCaseSuccess(name, execution);
   }
   return [...BASELINE];
+}
+
+function requireCaseSuccess(name: string, stdout: string): void {
+  const lines = stdout.trim().split(/\r?\n/u).filter(Boolean);
+  const title = `test ${name} ... `;
+  const header = lines[1];
+  const summary = lines.at(-1) ?? "";
+  const body = lines.slice(2, -1);
+  // With --nocapture, libtest writes the case title before any test output
+  // and emits the result marker on its own line when the test prints a line.
+  const firstOutput = header?.slice(title.length);
+  const success =
+    body.length === 0
+      ? firstOutput === "ok"
+      : firstOutput !== "ok" &&
+        firstOutput !== "FAILED" &&
+        firstOutput !== "ignored" &&
+        body.at(-1) === "ok";
+  if (
+    lines[0] !== "running 1 test" ||
+    !header?.startsWith(title) ||
+    !success ||
+    body.slice(0, -1).some((line) => /^(?:running \d+ tests?\b|test |ok$)/u.test(line)) ||
+    !/^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out; finished in \d+(?:\.\d+)?s$/u.test(
+      summary,
+    )
+  ) {
+    throw new Error(`Talos baseline live test ${name} did not report one exact success.`);
+  }
 }
 type TalosFixtureOptions = { repositoryRoot: string } & Record<
   Exclude<keyof TalosFixtureArguments, "repositoryRoot">,
@@ -219,6 +247,12 @@ function runStage(
     result = runner(invocation);
   } catch {
     throw new Error(`Talos baseline ${stage} process could not start.`);
+  }
+  if (
+    result.outputLimitExceeded === true ||
+    Buffer.byteLength(result.stdout) > invocation.maxOutputBytes
+  ) {
+    throw new Error(`Talos baseline ${stage} output exceeded its byte limit.`);
   }
   if (result.signal !== null) {
     throw new Error(`Talos baseline ${stage} process was interrupted.`);

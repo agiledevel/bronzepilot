@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bronzepilot::{
     contracts::{
         ApplicationErrorDto, CredentialStorageModeDto, HelperCapability, HelperState,
@@ -175,6 +176,12 @@ fn import(
             panic!("the fixture talosconfig must import as a session-only context")
         });
     assert_eq!(session.context_name, expected_context);
+    if expected_context == fixture.manifest.reader_context {
+        assert!(
+            reader_certificate_only(config, expected_context) == Some(true),
+            "the reader fixture certificate must carry only the os:reader role"
+        );
+    }
     assert_eq!(session.endpoints, fixture.manifest.allowed_endpoints);
     assert!(matches!(
         session.storage_mode,
@@ -185,6 +192,97 @@ fn import(
         .probe_input(&session.session_id, &session.nodes[0])
         .unwrap_or_else(|_| panic!("the first fixture node must be selectable"));
     (store, input)
+}
+
+/// Reads the selected leaf certificate's subject. Talos maps each subject
+/// organization to a role. The live TLS probe verifies the certificate itself.
+fn reader_certificate_only(config: &[u8], expected_context: &str) -> Option<bool> {
+    #[derive(Deserialize)]
+    struct ContextCertificate {
+        crt: String,
+    }
+
+    #[derive(Deserialize)]
+    struct ClientCertificate {
+        context: String,
+        contexts: std::collections::BTreeMap<String, ContextCertificate>,
+    }
+
+    let config: ClientCertificate =
+        serde_saphyr::from_str(std::str::from_utf8(config).ok()?).ok()?;
+    if config.context != expected_context {
+        return None;
+    }
+    let encoded = &config.contexts.get(expected_context)?.crt;
+    let certificates = pem::parse_many(STANDARD.decode(encoded).ok()?).ok()?;
+    let [certificate] = certificates.as_slice() else {
+        return None;
+    };
+    if certificate.tag() != "CERTIFICATE" {
+        return None;
+    }
+    subject_has_reader_only(certificate.contents())
+}
+
+fn subject_has_reader_only(mut der: &[u8]) -> Option<bool> {
+    let mut certificate = take_der(&mut der, 0x30)?;
+    if !der.is_empty() {
+        return None;
+    }
+    let mut tbs = take_der(&mut certificate, 0x30)?;
+    if tbs.first() == Some(&0xa0) {
+        take_der(&mut tbs, 0xa0)?; // Explicit version, omitted for v1.
+    }
+    for tag in [0x02, 0x30, 0x30, 0x30] {
+        take_der(&mut tbs, tag)?; // Serial number, signature, issuer, validity.
+    }
+    let mut subject = take_der(&mut tbs, 0x30)?;
+    let mut reader = false;
+    while !subject.is_empty() {
+        let mut attributes = take_der(&mut subject, 0x31)?;
+        while !attributes.is_empty() {
+            let mut attribute = take_der(&mut attributes, 0x30)?;
+            // id-at-organizationName (2.5.4.10). Preserve repeated attributes.
+            if take_der(&mut attribute, 0x06)? != [0x55, 0x04, 0x0a] {
+                continue;
+            }
+            let tag = *attribute.first()?;
+            if reader || !matches!(tag, 0x0c | 0x13) {
+                return Some(false);
+            }
+            if take_der(&mut attribute, tag)? != b"os:reader" || !attribute.is_empty() {
+                return Some(false);
+            }
+            reader = true;
+        }
+    }
+    Some(reader)
+}
+
+/// Advances over one expected DER field. Certificate bytes are already bounded
+/// by the Talos credential limit. Indefinite and non-minimal lengths are invalid.
+fn take_der<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
+    let (header, rest) = input.split_at_checked(2)?;
+    if header[0] != tag {
+        return None;
+    }
+    let (length, rest) = match header[1] {
+        length @ 0..=127 => (usize::from(length), rest),
+        length @ 129..=132 => {
+            let (encoded, rest) = rest.split_at_checked(usize::from(length - 128))?;
+            let length = encoded
+                .iter()
+                .fold(0usize, |n, byte| (n << 8) | usize::from(*byte));
+            if encoded.first() == Some(&0) || length < 128 {
+                return None;
+            }
+            (length, rest)
+        }
+        _ => return None,
+    };
+    let (value, remaining) = rest.split_at_checked(length)?;
+    *input = remaining;
+    Some(value)
 }
 
 /// Runs one probe. With `cancel_on_first_event`, the owning session requests

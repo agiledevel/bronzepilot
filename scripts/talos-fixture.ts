@@ -14,13 +14,15 @@ const run: TalosFixtureRunner = (invocation) => {
     env: { ...process.env, ...invocation.environment },
     encoding: "utf8",
     shell: false,
-    stdio: invocation.output === "capture" ? ["ignore", "pipe", "pipe"] : "inherit",
+    stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: invocation.maxOutputBytes,
   });
   return {
     status: child.error === undefined ? child.status : null,
     signal: child.signal,
     stdout: child.stdout ?? "",
+    outputLimitExceeded:
+      child.error !== undefined && "code" in child.error && child.error.code === "ENOBUFS",
   };
 };
 
