@@ -44,9 +44,9 @@ Read that path as the digest-checked binary of the assigned worktree, as the
 
 ### Renamed fixture
 
-Status: **requested on 2026-12-26, not approved.** Nothing in this section may
-run before the owner approves it. The earlier approval names the old fixture and
-packets F1 to F5 only.
+Status: **approved by the owner on 2026-12-26 for the rows below, in milestones 1
+and 2.** Not provisioned yet. It replaces the old fixture; the earlier approval
+named only that one and packets F1 to F5.
 
 | Item                        | Value                                                                                                                                                                                                                      |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

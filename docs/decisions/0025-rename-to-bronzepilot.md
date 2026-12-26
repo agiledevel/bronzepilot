@@ -17,7 +17,7 @@ The project is called **Bronzepilot**, one word with one capital. In the Greek m
 ## What keeps the old name
 
 - Verification records and earlier decisions, because they describe what was true then.
-- The recorded fixture `talos-pilot-c4-20261009` and its `talos-pilot-list-probe` namespace. The [allowlist](../verification/fixtures/talos-c4-disposable.md) permits exactly these names. TP02 replaces the fixture and its names together, once the owner has approved the [renamed fixture](../verification/fixtures/talos-c4-disposable.md#renamed-fixture).
+- The recorded fixture `talos-pilot-c4-20261009` and its `talos-pilot-list-probe` namespace. The [allowlist](../verification/fixtures/talos-c4-disposable.md) permits exactly these names. TP02 replaces the fixture and its names together, with the names of the approved [renamed fixture](../verification/fixtures/talos-c4-disposable.md#renamed-fixture).
 
 ## Consequences
 
