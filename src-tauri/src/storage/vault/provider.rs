@@ -62,17 +62,7 @@ pub(super) fn entry_with<S: Store>(
     account: &str,
     open: impl FnOnce(&Identity<'_>) -> Result<S, VaultError>,
 ) -> Result<S::Handle, VaultError> {
-    let target = match platform {
-        Platform::Linux => Some(Cow::Borrowed("default")),
-        Platform::MacOs => None,
-        Platform::Windows => Some(Cow::Owned(format!("{account}.{service}"))),
-    };
-    let identity = Identity {
-        platform,
-        service,
-        account,
-        target,
-    };
+    let identity = identity_for(platform, service, account);
     let store = open(&identity)?;
     if identity.platform == Platform::Linux {
         for scope in [LinuxScope::ExactTarget, LinuxScope::DefaultCollection] {
@@ -82,6 +72,41 @@ pub(super) fn entry_with<S: Store>(
         }
     }
     store.specifier(&identity)
+}
+
+fn identity_for<'a>(platform: Platform, service: &'a str, account: &'a str) -> Identity<'a> {
+    let target = match platform {
+        Platform::Linux => Some(Cow::Borrowed("default")),
+        Platform::MacOs => None,
+        Platform::Windows => Some(Cow::Owned(format!("{account}.{service}"))),
+    };
+    Identity {
+        platform,
+        service,
+        account,
+        target,
+    }
+}
+
+/// Dispatches a Linux create request followed by an exact identity lookup.
+/// The lookup transport reports matching item IDs, including locked matches,
+/// without choosing a winner or reading a secret.
+#[allow(
+    dead_code,
+    reason = "TP14 locks confirmation before connecting the native creation path"
+)]
+pub(super) fn create_linux_with<ItemId: Eq>(
+    service: &str,
+    account: &str,
+    encoded_key: &str,
+    create_item: impl FnOnce(&Identity<'_>, &str, bool) -> Result<ItemId, VaultError>,
+    recheck_identity: impl FnOnce(&Identity<'_>) -> Result<Vec<ItemId>, VaultError>,
+) -> Result<(), VaultError> {
+    let identity = identity_for(Platform::Linux, service, account);
+    let _created = create_item(&identity, encoded_key, false)?;
+    let _observed = recheck_identity(&identity)?;
+    // TP14 connects the native transport after locking how these IDs confirm creation.
+    Err(VaultError::Unavailable)
 }
 
 fn find_linux<S: Store>(
