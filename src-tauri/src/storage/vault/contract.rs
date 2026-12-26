@@ -242,10 +242,38 @@ fn assert_store(target: &str, name: &str, version: &str, feature: Option<&str>, 
     match feature {
         Some(feature) => assert!(block.contains(&format!("features=[\"{feature}\"]"))),
         None => {
-            let features = block
-                .split(',')
-                .find(|field| field.starts_with("features="));
-            assert!(features.is_none() || features == Some("features=[]"));
+            // Accept only the supported inline-table keys, with no optional features.
+            let raw = section
+                .split_once(&format!("\n{name} = {{"))
+                .and_then(|(_, rest)| rest.split_once('}').map(|(body, _)| body))
+                .unwrap_or("");
+            let raw = raw.trim().strip_suffix(',').unwrap_or(raw.trim());
+            let mut saw_version = false;
+            let mut saw_defaults = false;
+            let mut saw_features = false;
+            for field in raw.split(',') {
+                let (key, value) = field.split_once('=').unwrap_or(("", ""));
+                let value = value.trim();
+                match key.trim() {
+                    "version" if !saw_version && value == format!("\"={version}\"") => {
+                        saw_version = true;
+                    }
+                    "default-features" if !saw_defaults && value == "false" => {
+                        saw_defaults = true;
+                    }
+                    "features"
+                        if !saw_features
+                            && value
+                                .chars()
+                                .filter(|ch| !ch.is_whitespace())
+                                .eq("[]".chars()) =>
+                    {
+                        saw_features = true;
+                    }
+                    _ => panic!("unsupported Windows provider declaration"),
+                }
+            }
+            assert!(saw_version && saw_defaults);
         }
     }
     for other in others {
