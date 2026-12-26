@@ -432,8 +432,8 @@ acceptance decision and a concrete handoff to milestone 3.
    and documentation review. Update setup/import/auth/reconnect/export guidance,
    supported versions, limitations, generated contracts and dependency notices.
 4. Review the matrix below with the owner, together with every section 8
-   question still open and any untracked legacy-version rows. Update README to milestone 3 only after
-   acceptance. Prepare the creation/configuration plan with durable
+   question still open and any untracked legacy-version rows. Update the implementation plan for
+   milestone 3 only after acceptance. Prepare the creation/configuration plan with durable
    operation plans, locks, journaling and reconciliation before its first mutation.
 
 ## 6. Verification
