@@ -23,7 +23,7 @@ The plan names the implementer of each row. **Claude Haiku 5.5** is the default.
 - a specification for a new milestone;
 - a Haiku session that is still stuck after one diagnosis cycle.
 
-A row that names both becomes two issues, `TPnna` and `TPnnb`. SOL merges the backend and its generated contract first, then Haiku builds the views on it. Record the choice and its reason on the issue. Change the table only when the reason will hold for later rows too.
+A row that names both becomes two issues, `TPnna` and `TPnnb`. The backend from SOL, with its generated contract, is merged first. Then Haiku builds the views on it. Record the choice and its reason on the issue. Change the table only when the reason will hold for later rows too.
 
 SOL never reviews its own work. When SOL implements, a different SOL session answers intermittent questions and confirms corrected locks.
 

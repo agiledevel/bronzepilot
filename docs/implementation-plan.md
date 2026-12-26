@@ -41,6 +41,7 @@ Only the owner can do these. Agents prepare them and then wait.
 | Decide between Talos 1.14 and 1.15 after TP09                                                                                                              | Milestone 2 fixtures                                   | Talos 1.14                         |
 | Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos))                                  | TP64                                                   | Upstream only                      |
 | Review the trust rules for kubeconfig exec plugins                                                                                                         | That part of TP23                                      | Exec plugins stay rejected         |
+| Add TP26 to the rows that may use the [Talos fixture](verification/fixtures/talos-c4-disposable.md#renamed-fixture)                                        | TP26                                                   | Its live Talos checks wait         |
 | Find two or three operators for a short test                                                                                                               | TP29                                                   | Milestone 2 stays open             |
 | Provide a Mac and a Windows 11 machine                                                                                                                     | TP10, TP14, v1                                         | The preview covers Linux only      |
 | Decide whether to add an explicit linking permission for Microsoft's WebView2 loader to the licence (recommended, [0026](decisions/0026-gpl-3-licence.md)) | TP10                                                   | No public Windows package          |
@@ -59,7 +60,7 @@ Start in the evidence record at its [checkpoint table](verification/milestone-1.
 | ---- | ---------------- | --------------------------- | ---------------------------------------------------------------------------------------------------- |
 | 1    | TP16             | TP02                        | The interface work and the Talos update share no files                                               |
 | 2    | TP11             | TP05                        | TP11 changes the helper pipes, so it comes before live stream evidence                               |
-| 3    | TP13             | TP03, then TP12             | One fixture session covers both live rows                                                            |
+| 3    | TP13             | TP03 with TP12              | One issue and one fixture session cover both live rows                                               |
 | 4    | TP08a, harness   | TP04                        | Kubernetes 1.36 needs the fixture that step 3 releases                                               |
 | 5    | TP06             | TP15a, then TP07 after TP06 | TP06 tests the application with every earlier change. Packages are scanned once they install and run |
 | 6    | TP08b, final run | —                           | Budgets are measured on the final package                                                            |
@@ -105,10 +106,11 @@ Use 1.14.9 or later, because [Talos advisories](https://github.com/siderolabs/ta
 
 The harness exists; no live case has run. Run it after TP11, because TP11 changes the owner of the helper pipes that these streams use. Do not tune the retry policy, the 30-second window or the 15-second deadline to pass. Use only the worker, resolve its QEMU process by state directory and machine name, and never simulate a partition with firewall rules.
 
-Two checks of the harness are too weak. The contract author corrects them first:
+TP03 and TP12 change the same test file and share one fixture session, so they are one issue, `[TP03] [TP12]`, with one pull request. Three checks of the harness are too weak. The contract author corrects them before the session:
 
 - Its limits of 50 and 97 seconds include five seconds for scheduling. Record the measured times and explain any above 45 or 92 seconds.
-- The reboot case takes the expected outcome from the stream itself. Observe independently when the worker's Talos API accepts connections again, and assert the outcome that follows from that time.
+- The reboot case takes the expected outcome from the stream itself. Measure with a separate probe when the worker first delivers a new snapshot; an open port is not enough. The stream must recover if that was before the deadline of its last retry, and must end `TALOS_UNAVAILABLE` if it was later. Repeat a run that is too close to the deadline to decide.
+- The cancellation case waits for the reboot to finish, so it cancels a stream that has already recovered. The reboot must run independently.
 
 1. A suspended worker produces a stale marker within 45 seconds.
 2. The same subscription ends `TALOS_UNAVAILABLE` within about 92 seconds and shows nothing as current after the marker.
@@ -116,7 +118,8 @@ Two checks of the harness are too weak. The contract author corrects them first:
 4. An idle healthy stream stays current for more than 60 seconds.
 5. The reboot case records its measured outage and asserts the matching outcome. Record when the marker appears relative to the reboot: 30 to 45 seconds supports [decision 0013](decisions/0013-talos-stream-stall-detection.md), an immediate watch failure refutes its reading.
 6. No case leaves the worker suspended, on success, failure or panic.
-7. The six earlier live cases still pass, and the host is restored to its baseline.
+7. TP12: a cancellation lands on an observed retry, or on the wait before one, and ends the stream within five seconds.
+8. The four baseline cases of TP02 still pass, and the host is restored to its baseline.
 
 Update decision 0013's unverified section and the C4 row.
 
@@ -157,7 +160,7 @@ Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows
 ### TP11 to TP18
 
 - **TP11 (R3).** `status()` returns during a multi-event probe, with one owner of the helper pipes and no second helper ([limitation](protocol/helper-v1.md)). Required before any view polls status.
-- **TP12.** Runs in the same fixture session as TP03. It covers the remaining live cancellation case in the [milestone record](verification/milestone-1.md). The present test waits for the reboot to finish, so it cancels a stream that has already recovered. Accept when the reboot runs independently and the cancellation lands on an observed retry or the wait before one.
+- **TP12.** Part of the issue of [TP03](#tp03--prove-stall-detection-live), which holds its acceptance.
 - **TP13.** `concurrent_initialization_serializes_the_first_migration` failed twice on hosted Ubuntu and passed 25 of 25 local runs. Find the cause; a retry in the test is not a fix.
 - **TP14.** keyring 4 restructures the credential backends. Accept with store, restart and failure evidence on each OS, and remove [decision 0017](decisions/0017-keyring-zbus-advisory-applicability.md)'s records if its unused crates leave the lockfile.
 - **TP15.** Must finish before the preview, TP31, which uses the same path. The parallel asset builds and the gated draft have only been linted. The workflow also attaches the installers of every platform. **TP15a** changes it: a draft can be limited to named systems, with checksums for exactly its files. It does not wait for the owner. **TP15b** publishes one draft with a version of its own, such as `0.1.0-alpha.1`, set in a reviewed pull request, because a tag is never reused. Do not push a tag to obtain test installers; use the qualification workflow.
@@ -168,17 +171,17 @@ Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows
 
 Starts after TP09. [Milestone 2](milestone-2.md) holds the full specification of each packet.
 
-**Schedule.** `TP20 → TP21 → TP22 → TP23`, then two slots: `TP24 → TP25` and `TP27 → TP28 → TP30`. Then `TP26 → TP29 → TP31`. TP30 also needs the log viewer from TP25. Only generated IPC files may overlap between the slots, as the owner accepted: the later merge rebases and generates them again. New contract types get a file of their own. A change to a file that both slots use, such as the shell, a shared list component or `docs/verification/milestone-2.md`, is merged from one slot before the other touches it. TP27, TP28 and TP30 use the kind clusters of TP04, so TP24 and TP25 keep the Talos fixture. TP29 repeats the affected Kubernetes cases on it.
+**Schedule.** `TP20 → TP21 → TP22 → TP23`, then two slots: `TP24 → TP25` and `TP27 → TP28 → TP30`. Then `TP26 → TP29 → TP31`. TP30 also needs the log viewer from TP25. If TP20 finds a newer Talos or Kubernetes patch, the update is an issue of its own, TP20b, for SOL with the Talos fixture. Only generated IPC files may overlap between the slots, as the owner accepted: the later merge rebases and generates them again. New contract types get a file of their own. A change to a file that both slots use, such as the shell, a shared list component or `docs/verification/milestone-2.md`, is merged from one slot before the other touches it. TP27, TP28 and TP30 use the kind clusters of TP04, so TP24 and TP25 keep the Talos fixture. TP29 repeats the affected Kubernetes cases on it.
 
 | Key  | Outcome                                       | Packet                                                                                      | Implementer                         | Reserves                       |
 | ---- | --------------------------------------------- | ------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------ |
-| TP20 | Foundation handoff recorded                   | [M2.0](milestone-2.md#m20--accept-the-foundation-handoff-and-establish-the-evidence-record) | Haiku; SOL for a fixture update     | Talos fixture for an update    |
+| TP20 | Foundation handoff recorded                   | [M2.0](milestone-2.md#m20--accept-the-foundation-handoff-and-establish-the-evidence-record) | Haiku                               | —                              |
 | TP21 | Profiles, context import and export           | [M2.1](milestone-2.md#m21--deliver-backend-profiles-and-safe-multi-context-import)          | SOL backend, Haiku views            | Storage schema                 |
 | TP22 | Cluster selection, routes, tabs, shared list  | [M2.2](milestone-2.md#m22--add-cluster-selection-namespace-scope-and-per-cluster-tabs)      | Haiku                               | Shell state                    |
 | TP23 | Linked access and connection states           | [M2.3](milestone-2.md#m23--link-access-and-expose-independent-connection-states)            | SOL backend, Haiku views            | Talos fixture                  |
 | TP24 | Talos read subscriptions, including etcd      | [M2.4](milestone-2.md#m24--extend-the-helper-with-owned-talos-read-subscriptions)           | SOL                                 | Helper protocol, Talos fixture |
 | TP25 | Talos nodes, services and logs                | [M2.5](milestone-2.md#m25--deliver-talos-nodes-services-and-bounded-live-diagnostics)       | SOL backend, Haiku views            | Talos fixture                  |
-| TP26 | Overview                                      | [M2.6](milestone-2.md#m26--add-a-bounded-overview-with-independent-health-summaries)        | SOL backend, Haiku views            | —                              |
+| TP26 | Overview                                      | [M2.6](milestone-2.md#m26--add-a-bounded-overview-with-independent-health-summaries)        | SOL backend, Haiku views            | kind clusters, Talos fixture   |
 | TP27 | Kubernetes discovery and lists                | [M2.7](milestone-2.md#m27--add-permission-aware-kubernetes-discovery-and-list-views)        | SOL discovery, Haiku lists          | kind clusters                  |
 | TP28 | Details, events and read-only YAML            | [M2.8](milestone-2.md#m28--add-safe-resource-details-events-and-read-only-yaml)             | SOL redaction, Haiku views          | kind clusters                  |
 | TP30 | Read-only Pod logs                            | [M2.10](milestone-2.md#m210--add-read-only-pod-logs)                                        | SOL backend, Haiku views            | kind clusters                  |
@@ -187,13 +190,18 @@ Starts after TP09. [Milestone 2](milestone-2.md) holds the full specification of
 
 ### TP31 — Read-only preview
 
-**TP31a, preparation**, starts after TP29 is accepted ([0024](decisions/0024-scope-from-user-needs.md)) and TP15a is merged. It delivers items 1 to 3 and the version, which is not the one TP15b uses. **It must merge before TP43**, the first row that can change a cluster. Its merge commit is the revision of the preview; record it on the issue. **TP31b, publication**, waits for TP15b, TP18 and the owner, and uses exactly that revision. If it needs a fix after TP43 has merged, ask the owner. Accept when:
+**TP31a, preparation**, starts when TP29 is accepted ([0024](decisions/0024-scope-from-user-needs.md)) and TP15a is merged. **It must merge before TP43 and TP46**, the first rows that can change a cluster. Its merge commit is the revision of the preview; record it on the issue. Accept when:
 
-1. The draft contains only installers for systems whose packages were installed and qualified on the released revision, with checksums for exactly those files.
-2. A test proves that no command in the package can change a cluster.
-3. `docs/release-preview.md` describes what this preview does, that it changes nothing in a cluster, its known limits, that it is unsigned, how to remove it and where to report a problem. The present text describes the foundation and would be wrong.
-4. The draft's own files pass their checksums, and one installed from the draft starts and connects to a fixture.
-5. The owner pushes the tag and publishes the draft.
+1. A test proves that no command in the package can change a cluster.
+2. `docs/release-preview.md` describes what this preview does, that it changes nothing in a cluster, its known limits, that it is unsigned, how to remove it and where to report a problem. The present text describes the foundation and would be wrong.
+3. The version is set, and it is not the one TP15b uses.
+
+**TP31b, publication**, waits for TP31a, TP15b, TP18 and the owner, and uses exactly that revision. If it needs a fix after TP43 or TP46 has merged, ask the owner. Accept when:
+
+1. The installers of that revision, built by the qualification workflow, are installed and qualified on every system that the preview is offered for.
+2. The owner pushes the tag. The draft contains installers for those systems only, and checksums for exactly its files.
+3. The draft's files pass their checksums, and one installed from the draft starts and connects to a kind cluster.
+4. The owner publishes the draft.
 
 ## Dates
 

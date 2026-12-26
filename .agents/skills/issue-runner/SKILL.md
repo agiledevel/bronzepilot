@@ -41,4 +41,4 @@ Fill the stubs and stay within the plan. Split large changes into serial testabl
 
 ## 5. Finish
 
-After the merge confirm that the issue closed and `main` is green. Return the merge commit, evidence totals, diff size, follow-ups and owner questions in about 120 words. Stop your processes. Remove only your own scratch files and clean worktree. Never discard local edits.
+After the merge confirm that `main` is green, and that the issue closed if the pull request said `Closes #N`. Return the merge commit, evidence totals, diff size, follow-ups and owner questions in about 120 words. Stop your processes. Remove only your own scratch files and clean worktree. Never discard local edits.

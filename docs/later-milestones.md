@@ -8,7 +8,7 @@ Every row that changes a cluster is **core**: the whole diff is reviewed. "Threa
 
 ## Milestone 3: creation and configuration
 
-Starts after TP29; TP31b may still be open. TP43 also waits for TP31a, which fixes the revision of the read-only preview. Order: `TP40 → TP41 → TP42 → (TP43 → TP44 and TP45 → TP46 → TP47) → TP48 → TP49`.
+Starts after TP29; TP31b may still be open. TP43 and TP46 also wait for TP31a, which fixes the revision of the read-only preview. Order: `TP40 → TP41 → TP42 → (TP43 → TP44 and TP45 → TP46 → TP47) → TP48 → TP49`.
 
 | Key  | Outcome                                                                                                                                                                                                                                                                                                                                                                    | Implementer               |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |

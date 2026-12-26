@@ -53,7 +53,7 @@ Two things still apply. Never contact a VPN host in that range as part of fixtur
 2. Provision the pinned toolchain in the assigned worktree with `node scripts/dev-toolchain.ts`. It checks the digest of `talosctl` and prints its absolute path. Use exactly that binary for the whole session, never one from another checkout:
 
    ```sh
-   export TALOSCTL=<the absolute path that the script printed>
+   export TALOSCTL="/absolute/path/printed/by/the/script"
    ```
 
 3. Confirm it with `"$TALOSCTL" version --client`, which must report v1.14.2, and check that its SHA-256 matches the `talosctl-linux-amd64` entry in the v1.14.2 release's `sha256sum.txt`. On 2026-10-12 that value was `c6c9552b0e5f767352c595fa1c0af4f186f697488646872955057d23990a66c4`; verify it against the release, do not trust this line. **Never run `talosctl version` without `--client` here.** Without it the command also asks a server for its version, and on 2026-10-13 that loaded the ambient configuration and contacted the owner's node `10.0.10.79`.
@@ -135,7 +135,7 @@ This command runs for several minutes. Run it in the background and, while it ru
 2. Bind the bridge and each guest interface attached to it to the fixture zone. List the attached interfaces with `ip -br link show master talosb8c871e1`, then for the bridge and each one:
 
    ```sh
-   sudo -n firewall-cmd --zone=talos-pilot-c4 --change-interface=<name>
+   sudo -n firewall-cmd --zone=talos-pilot-c4 --change-interface="$INTERFACE"
    ```
 
    Bind only interfaces attached to this bridge. The host also has Docker bridges with their own `veth` interfaces; never touch those.
@@ -174,10 +174,18 @@ and wait until `get members` lists the worker. Record that you needed this fallb
 
    This signs client certificates and changes nothing on the cluster.
 
-2. Give each of the three contexts the node list, with `talosctl --talosconfig <file> config node 10.79.0.2 10.79.0.3 10.79.0.4 10.79.0.5`. This edits only the client's target selection.
-3. The Talos configs and generated Kubernetes admin kubeconfig are created by root. The test harness runs as your user and must read them. Change ownership of exactly `/tmp/tpc4/talosconfig`, `/tmp/tpc4/talosconfig.reader`, `/tmp/tpc4/talosconfig.etcdbackup`, and `/tmp/tpc4/kubeconfig` to the harness user, keeping each file at mode 600. The fixture allowlist authorizes those exact file ownership changes; do not change directory or other credential permissions.
+2. The Talos configs and generated Kubernetes admin kubeconfig are created by root. The test harness runs as your user and must read them. Change ownership of exactly `/tmp/tpc4/talosconfig`, `/tmp/tpc4/talosconfig.reader`, `/tmp/tpc4/talosconfig.etcdbackup`, and `/tmp/tpc4/kubeconfig` to the harness user, keeping each file at mode 600. The fixture allowlist authorizes those exact file ownership changes; do not change directory or other credential permissions.
+3. Give each of the three contexts the node list. This edits only the client's target selection:
+
+   ```sh
+   for config in talosconfig talosconfig.reader talosconfig.etcdbackup; do
+     "$TALOSCTL" --talosconfig "/tmp/tpc4/$config" \
+       config node 10.79.0.2 10.79.0.3 10.79.0.4 10.79.0.5
+   done
+   ```
+
 4. Verify, and record:
-   - the Talos version each node reports is v1.14.2. Read it only with the fixture's own configuration, after sub-step 3 has made that file readable:
+   - the Talos version each node reports is v1.14.2. Read it only with the fixture's own configuration, after sub-step 2 has made that file readable:
 
      ```sh
      "$TALOSCTL" --talosconfig /tmp/tpc4/talosconfig \
