@@ -1,6 +1,6 @@
 # Implementation plan
 
-This is the work queue for the [orchestrator](../.agents/roles/orchestration.md). It fixes what is built, in which order, by whom, and what counts as done. It holds no progress: live state and evidence belong to the GitHub issue `[TPnn] Outcome` and its pull request.
+This is the work queue for the [orchestrator](../.agents/roles/orchestration.md). It fixes what is built, in which order, by whom, and what counts as done. It holds no progress: live state and evidence belong to the GitHub issue `[TPnn] Outcome` and its pull request, and the [v1 progress page](https://github.com/agiledevel/bronzepilot/milestone/1) shows the whole.
 
 **How to use it**
 
@@ -9,7 +9,7 @@ This is the work queue for the [orchestrator](../.agents/roles/orchestration.md)
 3. Use the implementer named in the table. The [routing rule](../.agents/roles/orchestration.md#choose-the-implementer) decides when a row changes hands.
 4. A row that exceeds its size budget is split into `TPnna`, `TPnnb` and so on. A row that names two implementers is split the same way. Every acceptance criterion stays on an open issue.
 5. If a row waits for the owner, ask once, park it and take the next one.
-6. Change a row only when its scope, order or dependency changes. Remove it when its result is recorded in the linked evidence.
+6. Change a row only when its scope, order or dependency changes, and update its line in the tracking issue too. Remove it when its result is recorded in the linked evidence.
 
 The [design](design.md) is the baseline. The earlier planning documents and session ledger are in [Git history](https://github.com/agiledevel/talos-pilot/tree/258364bf2f9bd3937881317e99b58b58b1c5a94c/docs/plans).
 
