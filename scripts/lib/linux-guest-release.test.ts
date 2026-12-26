@@ -485,6 +485,102 @@ describe("terminal release authority", () => {
     expect(outcome.ownership).toBe("retain");
   });
 
+  it.each(["probe", "shutdown", "reap", "release-ownership"] as const)(
+    "latches cleanup failure at %s across replacement observations",
+    async (failureStage) => {
+      const p = ports();
+      const consumer = reservationConsumer();
+      const perform = p.perform.bind(p);
+      p.perform = async (operation, signal) => {
+        if (operation === "release-ownership") consumer.requestPreparation();
+        await perform(operation, signal);
+        p.observations = { ...p.observations, cleanupFailure: operation === failureStage };
+      };
+      const outcome = await run(p);
+      consumer.consume(outcome);
+      expect(outcome.status).not.toBe(0);
+      expect(outcome.cleanupOk).toBe(false);
+      expect(outcome.ownership).toBe("retain");
+      expect(consumer.state.held).toBe(true);
+      expect(consumer.state.authorizations).toBe(0);
+      expect(consumer.state.releases).toBe(0);
+    },
+  );
+
+  it.each([
+    ["INT", 130],
+    ["TERM", 143],
+  ] as const)(
+    "preserves caller %s during shutdown before a later exit",
+    async (kind, expectedStatus) => {
+      const p = ports();
+      const controller = new AbortController();
+      const perform = p.perform.bind(p);
+      p.perform = async (operation, signal) => {
+        await perform(operation, signal);
+        if (operation === "shutdown") controller.abort(kind);
+        if (operation === "reap") p.observations = { ...p.observations, childStatus: 42 };
+      };
+      const outcome = await runGuest(ubuntu, p, controller.signal);
+      expect(outcome.status).toBe(expectedStatus);
+      expect(outcome.cleanupOk).toBe(true);
+      expect(p.events).toContain("verify-restoration");
+    },
+  );
+
+  it.each([
+    ["INT", 130],
+    ["TERM", 143],
+  ] as const)(
+    "preserves observed %s during shutdown across a fresh record",
+    async (kind, expectedStatus) => {
+      const p = ports();
+      const perform = p.perform.bind(p);
+      p.perform = async (operation, signal) => {
+        await perform(operation, signal);
+        if (operation === "shutdown") p.observations = { ...p.observations, signal: kind };
+        if (operation === "reap") p.observations = { ...p.observations, signal: null };
+      };
+      const outcome = await run(p);
+      expect(outcome.status).toBe(expectedStatus);
+      expect(outcome.cleanupOk).toBe(true);
+      expect(p.events).toContain("verify-restoration");
+    },
+  );
+
+  it.each(["INT", "TERM"] as const)(
+    "preserves an earlier child failure before caller %s",
+    async (kind) => {
+      const p = ports();
+      const controller = new AbortController();
+      const perform = p.perform.bind(p);
+      p.perform = async (operation, signal) => {
+        await perform(operation, signal);
+        if (operation === "probe") p.observations = { ...p.observations, childStatus: 42 };
+        if (operation === "shutdown") controller.abort(kind);
+      };
+      const outcome = await runGuest(ubuntu, p, controller.signal);
+      expect(outcome.status).toBe(42);
+      expect(outcome.cleanupOk).toBe(true);
+      expect(p.events).toContain("verify-restoration");
+    },
+  );
+
+  it.each(["probe", "reap"] as const)(
+    "fails when overflow is first reported at %s",
+    async (stage) => {
+      const p = ports();
+      const perform = p.perform.bind(p);
+      p.perform = async (operation, signal) => {
+        await perform(operation, signal);
+        if (operation === stage) p.observations = { ...p.observations, overflow: true };
+      };
+      const outcome = await run(p);
+      expect(outcome.status).not.toBe(0);
+      expect(p.events).toContain(stage);
+    },
+  );
+
   it("retains ownership for an unsettled acquisition after interruption", async () => {
     const p = ports();
     const controller = new AbortController();
