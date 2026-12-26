@@ -118,6 +118,9 @@ export function syntheticClosure(
   const expected: ClosureExpectation = {
     run: "run-1",
     target: "synthetic-closure",
+    currentOwnerIncarnation: "owner-a:1",
+    snapshotId: "snapshot-1",
+    snapshotOwnerIncarnation: "owner-a:1",
     roots: structuredClone(roots),
     expandedReferences: roots.map((root) => `${root.repository}:${root.tag}`),
     queries: roots.flatMap((root) => [
@@ -295,6 +298,8 @@ function probes(names: string[]): FirmwareProbe[] {
 export function syntheticLaunch() {
   const expected: LaunchExpectation = {
     run: "run-1",
+    currentOwnerIncarnation: "owner-a:1",
+    handoffPhase: "initial",
     executable: "/synthetic/qemu-system-x86_64",
     executablePin: { size: 1024, sha256: "a".repeat(64) },
     libraries: [{ path: "/synthetic/lib/qemu.so", sha256: "e".repeat(64), size: 128 }],

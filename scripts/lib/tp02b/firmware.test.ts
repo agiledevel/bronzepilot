@@ -1,8 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { checkLaunch } from "./firmware";
+import { checkLaunch as checkLaunchUnderTest } from "./firmware";
+import type { LaunchExpectation, LaunchDecision } from "./firmware";
 import { syntheticLaunch } from "./synthetic";
 
-function markSuccessor(observed: ReturnType<typeof syntheticLaunch>["observed"]): void {
+function launchReceipt(expected: LaunchExpectation) {
+  return {
+    run: expected.run,
+    target: expected.node,
+    ownerIncarnation: expected.currentOwnerIncarnation,
+    phase: expected.handoffPhase,
+  };
+}
+
+function checkLaunch(expected: LaunchExpectation, observed: unknown): LaunchDecision {
+  return checkLaunchUnderTest(expected, observed, launchReceipt(expected));
+}
+
+function markSuccessor(
+  expected: LaunchExpectation,
+  observed: ReturnType<typeof syntheticLaunch>["observed"],
+): void {
+  expected.handoffPhase = "successor";
   observed.successor = true;
   const vars = observed.stores[1];
   if (!vars) throw new Error("synthetic VARS invariant");
@@ -25,7 +43,7 @@ describe("D2 synthetic firmware handoff", () => {
   });
   it("accepts a successor with verified predecessor writes to the same VARS object", () => {
     const { expected, observed } = syntheticLaunch();
-    markSuccessor(observed);
+    markSuccessor(expected, observed);
     const store = observed.stores[1];
     if (!store) throw new Error("synthetic VARS invariant");
     store.sha256 = "f".repeat(64);
@@ -213,31 +231,31 @@ describe("D2 synthetic firmware handoff", () => {
     ],
     [
       "replaced successor VARS object",
-      ({ observed }) => {
-        markSuccessor(observed);
+      ({ expected, observed }) => {
+        markSuccessor(expected, observed);
         const store = observed.stores[1];
         if (store) store.object = "replacement";
       },
     ],
     [
       "unverified predecessor history",
-      ({ observed }) => {
-        markSuccessor(observed);
+      ({ expected, observed }) => {
+        markSuccessor(expected, observed);
         observed.previousVarsVerified = false;
       },
     ],
     [
       "changed successor CODE",
-      ({ observed }) => {
-        markSuccessor(observed);
+      ({ expected, observed }) => {
+        markSuccessor(expected, observed);
         const store = observed.stores[0];
         if (store) store.sha256 = "f".repeat(64);
       },
     ],
     [
       "active predecessor",
-      ({ observed }) => {
-        markSuccessor(observed);
+      ({ expected, observed }) => {
+        markSuccessor(expected, observed);
         observed.predecessorQuiesced = false;
       },
     ],
@@ -301,7 +319,7 @@ describe("D2 independent bundle and VARS identity", () => {
     const { expected, observed } = syntheticLaunch();
     const vars = observed.stores[1];
     if (!vars) throw new Error("synthetic VARS invariant");
-    markSuccessor(observed);
+    markSuccessor(expected, observed);
     vars.object = "replacement";
     observed.previousVarsObject = "replacement";
     expect(checkLaunch(expected, observed)).toMatchObject({
@@ -316,7 +334,7 @@ describe("D2 independent bundle and VARS identity", () => {
   it.each([true, false])("fresh reset requires independent authorization (%s)", (authorized) => {
     const { expected, observed } = syntheticLaunch();
     expected.freshResetAuthorized = authorized;
-    markSuccessor(observed);
+    markSuccessor(expected, observed);
     observed.resetAuthorized = true;
     const vars = observed.stores[1];
     if (!vars) throw new Error("synthetic VARS invariant");
@@ -357,5 +375,77 @@ it("rejects replaced executable bytes even at the independently pinned path", ()
     phase: "bundle",
     reason: "executable-pin",
     next: "stopped",
+  });
+});
+
+describe("D2 ownership at synthetic launch consumption", () => {
+  it("admits a current initial handoff with its matching receipt", () => {
+    const { expected, observed } = syntheticLaunch();
+    const receipt = launchReceipt(expected);
+    expect(checkLaunchUnderTest(expected, observed, receipt)).toEqual({
+      kind: "admit",
+      synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase: "handoff",
+      next: "handoff",
+    });
+  });
+  it("admits a current successor handoff with its matching receipt", () => {
+    const { expected, observed } = syntheticLaunch();
+    markSuccessor(expected, observed);
+    const receipt = launchReceipt(expected);
+    expect(checkLaunchUnderTest(expected, observed, receipt)).toEqual({
+      kind: "admit",
+      synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase: "handoff",
+      next: "handoff",
+    });
+  });
+  it.each(["run", "target", "owner"] as const)("refuses a receipt replayed across %s", (fault) => {
+    const { expected, observed } = syntheticLaunch();
+    const receipt = launchReceipt(expected);
+    if (fault === "run") expected.run = "run-new";
+    if (fault === "target") receipt.target = "other-node";
+    if (fault === "owner") expected.currentOwnerIncarnation = "owner-b:2";
+    expect(checkLaunchUnderTest(expected, observed, receipt)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase: "handoff",
+      reason: `ownership-${fault}`,
+      next: "stopped",
+    });
+  });
+  it("refuses an initial observation and receipt at a trusted successor handoff", () => {
+    const { expected, observed } = syntheticLaunch();
+    const receipt = launchReceipt(expected);
+    expected.handoffPhase = "successor";
+    expect(observed.successor).toBe(false);
+    expect(receipt.phase).toBe("initial");
+    expect(checkLaunchUnderTest(expected, observed, receipt)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase: "handoff",
+      reason: "ownership-phase",
+      next: "stopped",
+    });
+  });
+  it("refuses a launch with no current ownership receipt", () => {
+    const { expected, observed } = syntheticLaunch();
+    expect(checkLaunchUnderTest(expected, observed, undefined)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.node,
+      phase: "handoff",
+      reason: "ownership-missing",
+      next: "stopped",
+    });
   });
 });

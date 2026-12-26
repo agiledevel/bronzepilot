@@ -47,6 +47,9 @@ export interface RepositoryQuery {
 export interface ClosureExpectation {
   run: string;
   target: string;
+  currentOwnerIncarnation: string;
+  snapshotId: string;
+  snapshotOwnerIncarnation: string;
   roots: RootLock[];
   expandedReferences: string[];
   queries: RepositoryQuery[];
@@ -370,8 +373,13 @@ function queryClosure(
  * Validate original in-memory documents, content and simulated query reachability.
  * Declared budgets are checked before reading any blob byte source. A refusal
  * carries the first failing phase and never retains a partial serving decision.
+ * The receipt argument is a schema scaffold; ownership validation is not yet implemented.
  */
-export function verifyClosure(expected: ClosureExpectation, observed: unknown): ClosureDecision {
+export function verifyClosure(
+  expected: ClosureExpectation,
+  observed: unknown,
+  _consumptionReceipt: unknown,
+): ClosureDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.target } as const;
   const refuse = (phase: string, reason: string): ClosureDecision => ({
     ...scope,

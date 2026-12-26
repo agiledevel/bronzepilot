@@ -19,6 +19,8 @@ export interface FirmwareProbe {
 /** Independently pinned bundle and donors for a simulated launch. */
 export interface LaunchExpectation {
   run: string;
+  currentOwnerIncarnation: string;
+  handoffPhase: "initial" | "successor";
   executable: string;
   executablePin: { size: number; sha256: string };
   dataDirectory: string;
@@ -299,8 +301,13 @@ function handoffMismatch(
  * Check invented launch metadata against independently pinned identities.
  * The first failed bundle, probe or handoff check stops the synthetic transition.
  * No executable, firmware, filesystem object or process is opened.
+ * The receipt argument is a schema scaffold; ownership validation is not yet implemented.
  */
-export function checkLaunch(expected: LaunchExpectation, observed: unknown): LaunchDecision {
+export function checkLaunch(
+  expected: LaunchExpectation,
+  observed: unknown,
+  _handoffReceipt: unknown,
+): LaunchDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.node } as const;
   const refuse = (phase: string, reason: string): LaunchDecision => ({
     ...scope,

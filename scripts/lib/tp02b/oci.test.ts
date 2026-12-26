@@ -1,6 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { verifyClosure } from "./oci";
-import { syntheticClosure, syntheticDeclaredBlob, syntheticIndexSize } from "./synthetic";
+import { verifyClosure as verifyClosureUnderTest } from "./oci";
+import type { ClosureExpectation, ClosureDecision } from "./oci";
+import {
+  syntheticClosure,
+  syntheticDeclaredBlob,
+  syntheticDigest,
+  syntheticIndexSize,
+} from "./synthetic";
+
+function closureReceipt(expected: ClosureExpectation) {
+  return {
+    run: expected.run,
+    target: expected.target,
+    ownerIncarnation: expected.currentOwnerIncarnation,
+    phase: "consume",
+    snapshotId: expected.snapshotId,
+    snapshotOwnerIncarnation: expected.snapshotOwnerIncarnation,
+  };
+}
+
+function verifyClosure(expected: ClosureExpectation, observed: unknown): ClosureDecision {
+  return verifyClosureUnderTest(expected, observed, closureReceipt(expected));
+}
 
 describe("D1 synthetic descriptor closure", () => {
   it("accepts the independently pinned complete ordered graph", () => {
@@ -528,5 +549,105 @@ it("accepts a pinned virtual source with a nonzero generated tail within the byt
     target: expected.target,
     phase: "closure",
     served: expected.roots.flatMap((root) => [root.index.digest, root.manifest.digest]),
+  });
+});
+
+describe("D1 ownership and snapshot at synthetic consumption", () => {
+  it("accepts a current owner receipt bound to its verified snapshot", () => {
+    const { expected, observed } = syntheticClosure();
+    expect(verifyClosureUnderTest(expected, observed, closureReceipt(expected))).toEqual({
+      kind: "verified",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "closure",
+      served: expected.roots.flatMap((root) => [root.index.digest, root.manifest.digest]),
+    });
+  });
+  it.each(["run", "target", "owner", "phase", "snapshot"] as const)(
+    "refuses a closure receipt replayed across %s",
+    (fault) => {
+      const { expected, observed } = syntheticClosure();
+      const receipt = closureReceipt(expected);
+      if (fault === "run") receipt.run = "run-prior";
+      if (fault === "target") receipt.target = "other-target";
+      if (fault === "owner") receipt.ownerIncarnation = "owner-a:previous";
+      if (fault === "phase") receipt.phase = "prepare";
+      if (fault === "snapshot") receipt.snapshotId = "snapshot-prior";
+      const reason = fault === "snapshot" ? "snapshot-id" : `ownership-${fault}`;
+      expect(verifyClosureUnderTest(expected, observed, receipt)).toEqual({
+        kind: "refused",
+        synthetic: true,
+        run: expected.run,
+        target: expected.target,
+        phase: "content",
+        reason,
+        served: [],
+      });
+    },
+  );
+  it("refuses a relabeled receipt for a snapshot bound to a previous owner", () => {
+    const { expected, observed } = syntheticClosure();
+    const receipt = closureReceipt(expected);
+    expected.currentOwnerIncarnation = "owner-b:2";
+    receipt.ownerIncarnation = expected.currentOwnerIncarnation;
+    receipt.snapshotOwnerIncarnation = expected.currentOwnerIncarnation;
+    expect(receipt.snapshotOwnerIncarnation).not.toBe(expected.snapshotOwnerIncarnation);
+    expect(verifyClosureUnderTest(expected, observed, receipt)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "content",
+      reason: "snapshot-owner",
+      served: [],
+    });
+  });
+  it("refuses a byte mutation at consumption after the verified snapshot was hashed", () => {
+    const { expected, observed } = syntheticClosure();
+    const receipt = closureReceipt(expected);
+    const blob = observed.objects[0];
+    const root = expected.roots[0];
+    if (!blob || !root) throw new Error("synthetic closure invariant");
+    const bytes = blob.bytes;
+    expect(syntheticDigest(bytes)).toBe(blob.digest);
+    const original = bytes[0];
+    const response = observed.responses[root.repository];
+    if (original === undefined || !response) throw new Error("synthetic byte source invariant");
+    let mutated = false;
+    Object.defineProperty(observed.responses, root.repository, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (!mutated) {
+          bytes[0] = original ^ 1;
+          mutated = true;
+        }
+        return response;
+      },
+    });
+    const result = verifyClosureUnderTest(expected, observed, receipt);
+    expect(mutated).toBe(true);
+    expect(result).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "content",
+      reason: "snapshot-changed",
+      served: [],
+    });
+  });
+  it("refuses consumption without a current ownership receipt", () => {
+    const { expected, observed } = syntheticClosure();
+    expect(verifyClosureUnderTest(expected, observed, undefined)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: expected.run,
+      target: expected.target,
+      phase: "content",
+      reason: "ownership-missing",
+      served: [],
+    });
   });
 });
