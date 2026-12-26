@@ -619,10 +619,11 @@ async fn dropping_probe_caller_then_shutdown_cleans_up() {
     let status = tokio::spawn(async move { s.status(&p).await });
     peer.marker("status-1").await;
     task.abort();
-    assert!(
-        task.await.unwrap_err().is_cancelled(),
-        "probe caller must actually be dropped"
-    );
+    match task.await {
+        Err(error) if error.is_cancelled() => {}
+        Err(error) => panic!("probe task failed without cancellation: {error}"),
+        Ok(_) => panic!("probe caller must actually be dropped"),
+    }
     let response = timeout(OVERLAP, status)
         .await
         .unwrap_or_else(|_| panic!("pending status must complete after caller drop"))
