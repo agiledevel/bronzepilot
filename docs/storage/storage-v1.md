@@ -8,14 +8,28 @@ explicit storage-mode state cross IPC.
 
 ## Database schema
 
-`rusqlite` owns one backend connection with foreign keys enabled, WAL journaling,
-full synchronous commits, a five-second busy timeout, and a bundled SQLite
-library. `PRAGMA user_version` tracks the database schema independently from
-the value-envelope version. Opening a fresh database starts an immediate
-transaction, creates all four tables, sets schema version 1, and commits once.
-Concurrent opens serialize through that transaction. A failed migration rolls
-back its table creation and leaves preexisting rows intact. Unknown future
-schema versions fail closed.
+`rusqlite` owns one backend connection per open, using a bundled SQLite library.
+`PRAGMA user_version` tracks the database schema independently from the
+value-envelope version. Open enables foreign keys and sets a five-second busy
+timeout before beginning an immediate transaction. On a fresh database the
+transaction creates all four tables, sets schema version 1, and commits once.
+Concurrent opens serialize the version check and migration through this
+transaction. A failed migration rolls back its table creation and leaves
+preexisting rows intact. Unknown future schema versions fail closed.
+
+After the transaction commits, open requests WAL. A peer can acquire the writer
+reservation in this interval, causing SQLite to return `SQLITE_BUSY` immediately
+during the journal transition. Open checks statement completion before using its
+result. On busy, it releases the statement and rechecks the journal mode before
+repeating the WAL request. This phase shares one five-second budget between
+SQLite waits and backoff (1 ms to 50 ms), with at most 128 attempts. Other errors
+end the phase immediately. Open verifies WAL for file-backed databases, retains
+memory journaling for the isolated `:memory:` database, restores the normal
+five-second busy timeout, and sets synchronous mode to `FULL` before returning.
+
+If the journal phase exhausts its budget or fails, open returns a safe storage
+error and closes its connection. The committed v1 schema and its records remain
+available for the next explicit open, which can finish journal setup.
 
 Schema v1 contains:
 

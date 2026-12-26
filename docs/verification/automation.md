@@ -296,6 +296,23 @@ This local reproduction is Linux x86_64 evidence only.
 
 `storage::database::tests::concurrent_initialization_serializes_the_first_migration` failed twice on hosted Ubuntu with SQLite `DatabaseBusy`: at `c3ae5ef` (job 115039274573) and in Foundation 40209256768. It passed 25 of 25 local runs. No cause was found. [TP13](../implementation-plan.md) owns it; do not rerun a failure away without recording it.
 
+### TP13 resolution, 2026-12-26
+
+On Linux with the pinned bundled SQLite, the controlled schedule held a second
+connection's writer reservation after migration committed. The first open's
+WAL request returned primary and extended SQLite code 5 (`SQLITE_BUSY`) in
+under 1 ms. The control released the reservation before that statement and
+opened successfully. The hosted logs identified the busy error alone.
+
+The fix checks statement completion and bounds busy handling to the post-commit
+journal phase. Locked tests cover release during the original open, a persistent
+writer followed by an explicit reopen, and four retained connections that see
+the complete schema and share a preference. A separate deterministic test
+checks a SQLite error delivered after the first result row. The verification
+claim for file-backed contention comes from these Rust tests. The native smoke
+uses in-memory storage, and the final hosted Ubuntu Rust run supplies the
+remaining hosted evidence.
+
 ## Amendment: scheduled workflows failed until 2026-12-26
 
 - **Native tests** failed on all nine scheduled runs from 2026-10-26. Ubuntu and both macOS runners passed in the runs inspected before 2026-11-11. Windows failed five editor, chart and terminal cases, because the assertions counted Tauri's own `http://ipc.localhost` requests as foreign resources. By 2026-12-21 the Windows job also failed on a missing `unzip`.
