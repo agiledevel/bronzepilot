@@ -140,6 +140,27 @@ pub struct HelperSupervisor {
     stderr_drain: JoinHandle<()>,
     status: HelperStatus,
     request_counter: u64,
+    #[cfg(test)]
+    observed_executable: std::path::PathBuf,
+}
+
+#[cfg(test)]
+pub(super) static TEST_LIFECYCLE: std::sync::Mutex<
+    Option<(std::path::PathBuf, Vec<&'static str>)>,
+> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn observe_lifecycle(path: &std::path::Path, event: &'static str) {
+    if let Ok(mut observation) = TEST_LIFECYCLE.lock()
+        && let Some((selected, events)) = observation.as_mut()
+        && selected == path
+    {
+        if events.len() < 32 {
+            events.push(event);
+        } else if events.len() == 32 {
+            events.push("overflow");
+        }
+    }
 }
 
 impl HelperSupervisor {
@@ -158,6 +179,8 @@ impl HelperSupervisor {
         expected_build_identity: &str,
         startup_timeout: Duration,
     ) -> Result<Self, SupervisorError> {
+        #[cfg(test)]
+        observe_lifecycle(executable, "start");
         let mut child = Command::new(executable)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -180,6 +203,8 @@ impl HelperSupervisor {
                 capabilities: Vec::new(),
             },
             request_counter: 0,
+            #[cfg(test)]
+            observed_executable: executable.to_owned(),
         };
         let handshake = async {
             let request_id = supervisor.next_request_id()?;
@@ -724,7 +749,13 @@ impl HelperSupervisor {
 
     async fn terminate(&mut self) {
         let _ = self.child.kill().await;
-        let _ = self.child.wait().await;
+        let waited = self.child.wait().await;
+        #[cfg(test)]
+        if waited.is_ok() {
+            observe_lifecycle(&self.observed_executable, "reaped");
+        }
+        #[cfg(not(test))]
+        let _ = waited;
         let _ = (&mut self.stderr_drain).await;
     }
 }
@@ -930,7 +961,7 @@ mod tests {
 
     use super::{
         FrameReader, HelperSupervisor, SupervisorError, TALOS_CANCEL_ACK_DEADLINE,
-        TalosProbeFailure, read_probe_envelope,
+        TalosProbeFailure,
     };
 
     fn build_helper(test_name: &str) -> PathBuf {
@@ -1207,11 +1238,18 @@ mod tests {
 
         // An expired cancellation deadline must fail the stream read instead of
         // pinning the probe gate and the supervised helper forever.
-        let (stalled, _active) = tokio::io::duplex(64);
-        let mut stalled = FrameReader::new(stalled);
+        let (mut supervisor, helper) = scripted_supervisor().await;
+        let mut control = super::ProbeControl::standalone();
         let expired = Instant::now() - Duration::from_millis(5);
-        let error = read_probe_envelope(&mut stalled, Some(expired)).await;
+        let error = control
+            .next(&mut supervisor, Some(expired), None, false)
+            .await;
         assert!(matches!(error, Err(SupervisorError::Timeout)));
+        supervisor
+            .shutdown(Duration::from_secs(5))
+            .await
+            .unwrap_or_else(|e| panic!("shutdown: {e}"));
+        remove_helper(helper);
     }
 
     #[test]

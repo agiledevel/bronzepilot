@@ -29,12 +29,26 @@ func main() {
 		os.Exit(2)
 	}
 	dir := filepath.Dir(exe)
+	if len(os.Args) == 2 && os.Args[1] == "watch-stderr" {
+		child := exec.Command(filepath.Join(dir, "peer"+filepath.Ext(exe)), "hold-stderr")
+		child.Stderr = os.Stderr
+		if child.Start() != nil {
+			os.Exit(2)
+		}
+		_ = os.Stderr.Close()
+		if child.Wait() != nil {
+			os.Exit(2)
+		}
+		if mark(dir, "descendant-exit") != nil {
+			os.Exit(2)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "hold-stderr" {
 		if os.WriteFile(filepath.Join(dir, "descendant-ready"), []byte(fmt.Sprint(os.Getpid())), 0600) != nil {
 			os.Exit(2)
 		}
 		wait(dir, "descendant-release")
-		_ = mark(dir, "descendant-exit")
 		return
 	}
 	marker, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("launch-%d", os.Getpid())), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -118,7 +132,7 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 	var descendant *exec.Cmd
 	defer func() {
 		if descendant != nil {
-			_ = descendant.Process.Kill()
+			_ = os.WriteFile(filepath.Join(dir, "descendant-release"), nil, 0600)
 			_ = descendant.Wait()
 		}
 	}()
@@ -159,8 +173,11 @@ func serve(r *bufio.Reader, w io.Writer, dir string) error {
 				if err != nil {
 					return err
 				}
-				descendant = exec.Command(exe, "hold-stderr")
+				descendant = exec.Command(filepath.Join(dir, "watcher"+filepath.Ext(exe)), "watch-stderr")
 				descendant.Stderr = os.Stderr
+				if err = mark(dir, "watcher-started"); err != nil {
+					return err
+				}
 				if err = descendant.Start(); err != nil {
 					return err
 				}

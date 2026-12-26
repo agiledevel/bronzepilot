@@ -48,6 +48,12 @@ impl Peer {
             "synthetic peer build failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        std::fs::copy(
+            &executable,
+            dir.path()
+                .join(format!("watcher{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .unwrap_or_else(|e| panic!("copy owned descendant watcher: {e}"));
         Self { dir, executable }
     }
     async fn marker(&self, name: &str) {
@@ -149,13 +155,19 @@ async fn wait_process_gone(pid: u32, allow_zombie: bool, bound: Duration) {
 
 impl Drop for Peer {
     fn drop(&mut self) {
-        if self.dir.path().join("descendant-ready").exists() {
+        if self.dir.path().join("watcher-started").exists() {
             let _ = std::fs::write(self.dir.path().join("descendant-release"), b"");
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
             while !self.dir.path().join("descendant-exit").exists()
                 && std::time::Instant::now() < deadline
             {
                 std::thread::yield_now();
+            }
+            if !self.dir.path().join("descendant-exit").exists() {
+                self.dir.disable_cleanup(true);
+                if !std::thread::panicking() {
+                    panic!("descendant exit was not confirmed; fixture directory retained");
+                }
             }
         }
     }
@@ -811,11 +823,17 @@ async fn cancel_deadline_reaps_helper_while_descendant_keeps_stderr_open() {
 #[tokio::test]
 async fn descendant_control_waits_for_real_exit_and_removes_executable() {
     let peer = Peer::build();
-    let mut child = tokio::process::Command::new(&peer.executable)
-        .arg("hold-stderr")
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e}"));
+    std::fs::write(peer.dir.path().join("watcher-started"), b"")
+        .unwrap_or_else(|e| panic!("register owned watcher: {e}"));
+    let mut child = tokio::process::Command::new(
+        peer.dir
+            .path()
+            .join(format!("watcher{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .arg("watch-stderr")
+    .kill_on_drop(true)
+    .spawn()
+    .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e}"));
     peer.marker("descendant-ready").await;
     assert!(
         child
@@ -834,4 +852,24 @@ async fn descendant_control_waits_for_real_exit_and_removes_executable() {
     std::fs::remove_file(&peer.executable)
         .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
     assert!(!peer.executable.exists());
+}
+
+#[test]
+fn unconfirmed_descendant_exit_preserves_executable() {
+    let peer = Peer::build();
+    let directory = peer.dir.path().to_owned();
+    let executable = peer.executable.clone();
+    std::fs::write(directory.join("watcher-started"), b"")
+        .unwrap_or_else(|e| panic!("register synthetic watcher: {e}"));
+    let result = std::panic::catch_unwind(|| drop(peer));
+    assert!(
+        result.is_err(),
+        "missing wait confirmation must fail cleanup"
+    );
+    assert!(
+        executable.exists(),
+        "unconfirmed descendant must retain its executable"
+    );
+    // This case creates no process; removing the deliberately retained fixture is safe.
+    std::fs::remove_dir_all(directory).unwrap_or_else(|e| panic!("remove inert fixture: {e}"));
 }
