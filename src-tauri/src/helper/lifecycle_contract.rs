@@ -5,6 +5,9 @@ use std::{path::Path, process::Command, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 use zeroize::Zeroizing;
 
+#[path = "../../tests/support/watcher_cleanup.rs"]
+mod watcher_cleanup;
+
 struct Fixture(tempfile::TempDir);
 impl Drop for Fixture {
     fn drop(&mut self) {
@@ -22,6 +25,17 @@ impl Drop for Fixture {
             self.0.disable_cleanup(true);
             if !std::thread::panicking() {
                 panic!("descendant exit was not confirmed; fixture directory retained");
+            }
+            return;
+        }
+        self.0.disable_cleanup(true);
+        if let Err(error) = watcher_cleanup::remove_fixture(self.0.path()) {
+            let kind = error.kind();
+            let code = error.raw_os_error();
+            if std::thread::panicking() {
+                eprintln!("fixture cleanup exhausted; retained; OS kind {kind:?}, code {code:?}");
+            } else {
+                panic!("fixture cleanup exhausted; retained; OS kind {kind:?}, code {code:?}");
             }
         }
     }

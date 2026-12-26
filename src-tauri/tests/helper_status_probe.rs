@@ -18,6 +18,9 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
+#[path = "support/watcher_cleanup.rs"]
+mod watcher_cleanup;
+
 const OVERLAP: Duration = Duration::from_secs(3);
 
 struct Peer {
@@ -168,6 +171,17 @@ impl Drop for Peer {
                 if !std::thread::panicking() {
                     panic!("descendant exit was not confirmed; fixture directory retained");
                 }
+                return;
+            }
+        }
+        self.dir.disable_cleanup(true);
+        if let Err(error) = watcher_cleanup::remove_fixture(self.dir.path()) {
+            let kind = error.kind();
+            let code = error.raw_os_error();
+            if std::thread::panicking() {
+                eprintln!("fixture cleanup exhausted; retained; OS kind {kind:?}, code {code:?}");
+            } else {
+                panic!("fixture cleanup exhausted; retained; OS kind {kind:?}, code {code:?}");
             }
         }
     }
@@ -852,6 +866,12 @@ async fn descendant_control_waits_for_real_exit_and_removes_executable() {
     std::fs::remove_file(&peer.executable)
         .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
     assert!(!peer.executable.exists());
+    let directory = peer.dir.path().to_owned();
+    drop(peer);
+    assert!(
+        !directory.exists(),
+        "watcher executable and fixture directory must be removed"
+    );
 }
 
 #[test]
