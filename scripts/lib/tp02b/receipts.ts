@@ -53,7 +53,7 @@ const journalOrder = [
 type Fault = { phase: string; reason: string };
 const journalFault = (reason: string): Fault => ({ phase: "journal", reason });
 
-function hash(bytes: string | Buffer): string {
+function hash(bytes: string | Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
@@ -466,14 +466,70 @@ function podFault(pods: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * Validate an invented integrated trace against independently supplied pins.
- * The bindings argument is a schema scaffold and is not yet validated.
- */
+function durableCommitFault(
+  expected: ScenarioExpectation,
+  trace: Fields,
+  binding: unknown,
+): Fault | undefined {
+  const fail = (phase: string, reason: string): Fault => ({ phase, reason });
+  if (!isRecord(binding)) return fail("publication", "commit-missing");
+  if (
+    !exactFields(binding, [
+      "run",
+      "target",
+      "caFingerprint",
+      "manifestDigest",
+      "receiptHash",
+      "publicationDigest",
+      "journalDigest",
+    ])
+  )
+    return fail("publication", "commit-fields");
+  const { journalDigest, ...committed } = binding;
+  if (committed.run !== expected.run || committed.target !== expected.server)
+    return fail("publication", "commit-identity");
+
+  const journal = trace.journal;
+  if (!(journal instanceof Uint8Array) || journal.byteLength === 0)
+    return fail("evidence", "journal-content");
+  // Hash and parse the same snapshot of the bounded input bytes.
+  const bytes = Buffer.from(journal);
+  if (`sha256:${hash(bytes)}` !== journalDigest) return fail("evidence", "journal-content");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+  } catch {
+    return fail("evidence", "journal-content");
+  }
+  if (!exactFields(parsed, ["records", "committed"])) return fail("evidence", "journal-content");
+  if (!isDeepStrictEqual(parsed.committed, committed))
+    return fail("evidence", "journal-commit-mismatch");
+
+  const receipt = trace.receipt;
+  if (
+    !isRecord(receipt) ||
+    !boundedList(receipt.records, journalOrder.length) ||
+    !isDeepStrictEqual(parsed.records, receipt.records)
+  )
+    return fail("evidence", "journal-records-mismatch");
+  const record = receipt.records.find((entry) => isRecord(entry) && entry.type === "receipt");
+  const ca = isRecord(receipt.export) ? decodedCa(receipt.export.kubernetesCa) : undefined;
+  if (ca === undefined || hash(ca) !== committed.caFingerprint)
+    return fail("receipt", "committed-ca-mismatch");
+  if (`sha256:${hash(JSON.stringify(receipt.manifestAfter))}` !== committed.manifestDigest)
+    return fail("receipt", "committed-manifest-mismatch");
+  if (!isRecord(record) || record.hash !== committed.receiptHash)
+    return fail("receipt", "receipt-hash-mismatch");
+  if (`sha256:${hash(JSON.stringify(trace.publication))}` !== committed.publicationDigest)
+    return fail("publication", "publication-binding");
+  return undefined;
+}
+
+/** Validate an invented trace using separate pins and independently supplied receipts. */
 export function verifyScenario(
   expected: ScenarioExpectation,
   trace: unknown,
-  _bindings: unknown,
+  bindings: unknown,
 ): ScenarioDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.server } as const;
   const fail = (phase: string, reason: string): ScenarioDecision => ({
@@ -488,6 +544,7 @@ export function verifyScenario(
 
   const evidence = evidenceFault(expected, trace);
   if (evidence !== undefined) return fail("evidence", evidence);
+  const inputs: Fields = isRecord(bindings) ? bindings : {};
   const closure = expected.closure;
   if (
     !exactFields(trace.closure, ["expected", "observed"]) ||
@@ -495,16 +552,7 @@ export function verifyScenario(
     closure.run !== expected.run
   )
     return fail("closure", "closure-expectation");
-  // The scenario coordinator can only bind receipts to the independently pinned synthetic run.
-  const closureDecision = verifyClosure(closure, trace.closure.observed, {
-    run: expected.run,
-    target: closure.target,
-    ownerIncarnation: closure.currentOwnerIncarnation,
-    phase: "consume",
-    snapshotId: closure.snapshotId,
-    snapshotRun: closure.snapshotRun,
-    snapshotOwnerIncarnation: closure.snapshotOwnerIncarnation,
-  });
+  const closureDecision = verifyClosure(closure, trace.closure.observed, inputs.closureReceipt);
   if (closureDecision.kind !== "verified")
     return fail(
       "closure",
@@ -521,14 +569,7 @@ export function verifyScenario(
     launch.run !== expected.run
   )
     return fail("firmware", "firmware-expectation");
-  const launchDecision = checkLaunch(launch, trace.launch.observed, {
-    run: expected.run,
-    target: launch.node,
-    ownerIncarnation: launch.currentOwnerIncarnation,
-    handoffRun: launch.handoffRun,
-    handoffOwnerIncarnation: launch.handoffOwnerIncarnation,
-    phase: launch.handoffPhase,
-  });
+  const launchDecision = checkLaunch(launch, trace.launch.observed, inputs.launchReceipt);
   if (launchDecision.kind !== "admit")
     return fail(
       "firmware",
@@ -606,6 +647,8 @@ export function verifyScenario(
   if (publication.indexOf("directory-sync") > publication.indexOf("receipt"))
     return fail("publication", "directory-sync-after-receipt");
   if (!isDeepStrictEqual(publication, finalOrder)) return fail("publication", "publication-order");
+  const commit = durableCommitFault(expected, trace, inputs.durableCommit);
+  if (commit !== undefined) return fail(commit.phase, commit.reason);
   return {
     ...scope,
     kind: "complete",
