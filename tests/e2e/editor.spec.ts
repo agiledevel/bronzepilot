@@ -291,7 +291,7 @@ test("the browser CSP meta blocks inline and unauthorized scripts", async ({ pag
       remote.addEventListener("load", () => {
         Reflect.set(globalThis, "__remoteCspRan", true);
       });
-      remote.src = "https://example.invalid/talos-pilot-csp.js";
+      remote.src = "https://example.invalid/bronzepilot-csp.js";
       document.body.append(remote);
       await new Promise((resolve) => {
         setTimeout(resolve, 150);

@@ -1,8 +1,8 @@
 syntax = "proto3";
 
-package talos_pilot.helper.v1;
+package bronzepilot.helper.v1;
 
-option go_package = "github.com/agiledevel/talos-pilot/helper/internal/protocol/helper/v1;protocolv1";
+option go_package = "github.com/agiledevel/bronzepilot/helper/internal/protocol/helper/v1;protocolv1";
 
 // Envelope is one private helper protocol message. Framing is defined in
 // docs/protocol/helper-v1.md; this message never crosses renderer IPC.

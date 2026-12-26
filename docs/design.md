@@ -1,13 +1,13 @@
-# Talos Pilot — Product and Technical Design
+# Bronzepilot — Product and Technical Design
 
 - Date: 2026-10-08
 - Status: Locked implementation baseline v1, following the owner's instruction to lock the design.
-- Product name: Talos Pilot.
+- Product name: Bronzepilot.
 - Development model: A solo project directed by the owner and developed with LLM assistance. No release deadline.
 
 ## 1. Product direction and agreed decisions
 
-Talos Pilot is a desktop application for operating Talos Linux clusters and managing their Kubernetes workloads in one place. An operator can create a cluster on prepared machines, inspect both infrastructure and workloads, make changes, upgrade, back up, recover, and retire nodes through guided workflows.
+Bronzepilot is a desktop application for operating Talos Linux clusters and managing their Kubernetes workloads in one place. An operator can create a cluster on prepared machines, inspect both infrastructure and workloads, make changes, upgrade, back up, recover, and retire nodes through guided workflows.
 
 | Decision | Selection | Status |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ The stack in section 3, feature scope in section 5, guidelines in section 7, mil
 
 The references inform product behavior and architecture. This document defines a new implementation.
 
-| Reference | Findings | Application to Talos Pilot |
+| Reference | Findings | Application to Bronzepilot |
 | --- | --- | --- |
 | [Talos Dashboard](https://github.com/erelbi/talos-dashboard) | Cluster profiles, machine configuration, reusable patches, bootstrap, node actions, upgrades, and live output. Its backend wraps `talosctl`. | Use these workflows as the Talos feature baseline; connect through APIs in the bundled helper. |
 | [Talos documentation](https://docs.siderolabs.com/talos) | API-managed operating system, version-specific configuration, resources, maintenance access, and recovery procedures. | Use upstream clients, generators, validation, and lifecycle behavior as the authority. |
@@ -422,6 +422,6 @@ Milestone 1 resolves exact compatible toolchain/library pins, cross-platform sec
 
 Routine implementation decisions, dependency patch updates, fixes, and verification proceed under this baseline. A material change to stack, architecture, release scope, security boundaries, or platform targets requires an owner-directed decision, with rationale and consequences recorded here or in a linked architecture decision record. Prepare concrete evidence and a proposed resolution when feasibility requires such a change; do not silently substitute technologies or shrink v1.
 
-All contributors must follow [AGENTS.md](../AGENTS.md), the [quality standards](quality.md), and the relevant [Rust](../.agents/skills/talos-pilot-rust/SKILL.md), [Svelte](../.agents/skills/talos-pilot-svelte/SKILL.md), [Tauri](../.agents/skills/talos-pilot-tauri/SKILL.md), and [TypeScript](../.agents/skills/talos-pilot-typescript/SKILL.md) skills.
+All contributors must follow [AGENTS.md](../AGENTS.md), the [quality standards](quality.md), and the relevant [Rust](../.agents/skills/bronzepilot-rust/SKILL.md), [Svelte](../.agents/skills/bronzepilot-svelte/SKILL.md), [Tauri](../.agents/skills/bronzepilot-tauri/SKILL.md), and [TypeScript](../.agents/skills/bronzepilot-typescript/SKILL.md) skills.
 
 This document is the locked design, not an implementation acceptance record. Foundation code, hosted builds, Linux native runs, and disposable-cluster evidence now exist; milestone 1 remains incomplete. See the [implementation plan](implementation-plan.md) and [milestone checkpoint table](verification/milestone-1.md#checkpoint-status-and-acceptance-criteria) for executed, failed, deferred, and unexecuted rows. No complete v1, installed-package matrix, or measured performance qualification is claimed.

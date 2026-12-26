@@ -9,7 +9,7 @@ mod validate;
 pub mod generated {
     //! Protobuf message types generated from `proto/helper/v1/envelope.proto`.
 
-    include!(concat!(env!("OUT_DIR"), "/talos_pilot.helper.v1.rs"));
+    include!(concat!(env!("OUT_DIR"), "/bronzepilot.helper.v1.rs"));
 }
 
 pub use frame::{FrameError, MAX_FRAME_BYTES, read_frame, write_frame};

@@ -28,7 +28,7 @@ Compare token use only over similar tasks and with provider figures. Report inpu
 
 ## Delegated approvals
 
-The owner confirmed these for Talos Pilot on 2026-12-26. Decide them without asking, record what was decided and why on the issue, and list every use in the pull request. The junction reviewer checks the list.
+The owner confirmed these for Bronzepilot on 2026-12-26. Decide them without asking, record what was decided and why on the issue, and list every use in the pull request. The junction reviewer checks the list.
 
 | Situation | You may | Limit |
 | --- | --- | --- |

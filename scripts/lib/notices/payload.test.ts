@@ -44,7 +44,7 @@ const rendered = renderNotices(collected);
 const temporaryRoots: string[] = [];
 
 function payload(files: Readonly<Record<string, string | undefined>>): string {
-  const root = mkdtempSync(join(tmpdir(), "talos-pilot-notices-payload-"));
+  const root = mkdtempSync(join(tmpdir(), "bronzepilot-notices-payload-"));
   temporaryRoots.push(root);
   mkdirSync(root, { recursive: true });
   for (const [name, body] of Object.entries(files)) {

@@ -55,7 +55,7 @@ async function startSyntheticApiserver(): Promise<{
   directory: string;
   child: ChildProcess;
 } | null> {
-  const directory = mkdtempSync(join(tmpdir(), "talos-pilot-native-kubernetes-"));
+  const directory = mkdtempSync(join(tmpdir(), "bronzepilot-native-kubernetes-"));
   const child = spawn(syntheticServer, ["--dir", directory], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -152,7 +152,7 @@ async function runSuite(): Promise<number> {
   const [command, ...args] = useVirtualDisplay ? ["xvfb-run", "-a", ...suite] : suite;
   const status = run(command ?? packageManager, args, {
     ...process.env,
-    TALOS_PILOT_NATIVE_TEST_KUBERNETES_DIR: synthetic.directory,
+    BRONZEPILOT_NATIVE_TEST_KUBERNETES_DIR: synthetic.directory,
   });
   const endpointStopped = await stopSyntheticApiserver(synthetic);
   if (!endpointStopped) {

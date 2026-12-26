@@ -1,6 +1,6 @@
 ---
 name: issue-runner
-description: Use when assigned to implement a Talos Pilot issue. Covers setup, locked contracts, checks, pull request, fixes and cleanup.
+description: Use when assigned to implement a Bronzepilot issue. Covers setup, locked contracts, checks, pull request, fixes and cleanup.
 ---
 
 # Run one assignment
@@ -10,8 +10,8 @@ Read [AGENTS.md](../../../AGENTS.md). You implement the assigned outcome, run yo
 ## 1. Start
 
 1. Read the issue with `gh issue view N --comments` and its plan. Stop for a closed assignment, a missing plan, an open decision or an unmet dependency; check the actual merge.
-2. Fetch `origin/main`. Create `../talos-pilot-worktrees/N-slug` with branch `feat/N-slug`, `fix/N-slug` or `docs/N-slug`. Use the existing branch for resumed work. Stop for a conflicting worktree.
-3. Run `node scripts/dev-toolchain.ts` and `pnpm install --frozen-lockfile` in the worktree. The install also restores the Git hooks. Save output in `~/.cache/talos-pilot-scratch/N/`.
+2. Fetch `origin/main`. Create `../bronzepilot-worktrees/N-slug` with branch `feat/N-slug`, `fix/N-slug` or `docs/N-slug`. Use the existing branch for resumed work. Stop for a conflicting worktree.
+3. Run `node scripts/dev-toolchain.ts` and `pnpm install --frozen-lockfile` in the worktree. The install also restores the Git hooks. Save output in `~/.cache/bronzepilot-scratch/N/`.
 4. Read the skills for the affected files and [quality-gates](../quality-gates/SKILL.md).
 
 ## 2. Contract

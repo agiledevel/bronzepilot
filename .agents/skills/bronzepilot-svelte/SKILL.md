@@ -1,9 +1,9 @@
 ---
-name: talos-pilot-svelte
-description: "Build and review Talos Pilot Svelte 5 components, rune state modules, Skeleton and Bits UI components, Tailwind styling, guided operations, accessibility, and renderer tests. Use for frontend behavior and layout; pair with svelte for framework syntax, talos-pilot-typescript for TypeScript, and talos-pilot-tauri when changing native IPC."
+name: bronzepilot-svelte
+description: "Build and review Bronzepilot Svelte 5 components, rune state modules, Skeleton and Bits UI components, Tailwind styling, guided operations, accessibility, and renderer tests. Use for frontend behavior and layout; pair with svelte for framework syntax, bronzepilot-typescript for TypeScript, and bronzepilot-tauri when changing native IPC."
 ---
 
-# Talos Pilot Svelte
+# Bronzepilot Svelte
 
 ## Establish the interaction
 

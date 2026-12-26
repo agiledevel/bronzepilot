@@ -120,4 +120,4 @@ jobs:
           cd release-assets
           sha256sum --check SHA256SUMS.txt
           cd ..
-          gh release create "$RELEASE_TAG" release-assets/* --verify-tag --target "$RELEASE_SHA" --draft --prerelease --title "Talos Pilot $RELEASE_TAG — foundation preview" --notes-file release-assets/CHANGELOG.md
+          gh release create "$RELEASE_TAG" release-assets/* --verify-tag --target "$RELEASE_SHA" --draft --prerelease --title "Bronzepilot $RELEASE_TAG — foundation preview" --notes-file release-assets/CHANGELOG.md

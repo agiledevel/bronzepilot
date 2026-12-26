@@ -1,11 +1,11 @@
 [package]
-name = "talos-pilot"
+name = "bronzepilot"
 version = "0.1.0"
 description = "Talos and Kubernetes desktop management"
 edition = "2024"
 rust-version = "1.100"
 publish = false
-default-run = "talos-pilot"
+default-run = "bronzepilot"
 
 [features]
 default = []

@@ -32,7 +32,7 @@ import { acquireRunQueue } from "./lib/run-queue.ts";
  */
 
 const root = resolve(import.meta.dirname, "..");
-const scratch = process.env.TALOS_PILOT_SCRATCH ?? join(homedir(), ".cache", "talos-pilot-scratch");
+const scratch = process.env.BRONZEPILOT_SCRATCH ?? join(homedir(), ".cache", "bronzepilot-scratch");
 const runs = join(scratch, "verify");
 const isWindows = process.platform === "win32";
 const STEP_TIMEOUT_MS = 45 * 60_000;

@@ -69,7 +69,7 @@ jobs:
       RELEASE_SERVER_URL: ${{ github.server_url }}
       # The helper and the Rust binary embed this exact commit, not the
       # controller's GITHUB_SHA, which can differ for a dispatched run.
-      TALOS_PILOT_BUILD_ID: ${{ inputs.revision }}
+      BRONZEPILOT_BUILD_ID: ${{ inputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,7 +137,7 @@ jobs:
             tar -xf data.tar.*
           )
           node scripts/check-payload.ts --platform linux-deb --root "$work/deb"
-          pnpm notices:check-packaged -- "$work/deb/usr/lib/Talos Pilot/legal"
+          pnpm notices:check-packaged -- "$work/deb/usr/lib/Bronzepilot/legal"
 
           packages=("$bundle"/rpm/*.rpm)
           test "${#packages[@]}" -eq 1
@@ -185,7 +185,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/check-payload.ts --platform macos-app \
-            --root "src-tauri/target/${{ matrix.target }}/release/bundle/macos/Talos Pilot.app"
+            --root "src-tauri/target/${{ matrix.target }}/release/bundle/macos/Bronzepilot.app"
       # The Windows NSIS payload needs an installer extraction that this build
       # step does not perform, so the ordinary release output stands in for the
       # exclusion check there; F9-08 inspects the actual installers.

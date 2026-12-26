@@ -1,0 +1,6 @@
+interface:
+  display_name: "Bronzepilot Tauri"
+  short_description: "Develop secure Tauri IPC and desktop integration"
+  default_prompt: "Use $bronzepilot-tauri to implement and verify the requested Bronzepilot change."
+policy:
+  allow_implicit_invocation: true

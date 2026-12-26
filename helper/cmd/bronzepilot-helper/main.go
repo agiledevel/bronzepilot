@@ -1,4 +1,4 @@
-// Command talos-pilot-helper serves the private Rust-to-Go protocol over stdio.
+// Command bronzepilot-helper serves the private Rust-to-Go protocol over stdio.
 package main
 
 import (
@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/agiledevel/talos-pilot/helper/internal/protocol"
-	protocolv1 "github.com/agiledevel/talos-pilot/helper/internal/protocol/helper/v1"
-	"github.com/agiledevel/talos-pilot/helper/internal/talosprobe"
+	"github.com/agiledevel/bronzepilot/helper/internal/protocol"
+	protocolv1 "github.com/agiledevel/bronzepilot/helper/internal/protocol/helper/v1"
+	"github.com/agiledevel/bronzepilot/helper/internal/talosprobe"
 	"google.golang.org/protobuf/proto"
 )
 

@@ -290,7 +290,7 @@ function isNativeIpcUrl(resource: string, base: string): boolean {
  * Script URL that {@link expectCspDenial} injects. The packaged CSP must deny
  * it, and its reserved `.invalid` host never resolves.
  */
-const CSP_PROBE_URL = "https://example.invalid/talos-pilot-csp.js";
+const CSP_PROBE_URL = "https://example.invalid/bronzepilot-csp.js";
 
 /**
  * Tells the two requests that are not assets apart from everything else a

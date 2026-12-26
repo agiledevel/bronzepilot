@@ -350,7 +350,7 @@ fn synthetic_authority() -> io::Result<SyntheticAuthority> {
     authority_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     authority_params
         .distinguished_name
-        .push(DnType::CommonName, "talos-pilot synthetic test CA");
+        .push(DnType::CommonName, "bronzepilot synthetic test CA");
     let authority_key = KeyPair::generate().map_err(invalid_input)?;
     let authority_certificate = authority_params
         .self_signed(&authority_key)

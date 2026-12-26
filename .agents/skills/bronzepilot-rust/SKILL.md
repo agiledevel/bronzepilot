@@ -1,9 +1,9 @@
 ---
-name: talos-pilot-rust
-description: "Develop and review Rust services in Talos Pilot. Use for backend domain logic, Kubernetes adapters, Tokio concurrency, persistence, credentials, helper supervision, and Rust tests. Pair with talos-pilot-tauri for desktop IPC or packaging; Go helper implementation is outside this skill."
+name: bronzepilot-rust
+description: "Develop and review Rust services in Bronzepilot. Use for backend domain logic, Kubernetes adapters, Tokio concurrency, persistence, credentials, helper supervision, and Rust tests. Pair with bronzepilot-tauri for desktop IPC or packaging; Go helper implementation is outside this skill."
 ---
 
-# Talos Pilot Rust
+# Bronzepilot Rust
 
 ## Establish the contract
 

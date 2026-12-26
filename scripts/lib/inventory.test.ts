@@ -107,7 +107,7 @@ describe("dependency inventory generation", () => {
   it("drops the main Go module and sorts the rest by path", () => {
     const parsed = parseGoModules(
       [
-        { Path: "github.com/talos-pilot/helper", Main: true, Dir: "/repo/helper" },
+        { Path: "github.com/bronzepilot/helper", Main: true, Dir: "/repo/helper" },
         { Path: "z.org/z", Version: "v1.2.3", Dir: "/cache/z", Indirect: true },
         { Path: "a.org/a", Version: "v0.1.0", Dir: "/cache/a" },
       ],

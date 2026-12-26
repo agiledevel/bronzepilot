@@ -10,7 +10,7 @@ describe("desktop scope path classification", () => {
       "docs/verification/automation.md",
       "README.md",
       "CHANGELOG.md",
-      ".agents/skills/talos-pilot-rust/SKILL.md",
+      ".agents/skills/bronzepilot-rust/SKILL.md",
       ".agents/skills/svelte/agents/openai.yaml",
     ]) {
       expect([path, isDocumentationPath(path)]).toEqual([path, true]);

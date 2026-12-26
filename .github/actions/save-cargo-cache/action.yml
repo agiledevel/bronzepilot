@@ -12,8 +12,8 @@ runs:
     - name: Drop first-party artifacts
       shell: bash
       run: |
-        cargo clean --manifest-path src-tauri/Cargo.toml --locked --package talos-pilot
-        cargo clean --manifest-path src-tauri/Cargo.toml --locked --package talos-pilot --release
+        cargo clean --manifest-path src-tauri/Cargo.toml --locked --package bronzepilot
+        cargo clean --manifest-path src-tauri/Cargo.toml --locked --package bronzepilot --release
         rm -rf src-tauri/target/doc
     - name: Save compiled dependencies
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

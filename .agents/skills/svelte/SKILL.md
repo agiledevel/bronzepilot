@@ -1,11 +1,11 @@
 ---
 name: svelte
-description: "Write and review Svelte 5 components (.svelte) and rune modules (.svelte.ts): runes, template syntax, snippets, bindings, attachments, styling, context, async, TypeScript, and testing. Extracted from the official Svelte documentation. Use for any Svelte source; pair with talos-pilot-svelte for this project's conventions."
+description: "Write and review Svelte 5 components (.svelte) and rune modules (.svelte.ts): runes, template syntax, snippets, bindings, attachments, styling, context, async, TypeScript, and testing. Extracted from the official Svelte documentation. Use for any Svelte source; pair with bronzepilot-svelte for this project's conventions."
 ---
 
 # Svelte 5
 
-Framework reference distilled from the official documentation at [svelte.dev/llms.txt](https://svelte.dev/llms.txt) (Svelte package docs, read at Svelte 5.57). It describes the framework only. Project conventions, the component libraries, and the quality gates are in [talos-pilot-svelte](../talos-pilot-svelte/SKILL.md), which takes precedence where the two differ.
+Framework reference distilled from the official documentation at [svelte.dev/llms.txt](https://svelte.dev/llms.txt) (Svelte package docs, read at Svelte 5.57). It describes the framework only. Project conventions, the component libraries, and the quality gates are in [bronzepilot-svelte](../bronzepilot-svelte/SKILL.md), which takes precedence where the two differ.
 
 Write runes-mode Svelte 5. Do not write Svelte 4 syntax; [legacy.md](references/legacy.md) maps every old construct to its replacement.
 

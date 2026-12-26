@@ -1,6 +1,6 @@
 # Independent review
 
-Only the assigned formal reviewer posts the verdict. Use `~/.cache/talos-pilot-scratch/review-N/` and stop what you start.
+Only the assigned formal reviewer posts the verdict. Use `~/.cache/bronzepilot-scratch/review-N/` and stop what you start.
 
 ## Intermittent feedback
 

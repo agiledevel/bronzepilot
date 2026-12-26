@@ -1,9 +1,9 @@
 ---
-name: talos-pilot-typescript
-description: "Develop and review strict TypeScript in Talos Pilot, including application models, runtime validation, IPC adapters, generated DTO integration, asynchronous state, and Oxc tooling. Use for TypeScript in `.ts`, `.svelte.ts`, and Svelte `<script lang=\"ts\">` blocks; pair with the Svelte skill for UI and the Tauri skill for native contracts."
+name: bronzepilot-typescript
+description: "Develop and review strict TypeScript in Bronzepilot, including application models, runtime validation, IPC adapters, generated DTO integration, asynchronous state, and Oxc tooling. Use for TypeScript in `.ts`, `.svelte.ts`, and Svelte `<script lang=\"ts\">` blocks; pair with the Svelte skill for UI and the Tauri skill for native contracts."
 ---
 
-# Talos Pilot Typescript
+# Bronzepilot Typescript
 
 ## Locate the contract
 

@@ -88,7 +88,7 @@ These stay inside the planned scope. The planner of each packet adds them to its
 
 ## 7. Name
 
-[Handfish/talos-pilot](https://github.com/Handfish/talos-pilot) is an MIT-licensed terminal tool for monitoring Talos nodes. It has 250 stars and dates from January 2026, nine months before this repository. Both projects serve the same users and use the same name, so searches, issue reports and Linux packages would be confused. A new name costs least before the first release. It should not contain "Talos", which the Medea fork [lists as a Sidero Labs trademark](https://rfd.medea.systems/rfd/5).
+[Handfish/talos-pilot](https://github.com/Handfish/talos-pilot) is an MIT-licensed terminal tool for monitoring Talos nodes. It has 250 stars and dates from January 2026, nine months before this repository. Both projects serve the same users and use the same name, so searches, issue reports and Linux packages would be confused. The owner chose [Bronzepilot](decisions/0025-rename-to-bronzepilot.md). A new name costs least before the first release. It should not contain "Talos", which the Medea fork [lists as a Sidero Labs trademark](https://rfd.medea.systems/rfd/5).
 
 ## 8. Changes around Talos
 

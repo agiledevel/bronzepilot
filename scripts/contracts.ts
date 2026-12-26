@@ -80,7 +80,7 @@ function oxfmtEntry(): string {
 }
 
 function main(): void {
-  const tempRoot = mkdtempSync(join(tmpdir(), "talos-pilot-contracts-"));
+  const tempRoot = mkdtempSync(join(tmpdir(), "bronzepilot-contracts-"));
   try {
     verifyVersion("protoc", ["--version"], protoVersion, root);
     const actualGoVersion = run("go", ["version"], helperDir);

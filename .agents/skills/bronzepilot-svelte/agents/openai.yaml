@@ -1,0 +1,6 @@
+interface:
+  display_name: "Bronzepilot Svelte"
+  short_description: "Build accessible Svelte workflows with Skeleton and Bits UI"
+  default_prompt: "Use $bronzepilot-svelte to implement and verify the requested Bronzepilot change."
+policy:
+  allow_implicit_invocation: true

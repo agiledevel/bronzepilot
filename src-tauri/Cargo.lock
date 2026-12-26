@@ -497,6 +497,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "bronzepilot"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "chacha20poly1305",
+ "futures-util",
+ "getrandom 0.4.4",
+ "http",
+ "http-body",
+ "k8s-openapi",
+ "keyring",
+ "kube",
+ "pem",
+ "prost",
+ "prost-build",
+ "rcgen",
+ "rusqlite",
+ "secrecy",
+ "serde",
+ "serde-saphyr 3.1.0",
+ "serde_json",
+ "sha2 0.11.3",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-wdio",
+ "tauri-plugin-wdio-webdriver",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-rustls",
+ "tower",
+ "ts-rs",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "brotli"
 version = "9.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4648,45 +4687,6 @@ dependencies = [
  "pkg-config",
  "toml",
  "version-compare",
-]
-
-[[package]]
-name = "talos-pilot"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "bytes",
- "chacha20poly1305",
- "futures-util",
- "getrandom 0.4.4",
- "http",
- "http-body",
- "k8s-openapi",
- "keyring",
- "kube",
- "pem",
- "prost",
- "prost-build",
- "rcgen",
- "rusqlite",
- "secrecy",
- "serde",
- "serde-saphyr 3.1.0",
- "serde_json",
- "sha2 0.11.3",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-wdio",
- "tauri-plugin-wdio-webdriver",
- "tempfile",
- "thiserror 2.0.24",
- "tokio",
- "tokio-rustls",
- "tower",
- "ts-rs",
- "url",
- "zeroize",
 ]
 
 [[package]]

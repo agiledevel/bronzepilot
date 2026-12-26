@@ -11,7 +11,7 @@ use super::database::{MAX_IDENTIFIER_BYTES, MAX_SECRET_BYTES};
 const ENVELOPE_VERSION: u8 = 1;
 const NONCE_BYTES: usize = 24;
 const AUTH_TAG_BYTES: usize = 16;
-const AAD_DOMAIN: &[u8] = b"talos-pilot/sqlite-value/v1\0";
+const AAD_DOMAIN: &[u8] = b"bronzepilot/sqlite-value/v1\0";
 
 /// A non-copyable master key whose underlying bytes are zeroized when dropped.
 ///

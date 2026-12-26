@@ -20,12 +20,12 @@ const target = "x86_64-pc-windows-msvc";
 const revision = "0123456789abcdef0123456789abcdef01234567";
 const version = "0.1.0";
 const workflowIdentity = {
-  RELEASE_SOURCE_REPOSITORY: "agiledevel/talos-pilot",
+  RELEASE_SOURCE_REPOSITORY: "agiledevel/bronzepilot",
   RELEASE_SOURCE_REF: "refs/heads/qualification",
   RELEASE_SOURCE_EVENT: "workflow_dispatch",
   RELEASE_WORKFLOW_NAME: "Package qualification",
   RELEASE_WORKFLOW_PATH:
-    "agiledevel/talos-pilot/.github/workflows/qualification.yml@refs/heads/main",
+    "agiledevel/bronzepilot/.github/workflows/qualification.yml@refs/heads/main",
   RELEASE_WORKFLOW_RUN_ID: "123456789",
   RELEASE_WORKFLOW_RUN_ATTEMPT: "1",
   RELEASE_SERVER_URL: "https://github.com",
@@ -33,7 +33,7 @@ const workflowIdentity = {
 let fixture: string;
 
 beforeEach(() => {
-  fixture = mkdtempSync(join(tmpdir(), "talos-pilot-release-assets-"));
+  fixture = mkdtempSync(join(tmpdir(), "bronzepilot-release-assets-"));
   writeFileSync(join(fixture, "package.json"), JSON.stringify({ version }));
   mkdirSync(join(fixture, "src-tauri"), { recursive: true });
   writeFileSync(join(fixture, "src-tauri", "tauri.conf.json"), JSON.stringify({ version }));
@@ -41,10 +41,10 @@ beforeEach(() => {
   writeFileSync(join(fixture, ".github", "tauri.release.conf.json"), "{}");
   const release = join(fixture, "src-tauri", "target", target, "release");
   mkdirSync(release, { recursive: true });
-  writeFileSync(join(release, "talos-pilot.exe"), "synthetic application");
+  writeFileSync(join(release, "bronzepilot.exe"), "synthetic application");
   mkdirSync(join(fixture, "src-tauri", "binaries"), { recursive: true });
   writeFileSync(
-    join(fixture, "src-tauri", "binaries", "talos-pilot-helper.exe"),
+    join(fixture, "src-tauri", "binaries", "bronzepilot-helper.exe"),
     "synthetic helper",
   );
 });
@@ -198,11 +198,11 @@ describe("release asset collection", () => {
     const linux = "x86_64-unknown-linux-gnu";
     const release = join(fixture, "src-tauri", "target", linux, "release");
     mkdirSync(release, { recursive: true });
-    writeFileSync(join(release, "talos-pilot"), "application");
-    writeFileSync(join(fixture, "src-tauri", "binaries", "talos-pilot-helper"), "helper");
+    writeFileSync(join(release, "bronzepilot"), "application");
+    writeFileSync(join(fixture, "src-tauri", "binaries", "bronzepilot-helper"), "helper");
     const deb = join(release, "bundle", "deb");
     mkdirSync(deb, { recursive: true });
-    writeFileSync(join(deb, "Talos Pilot_0.1.0_amd64.deb"), "deb bytes");
+    writeFileSync(join(deb, "Bronzepilot_0.1.0_amd64.deb"), "deb bytes");
     expect(() => collect({ RELEASE_TARGET: linux })).toThrow("No .rpm bundle directory");
     expect(existsSync(join(fixture, "release-assets"))).toBe(false);
   });
@@ -216,7 +216,7 @@ describe("release asset collection", () => {
     writePackageFile("README.txt", "no installer");
     const nested = join(fixture, "src-tauri", "target", target, "release", "bundle", "nsis", "app");
     mkdirSync(nested);
-    writeFileSync(join(nested, "talos-pilot.exe"), "application, not installer");
+    writeFileSync(join(nested, "bronzepilot.exe"), "application, not installer");
     expect(() => collect()).toThrow("Expected exactly one .exe installer");
   });
 
@@ -281,7 +281,7 @@ describe("release asset collection", () => {
           schemaVersion: 1,
           mode: "qualification",
           source: {
-            repository: "agiledevel/talos-pilot",
+            repository: "agiledevel/bronzepilot",
             revision,
             version,
             ref: "refs/heads/main",
@@ -289,7 +289,7 @@ describe("release asset collection", () => {
           },
           workflow: {
             name: "Package qualification",
-            path: "agiledevel/talos-pilot/.github/workflows/qualification.yml@refs/heads/main",
+            path: "agiledevel/bronzepilot/.github/workflows/qualification.yml@refs/heads/main",
             runId: "1",
             runAttempt: "1",
             serverUrl: "https://github.com",
@@ -338,9 +338,9 @@ describe("release asset collection", () => {
 
   describe("downloaded artifact format enforcement", () => {
     const complete = [
-      [`${linuxTarget}-Talos Pilot_0.1.0_amd64.deb`, "deb bytes"],
-      [`${linuxTarget}-Talos Pilot-0.1.0-1.x86_64.rpm`, "rpm bytes"],
-      [`${linuxTarget}-Talos Pilot_0.1.0_amd64.AppImage`, "appimage bytes"],
+      [`${linuxTarget}-Bronzepilot_0.1.0_amd64.deb`, "deb bytes"],
+      [`${linuxTarget}-Bronzepilot-0.1.0-1.x86_64.rpm`, "rpm bytes"],
+      [`${linuxTarget}-Bronzepilot_0.1.0_amd64.AppImage`, "appimage bytes"],
     ] as const;
 
     it("accepts a complete Linux set and rejects an incomplete one", () => {
@@ -370,7 +370,7 @@ describe("release asset collection", () => {
       );
       const foreign = artifactDirectory("foreign", linuxTarget, [
         ...complete,
-        [`${windowsTarget}-Talos Pilot_0.1.0_x64-setup.exe`, "windows bytes"],
+        [`${windowsTarget}-Bronzepilot_0.1.0_x64-setup.exe`, "windows bytes"],
       ]);
       expect(() => verifyDirectory(foreign, linuxTarget)).toThrow("for another target");
     });
@@ -385,7 +385,7 @@ describe("release asset collection", () => {
       "release",
       "bundle",
       "appimage",
-      "Talos Pilot.AppDir",
+      "Bronzepilot.AppDir",
       "usr",
       "lib",
       "webkit2gtk-4.1",

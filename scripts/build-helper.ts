@@ -28,7 +28,7 @@ if (platform === undefined) {
 }
 
 const buildIdentity =
-  process.env.TALOS_PILOT_BUILD_ID ??
+  process.env.BRONZEPILOT_BUILD_ID ??
   process.env.GITHUB_SHA ??
   execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
     cwd: root,
@@ -42,7 +42,7 @@ if (currentBuildIdentity !== buildIdentity) {
   writeFileSync(identityPath, `${buildIdentity}\n`, "utf8");
 }
 const outputDirectory = resolve(root, "src-tauri/binaries");
-const executable = platform.goos === "windows" ? "talos-pilot-helper.exe" : "talos-pilot-helper";
+const executable = platform.goos === "windows" ? "bronzepilot-helper.exe" : "bronzepilot-helper";
 const output = resolve(outputDirectory, executable);
 
 // A parallel Cargo build may copy this resource directory at any moment, so the
@@ -60,7 +60,7 @@ execFileSync(
     `-X main.buildIdentity=${buildIdentity}`,
     "-o",
     staged,
-    "./cmd/talos-pilot-helper",
+    "./cmd/bronzepilot-helper",
   ],
   {
     cwd: resolve(root, "helper"),

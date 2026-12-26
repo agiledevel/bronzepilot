@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agiledevel/talos-pilot/helper/internal/protocol"
-	protocolv1 "github.com/agiledevel/talos-pilot/helper/internal/protocol/helper/v1"
-	"github.com/agiledevel/talos-pilot/helper/internal/talosprobe"
+	"github.com/agiledevel/bronzepilot/helper/internal/protocol"
+	protocolv1 "github.com/agiledevel/bronzepilot/helper/internal/protocol/helper/v1"
+	"github.com/agiledevel/bronzepilot/helper/internal/talosprobe"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"

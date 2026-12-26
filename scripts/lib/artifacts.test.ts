@@ -18,7 +18,7 @@ function document(): Record<string, unknown> {
     schemaVersion: 1,
     mode: "qualification",
     source: {
-      repository: "agiledevel/talos-pilot",
+      repository: "agiledevel/bronzepilot",
       revision,
       version: "0.1.0",
       ref: "refs/heads/main",
@@ -26,7 +26,7 @@ function document(): Record<string, unknown> {
     },
     workflow: {
       name: "Package qualification",
-      path: "agiledevel/talos-pilot/.github/workflows/qualification.yml@refs/heads/main",
+      path: "agiledevel/bronzepilot/.github/workflows/qualification.yml@refs/heads/main",
       runId: "1",
       runAttempt: "1",
       serverUrl: "https://github.com",
@@ -42,7 +42,7 @@ function document(): Record<string, unknown> {
     },
     installers: [
       {
-        file: "x86_64-unknown-linux-gnu-Talos Pilot_0.1.0_amd64.deb",
+        file: "x86_64-unknown-linux-gnu-Bronzepilot_0.1.0_amd64.deb",
         sha256: digest("e"),
         bytes: 42,
       },
@@ -149,7 +149,7 @@ describe("checksum files", () => {
     const provenance: ArtifactProvenance = parseProvenance(document());
     const text = renderChecksums(provenance.installers);
     expect(parseChecksums(text, "sums")).toEqual([
-      { file: "x86_64-unknown-linux-gnu-Talos Pilot_0.1.0_amd64.deb", sha256: digest("e") },
+      { file: "x86_64-unknown-linux-gnu-Bronzepilot_0.1.0_amd64.deb", sha256: digest("e") },
     ]);
   });
 
@@ -174,19 +174,19 @@ describe("required installer formats", () => {
   it("accepts one installer per declared Linux format", () => {
     expect(() =>
       requireInstallerFormats("x86_64-unknown-linux-gnu", [
-        installer("x86_64-unknown-linux-gnu-Talos Pilot_0.1.0_amd64.deb"),
-        installer("x86_64-unknown-linux-gnu-Talos Pilot-0.1.0-1.x86_64.rpm"),
-        installer("x86_64-unknown-linux-gnu-Talos Pilot_0.1.0_amd64.AppImage"),
+        installer("x86_64-unknown-linux-gnu-Bronzepilot_0.1.0_amd64.deb"),
+        installer("x86_64-unknown-linux-gnu-Bronzepilot-0.1.0-1.x86_64.rpm"),
+        installer("x86_64-unknown-linux-gnu-Bronzepilot_0.1.0_amd64.AppImage"),
       ]),
     ).not.toThrow();
     expect(() =>
       requireInstallerFormats("aarch64-apple-darwin", [
-        installer("aarch64-apple-darwin-Talos Pilot_0.1.0_aarch64.dmg"),
+        installer("aarch64-apple-darwin-Bronzepilot_0.1.0_aarch64.dmg"),
       ]),
     ).not.toThrow();
     expect(() =>
       requireInstallerFormats("x86_64-pc-windows-msvc", [
-        installer("x86_64-pc-windows-msvc-Talos Pilot_0.1.0_x64-setup.exe"),
+        installer("x86_64-pc-windows-msvc-Bronzepilot_0.1.0_x64-setup.exe"),
       ]),
     ).not.toThrow();
   });
@@ -194,7 +194,7 @@ describe("required installer formats", () => {
   it("rejects an incomplete or duplicated format set", () => {
     expect(() =>
       requireInstallerFormats("x86_64-unknown-linux-gnu", [
-        installer("x86_64-unknown-linux-gnu-Talos Pilot_0.1.0_amd64.deb"),
+        installer("x86_64-unknown-linux-gnu-Bronzepilot_0.1.0_amd64.deb"),
       ]),
     ).toThrow("exactly one .rpm installer; found 0");
     expect(() =>
@@ -211,7 +211,7 @@ describe("required installer formats", () => {
   it("rejects names for another target or an undeclared format", () => {
     expect(() =>
       requireInstallerFormats("x86_64-unknown-linux-gnu", [
-        installer("x86_64-pc-windows-msvc-Talos Pilot_0.1.0_x64-setup.exe"),
+        installer("x86_64-pc-windows-msvc-Bronzepilot_0.1.0_x64-setup.exe"),
       ]),
     ).toThrow("lists x86_64-pc-windows-msvc-");
     expect(() =>

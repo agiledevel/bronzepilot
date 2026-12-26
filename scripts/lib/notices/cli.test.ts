@@ -55,7 +55,7 @@ function read(path: string): string {
  * here can only come from the collector or CLI.
  */
 function createFixture(): { graph: SyntheticGraph; root: string } {
-  const root = mkdtempSync(join(tmpdir(), "talos-pilot-notices-cli-"));
+  const root = mkdtempSync(join(tmpdir(), "bronzepilot-notices-cli-"));
   temporaryRoots.push(root);
   const graph: SyntheticGraph = {
     failGoList: false,
@@ -107,7 +107,7 @@ function createFixture(): { graph: SyntheticGraph; root: string } {
 }
 
 function cargoMetadata(root: string): string {
-  const workspace = `path+file://${root}/src-tauri#talos-pilot@0.1.0`;
+  const workspace = `path+file://${root}/src-tauri#bronzepilot@0.1.0`;
   const dep = "registry+https://github.com/rust-lang/crates.io-index#dep-a@1.0.0";
   return JSON.stringify({
     packages: [
@@ -116,7 +116,7 @@ function cargoMetadata(root: string): string {
         license: null,
         license_file: null,
         manifest_path: join(root, "src-tauri", "Cargo.toml"),
-        name: "talos-pilot",
+        name: "bronzepilot",
         repository: null,
         source: null,
         version: "0.1.0",
@@ -150,7 +150,7 @@ function cargoMetadata(root: string): string {
 
 function goModuleList(root: string, graph: SyntheticGraph): string {
   const modules = [
-    { Main: true, Path: "example.invalid/talos-pilot/helper" },
+    { Main: true, Path: "example.invalid/bronzepilot/helper" },
     { Dir: join(root, "mods", "mod-a"), Path: "example.invalid/mod-a", Version: "v1.0.0" },
   ];
   if (graph.graphOnlyModule) {
@@ -166,8 +166,8 @@ function goModuleList(root: string, graph: SyntheticGraph): string {
 function goPackageList(root: string): string {
   return [
     JSON.stringify({
-      ImportPath: "example.invalid/talos-pilot/helper/cmd",
-      Module: { Main: true, Path: "example.invalid/talos-pilot/helper" },
+      ImportPath: "example.invalid/bronzepilot/helper/cmd",
+      Module: { Main: true, Path: "example.invalid/bronzepilot/helper" },
     }),
     JSON.stringify({
       ImportPath: "example.invalid/mod-a/pkg",
@@ -252,7 +252,7 @@ describe("notice CLI on a synthetic graph", () => {
     expect(read(join(root, MANIFEST_PATH))).toContain('"schemaVersion": 1');
     expect(run(root, graph, ["check"]).message).toContain("are current");
     // The Cargo workspace member and the helper module itself are first-party.
-    expect(notices).not.toContain("talos-pilot 0.1.0");
+    expect(notices).not.toContain("bronzepilot 0.1.0");
   });
 
   it("emits identical artifacts on cold Go caches requiring every target's source discovery", () => {

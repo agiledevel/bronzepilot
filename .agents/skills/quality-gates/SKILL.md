@@ -17,7 +17,7 @@ description: Use before commits, local verification or pull request preparation 
 | Milestone or release candidate | `pnpm verify --all` |
 | One area | `pnpm verify --only rust,go` |
 
-`pnpm verify` compares the branch with `origin/main`, including uncommitted files. It runs independent lanes in parallel and prints one line per check, the first failure and the path of each full log under `~/.cache/talos-pilot-scratch/verify/`. Heavy runs from other worktrees wait for each other. An unknown path selects every check.
+`pnpm verify` compares the branch with `origin/main`, including uncommitted files. It runs independent lanes in parallel and prints one line per check, the first failure and the path of each full log under `~/.cache/bronzepilot-scratch/verify/`. Heavy runs from other worktrees wait for each other. An unknown path selects every check.
 
 | Group | Checks |
 | --- | --- |

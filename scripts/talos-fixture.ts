@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const maxConfigBytes = 64 * 1024;
 const allowedFixtureId = "talos-pilot-c4-20261009";
-const helperPath = resolve(root, "src-tauri", "binaries", "talos-pilot-helper");
+const helperPath = resolve(root, "src-tauri", "binaries", "bronzepilot-helper");
 
 /** Reads one `--flag <path>` reference; the harness never accepts inline material. */
 function reference(flag: string): string {
@@ -131,12 +131,12 @@ execFileSync(
     stdio: "inherit",
     env: {
       ...process.env,
-      TALOS_PILOT_FIXTURE_MANIFEST: manifestPath,
-      TALOS_PILOT_FIXTURE_TALOSCONFIG: configPath,
-      TALOS_PILOT_FIXTURE_READER_TALOSCONFIG: readerConfigPath,
-      TALOS_PILOT_FIXTURE_DENIED_TALOSCONFIG: deniedConfigPath,
-      TALOS_PILOT_FIXTURE_HELPER: helperPath,
-      TALOS_PILOT_FIXTURE_TALOSCTL: talosctlPath,
+      BRONZEPILOT_FIXTURE_MANIFEST: manifestPath,
+      BRONZEPILOT_FIXTURE_TALOSCONFIG: configPath,
+      BRONZEPILOT_FIXTURE_READER_TALOSCONFIG: readerConfigPath,
+      BRONZEPILOT_FIXTURE_DENIED_TALOSCONFIG: deniedConfigPath,
+      BRONZEPILOT_FIXTURE_HELPER: helperPath,
+      BRONZEPILOT_FIXTURE_TALOSCTL: talosctlPath,
     },
   },
 );

@@ -225,7 +225,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       RUSTDOCFLAGS: -D warnings
-      TALOS_PILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
+      BRONZEPILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
       # A clean runner recompiles every first-party crate, so incremental state
       # is never reused.
       CARGO_INCREMENTAL: "0"
@@ -281,7 +281,7 @@ jobs:
         os: ${{ fromJSON(needs.scope.outputs.runners) }}
     runs-on: ${{ matrix.os }}
     env:
-      TALOS_PILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
+      BRONZEPILOT_BUILD_ID: ${{ inputs.revision || github.sha }}
       CARGO_INCREMENTAL: "0"
     timeout-minutes: 75
     steps:

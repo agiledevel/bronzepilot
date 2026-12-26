@@ -2,7 +2,7 @@
 
 use std::{env, fs, path::PathBuf};
 
-use talos_pilot::contracts::{
+use bronzepilot::contracts::{
     AppearanceDensity, AppearanceSettingsDto, AppearanceTheme, ApplicationErrorDto,
     CredentialImportResultDto, CredentialStorageModeDto, CredentialStorageStatusDto,
     HelperCapability, HelperState, HelperStatusDto, KubernetesCredentialSummaryDto,

@@ -17,13 +17,13 @@ import type { YamlDiagnostic, YamlWorkerRequest } from "../../features/editor/ya
 import { editorRuntime, OwnedListeners } from "./editorRuntimeDiagnostics.svelte";
 
 /** Marker owner used for the diagnostics this surface sets on its models. */
-const MARKER_OWNER = "talos-pilot-yaml-worker";
+const MARKER_OWNER = "bronzepilot-yaml-worker";
 
 let nextUri = 0;
 
 function modelUri(name: string): monaco.Uri {
   nextUri += 1;
-  return monaco.Uri.parse(`talos-pilot://synthetic/${name}-${String(nextUri)}.yaml`);
+  return monaco.Uri.parse(`bronzepilot://synthetic/${name}-${String(nextUri)}.yaml`);
 }
 
 /** Callbacks and initial values supplied by an editor component. */
@@ -266,7 +266,7 @@ export class YamlEditorSession {
         model,
         readOnly: this.#readOnly,
         ariaLabel: this.#label,
-        theme: appearance.dark ? "talos-pilot-dark" : "talos-pilot-light",
+        theme: appearance.dark ? "bronzepilot-dark" : "bronzepilot-light",
         automaticLayout: false,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
@@ -359,7 +359,7 @@ export class YamlEditorSession {
     try {
       const worker = editorRuntime.trackWorker(
         new Worker(new URL("./yamlDiagnostics.worker.ts", import.meta.url), {
-          name: "talos-pilot-yaml-worker",
+          name: "bronzepilot-yaml-worker",
           type: "module",
         }),
       );

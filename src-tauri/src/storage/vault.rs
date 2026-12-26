@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 use super::EncryptionKey;
 
-const SERVICE_NAME: &str = "dev.talos-pilot.encryption-key";
+const SERVICE_NAME: &str = "dev.bronzepilot.encryption-key";
 const ACCOUNT_NAME: &str = "default";
 static VAULT_ACCESS: Mutex<()> = Mutex::new(());
 
@@ -70,7 +70,7 @@ pub trait MasterKeyVault: Send + Sync {
 pub struct PlatformVault;
 
 impl PlatformVault {
-    /// Creates a provider for the current user's Talos Pilot vault entry.
+    /// Creates a provider for the current user's Bronzepilot vault entry.
     #[must_use]
     pub const fn new() -> Self {
         Self
@@ -179,7 +179,7 @@ mod tests {
     #[ignore = "requires an unlocked native OS credential vault"]
     fn native_vault_key_survives_database_reopen() {
         let account = format!("integration-{}", std::process::id());
-        let entry = keyring::Entry::new("dev.talos-pilot.integration", &account)
+        let entry = keyring::Entry::new("dev.bronzepilot.integration", &account)
             .unwrap_or_else(|_| panic!("native vault entry should be valid"));
         let database_dir = tempfile::tempdir()
             .unwrap_or_else(|_| panic!("temporary database directory should be created"));

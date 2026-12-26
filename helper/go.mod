@@ -1,4 +1,4 @@
-module github.com/agiledevel/talos-pilot/helper
+module github.com/agiledevel/bronzepilot/helper
 
 go 1.27.5
 

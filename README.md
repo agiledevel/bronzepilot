@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="assets/app-icon.png" alt="Talos Pilot compass and cluster icon" width="128" height="128" />
-  <h1>Talos Pilot</h1>
+  <img src="assets/app-icon.png" alt="Bronzepilot icon: a bronze Greek helmet with pilot goggles" width="128" height="128" />
+  <h1>Bronzepilot</h1>
   <p>A desktop app for running Talos Linux clusters and their Kubernetes workloads.</p>
 </div>
 
-[Talos Linux](https://www.talos.dev) has no shell and no SSH: everything goes through its API. Talos Pilot puts that API and Kubernetes into one window, so you can follow a problem from a failing Pod down to the machine it runs on, and act on it there.
+[Talos Linux](https://www.talos.dev) has no shell and no SSH: everything goes through its API. Bronzepilot puts that API and Kubernetes into one window, so you can follow a problem from a failing Pod down to the machine it runs on, and act on it there.
 
 > **Early development.** There is no release yet. The features below describe the first version and are not all built.
 

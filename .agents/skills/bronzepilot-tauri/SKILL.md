@@ -1,9 +1,9 @@
 ---
-name: talos-pilot-tauri
-description: "Develop and review Talos Pilot Tauri 2 commands, channels, capability scopes, CSP, native integrations, bundled Go sidecars, packaging, and native tests. Pair with the Rust or TypeScript skill for the affected implementation; renderer-only component work is outside this skill."
+name: bronzepilot-tauri
+description: "Develop and review Bronzepilot Tauri 2 commands, channels, capability scopes, CSP, native integrations, bundled Go sidecars, packaging, and native tests. Pair with the Rust or TypeScript skill for the affected implementation; renderer-only component work is outside this skill."
 ---
 
-# Talos Pilot Tauri
+# Bronzepilot Tauri
 
 ## Map the desktop boundary
 

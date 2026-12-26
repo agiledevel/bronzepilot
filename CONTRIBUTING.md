@@ -7,8 +7,8 @@ Read [AGENTS.md](AGENTS.md) for the working rules and the [quality standards](do
 Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system, Rust through `rustup`, and the Go version named in `helper/go.mod`. Rust picks its pinned version by itself. A host Node 22 or newer then provides the rest:
 
 ```sh
-git clone https://github.com/agiledevel/talos-pilot.git
-cd talos-pilot
+git clone https://github.com/agiledevel/bronzepilot.git
+cd bronzepilot
 node scripts/dev-toolchain.ts    # downloads the pinned Node, pnpm and protoc into .tools/
 export PATH="$PWD/.tools/node/bin:$PWD/.tools/protoc/bin:$PWD/.tools/bin:$PATH"
 pnpm install --frozen-lockfile   # also installs the Git hooks

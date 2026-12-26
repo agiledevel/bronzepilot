@@ -36,7 +36,7 @@ reference and its encrypted value are committed in one transaction.
 The cipher is XChaCha20-Poly1305 with a 32-byte key, a fresh 24-byte nonce, and
 its 16-byte authentication tag appended to the ciphertext. Envelope version
 1 is stored separately from the SQLite schema version. The authenticated
-additional data is the domain string `talos-pilot/sqlite-value/v1`, followed
+additional data is the domain string `bronzepilot/sqlite-value/v1`, followed
 by length-prefixed profile ID, reference ID, and value kind. This prevents an
 envelope from being swapped between profiles or record kinds.
 
@@ -133,7 +133,7 @@ read-only vault lookup that cannot create a key — so a locked or reset vault
 leaves existing ciphertext intact, and a session-only or vault-unavailable
 runtime refuses a stored reference instead of silently falling back.
 
-The SQLite file is `talos-pilot.sqlite3` under Tauri's platform application-data
+The SQLite file is `bronzepilot.sqlite3` under Tauri's platform application-data
 directory. Unix application-data directory permissions are set to `0700` and
 the database file to `0600`; WAL, shared-memory, and journal files live in that
 private directory. Windows relies on the per-user ACL of Tauri's app-data

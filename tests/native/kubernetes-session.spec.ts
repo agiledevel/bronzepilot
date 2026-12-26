@@ -6,7 +6,7 @@ import { describe, it } from "mocha";
 
 /*
  * The native-test application is started by `pnpm test:native` with
- * `TALOS_PILOT_NATIVE_TEST_KUBERNETES_DIR` naming a temporary directory that
+ * `BRONZEPILOT_NATIVE_TEST_KUBERNETES_DIR` naming a temporary directory that
  * holds a synthetic kubeconfig written by the synthetic Kubernetes endpoint the
  * harness starts. The credential reaches the backend as a file the test-only
  * startup path imports, never through IPC.

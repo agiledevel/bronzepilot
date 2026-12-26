@@ -6,7 +6,7 @@ The [design](design.md) is the baseline, [milestone 1 evidence](verification/mil
 
 ## Order
 
-`TP01 → TP02 → (TP03 and TP04 in parallel) → TP05 → TP06 → TP07 → TP08 → TP09`, then milestone 2 in its own order. TP10 has no hardware. TP16 comes directly after TP01, by owner decision. TP17 finishes before TP06, so package evidence carries the final name. TP11 to TP15 fill free slots.
+`TP01 → TP02 → (TP03 and TP04 in parallel) → TP05 → TP06 → TP07 → TP08 → TP09`, then milestone 2 in its own order. TP10 has no hardware. TP16 comes directly after TP01, by owner decision. TP17 finishes before TP06, so package evidence carries the final name and licence. TP11 to TP15 fill free slots.
 
 | Key  | Outcome                                                           | Depends on              | Blocked by                          |
 | ---- | ----------------------------------------------------------------- | ----------------------- | ----------------------------------- |
@@ -26,7 +26,7 @@ The [design](design.md) is the baseline, [milestone 1 evidence](verification/mil
 | TP14 | Credential vault crate moved to keyring 4                         | TP01                    | Vault evidence on macOS and Windows |
 | TP15 | One release published end to end as a draft                       | TP07                    | Owner tag                           |
 | TP16 | Current shell shows only applied context and leaves room for data | TP01                    | Finish before TP09                  |
-| TP17 | New project name and a licence                                    | TP01                    | Owner chooses both                  |
+| TP17 | Licence chosen and trademark search finished                      | TP01                    | Owner; the name is decided          |
 
 The owner decided on 2026-10-12 that milestone 1 may stay open for the macOS and Windows rows without blocking milestone 2. Milestone 2 feature work starts after TP09.
 
@@ -56,7 +56,7 @@ Update decision 0013's unverified section and the C4 row.
 
 ### TP04 — Qualify the Kubernetes versions
 
-Kubernetes 1.36 runs inside the Talos fixture. 1.35 and 1.37 run on kind clusters named `talos-pilot-*` on the existing Docker daemon, with node images pinned by digest from primary sources. They prove Kubernetes behavior only. Never touch existing containers. If a tool needs a firewall, zone or bridge change, stop and ask.
+Kubernetes 1.36 runs inside the Talos fixture. 1.35 and 1.37 run on kind clusters named `bronzepilot-*` on the existing Docker daemon, with node images pinned by digest from primary sources. They prove Kubernetes behavior only. Never touch existing containers. If a tool needs a firewall, zone or bridge change, stop and ask.
 
 For each version: a real paginated list; an allowed and a restricted read; add, change, delete and recreate through the watch; prompt cancellation; recovery after a disconnect. Once: a wrong identity, a wrong server version and a wrong manifest are rejected, and cleanup succeeds after a partial setup and after a failed test. A version that cannot be provisioned stays pending with the missing resource named. Run the fixtures from an explicit workflow or locally, never as a required check ([decision 0016](decisions/0016-ci-test-tiering.md)).
 
@@ -93,7 +93,7 @@ Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows
 - **TP13.** `concurrent_initialization_serializes_the_first_migration` failed twice on hosted Ubuntu and passed 25 of 25 local runs. Find the cause; a retry in the test is not a fix.
 - **TP14.** keyring 4 restructures the credential backends. Accept with store, restart and failure evidence on each OS, and remove [decision 0017](decisions/0017-keyring-zbus-advisory-applicability.md)'s records if its unused crates leave the lockfile.
 - **TP15.** The parallel asset builds and the gated draft have only been linted. Do not push a tag to obtain test installers; use the qualification workflow.
-- **TP17.** Another public Talos tool uses the name ([review](user-needs.md#7-name)). Check candidates against GitHub, package registries and trademarks before the owner chooses. Change the product name, bundle identifier, data directory, vault service name, binary, packages and documents together. No user data exists yet, so no migration is needed.
+- **TP17.** The project is now Bronzepilot ([0025](decisions/0025-rename-to-bronzepilot.md)). Still open: a licence, a trademark search for the name, and control of `bronzepilot.dev`, which the bundle identifier assumes.
 - **TP16.** Section 1 of the [UI and UX review](ux-review.md#1-correct-now), with its row counts as acceptance. The first item needs a regression test that edits the namespace during a live watch.
 
 ## Milestone 2 rows

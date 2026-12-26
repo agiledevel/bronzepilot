@@ -1,6 +1,6 @@
-# Talos Pilot
+# Bronzepilot
 
-Talos Pilot is a local desktop cockpit for Talos Linux and Kubernetes: Tauri 2 and Rust, a bundled Go helper for Talos and Helm, and a Svelte 5 renderer. The versions in `.node-version`, `rust-toolchain.toml`, `helper/go.mod` and `package.json` are the pins of record. Use English.
+Bronzepilot is a local desktop cockpit for Talos Linux and Kubernetes: Tauri 2 and Rust, a bundled Go helper for Talos and Helm, and a Svelte 5 renderer. The versions in `.node-version`, `rust-toolchain.toml`, `helper/go.mod` and `package.json` are the pins of record. Use English.
 
 ## Goal and scope
 
@@ -16,10 +16,10 @@ Open each applicable guide before the work, even if the harness does not load it
 | --- | --- |
 | Implement an assigned issue | [issue-runner](.agents/skills/issue-runner/SKILL.md) |
 | Commit, run or troubleshoot checks, prepare a pull request | [quality-gates](.agents/skills/quality-gates/SKILL.md) |
-| Rust services, adapters, concurrency, storage | [talos-pilot-rust](.agents/skills/talos-pilot-rust/SKILL.md) |
-| Tauri commands, channels, capabilities, sidecar, packaging | [talos-pilot-tauri](.agents/skills/talos-pilot-tauri/SKILL.md) and Rust |
-| Svelte components, rune state, Skeleton, Bits UI, accessibility | [talos-pilot-svelte](.agents/skills/talos-pilot-svelte/SKILL.md) and TypeScript |
-| TypeScript models, runtime validation, IPC types | [talos-pilot-typescript](.agents/skills/talos-pilot-typescript/SKILL.md) |
+| Rust services, adapters, concurrency, storage | [bronzepilot-rust](.agents/skills/bronzepilot-rust/SKILL.md) |
+| Tauri commands, channels, capabilities, sidecar, packaging | [bronzepilot-tauri](.agents/skills/bronzepilot-tauri/SKILL.md) and Rust |
+| Svelte components, rune state, Skeleton, Bits UI, accessibility | [bronzepilot-svelte](.agents/skills/bronzepilot-svelte/SKILL.md) and TypeScript |
+| TypeScript models, runtime validation, IPC types | [bronzepilot-typescript](.agents/skills/bronzepilot-typescript/SKILL.md) |
 | Browser flows, native specs, rendered UI evidence | [e2e-testing](.agents/skills/e2e-testing/SKILL.md) |
 | Go helper | [quality standards](docs/quality.md) and [helper protocol](docs/protocol/helper-v1.md) |
 
@@ -42,7 +42,7 @@ A single assigned session outside a delivery run follows the same steps and stil
 
 ## How we work
 
-1. **Issue.** One GitHub issue per outcome with its plan key, acceptance criteria, dependencies and exclusions. Up to [two independent implementations](.agents/roles/orchestration.md#parallel-eligibility) plus one read-only plan ahead. Branch `feat/N-slug`, `fix/N-slug` or `docs/N-slug` from `origin/main` in a separate worktree. Use `~/.cache/talos-pilot-scratch/N/`, never `/tmp`. Preserve others' work.
+1. **Issue.** One GitHub issue per outcome with its plan key, acceptance criteria, dependencies and exclusions. Up to [two independent implementations](.agents/roles/orchestration.md#parallel-eligibility) plus one read-only plan ahead. Branch `feat/N-slug`, `fix/N-slug` or `docs/N-slug` from `origin/main` in a separate worktree. Use `~/.cache/bronzepilot-scratch/N/`, never `/tmp`. Preserve others' work.
 2. **Plan and contract.** The planner links the issue and exact base. For new executable behavior the first commit is `test(<scope>): contract for #N`. Tests are locked, stubs are fillable. A wrong lock goes to the contract author for [independent correction](.agents/roles/contract.md#correct-a-locked-test).
 3. **Implement.** Run `pnpm install --frozen-lockfile` per worktree. Follow the plan and its size budget. A new dependency needs a concrete capability, a maintenance, licence, platform and advisory review, and an exact pin.
 4. **Gate.** Keep hooks enabled. Run `pnpm verify`: it selects the affected checks, runs them in parallel and queues heavy runs from every worktree. [quality-gates](.agents/skills/quality-gates/SKILL.md) covers details and failures.
@@ -55,13 +55,13 @@ Use the [delegated approvals](.agents/roles/orchestration.md#delegated-approvals
 
 **Never default irreversible or external choices.** Outside that list stop the issue, keep safe work on its branch and ask the owner. This covers data loss, destructive migrations, shared history, credentials, permissions, repository or CI settings, public exposure, weaker security or privacy, paid services, changes to the design and releases. Agents never tag, release, sign or change repository settings.
 
-**Compact output.** Every role saves the complete private stdout and stderr of each attempt under `~/.cache/talos-pilot-scratch/N/`, without secrets or personal data. Capture the original exit status before any preview and propagate it. Preserve first failures and all required evidence. Read summaries first, then open the exact saved detail for failures, uncertainty, verification and review. Never rerun to recover omitted context. Apply the [compact output procedure](.agents/roles/orchestration.md#compact-output) at dispatch and at every handoff.
+**Compact output.** Every role saves the complete private stdout and stderr of each attempt under `~/.cache/bronzepilot-scratch/N/`, without secrets or personal data. Capture the original exit status before any preview and propagate it. Preserve first failures and all required evidence. Read summaries first, then open the exact saved detail for failures, uncertainty, verification and review. Never rerun to recover omitted context. Apply the [compact output procedure](.agents/roles/orchestration.md#compact-output) at dispatch and at every handoff.
 
 ## Clusters and hosts
 
 - Only disposable fixtures named in a [fixture allowlist](docs/verification/fixtures/talos-c4-disposable.md) may be contacted or changed, with synthetic credentials and the [runbook](docs/verification/fixtures/runbook.md). Amend the allowlist before an action it does not name.
 - Existing owner clusters, ambient `kubectl` or `talosctl` contexts, the `Win11 Jump` virtual machine and existing containers are always off limits.
-- Kubernetes-only fixtures use kind on the existing Docker daemon, node images pinned by digest and cluster names starting with `talos-pilot-`.
+- Kubernetes-only fixtures use kind on the existing Docker daemon, node images pinned by digest and cluster names starting with `bronzepilot-`.
 - Change host networking only by the exact recorded remediation, and restore it in the same session.
 
 ## Boundaries

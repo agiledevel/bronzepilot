@@ -14,7 +14,7 @@ const execute: ProcessListCommand = (command, args, options) =>
   execFileSync(command, [...args], options);
 
 /**
- * Counts actual Talos Pilot helper rows for native cleanup verification. Uses
+ * Counts actual Bronzepilot helper rows for native cleanup verification. Uses
  * the same strict process-name matching on each OS and a bounded 8 MiB / 5 s capture.
  * Process arguments are inspected only in memory, never logged. Exceptions
  * preserve only a safe OS error code, not child stdout/stderr/cause objects,
@@ -26,7 +26,7 @@ export function helperProcessCount(windows = process.platform === "win32", run =
     const output = run(
       windows ? "tasklist" : "ps",
       windows
-        ? ["/FI", "IMAGENAME eq talos-pilot-helper.exe", "/FO", "CSV", "/NH"]
+        ? ["/FI", "IMAGENAME eq bronzepilot-helper.exe", "/FO", "CSV", "/NH"]
         : ["-A", "-o", "args="],
       { encoding: "utf8", maxBuffer: PROCESS_LIST_MAX_BYTES, timeout: 5_000 },
     );
@@ -34,8 +34,8 @@ export function helperProcessCount(windows = process.platform === "win32", run =
       .split(/\r?\n/u)
       .filter((line) =>
         windows
-          ? line.startsWith('"talos-pilot-helper.exe"')
-          : /(?:^|\/)talos-pilot-helper(?:\s|$)/u.test(line.trim()),
+          ? line.startsWith('"bronzepilot-helper.exe"')
+          : /(?:^|\/)bronzepilot-helper(?:\s|$)/u.test(line.trim()),
       ).length;
   } catch (error) {
     const code =

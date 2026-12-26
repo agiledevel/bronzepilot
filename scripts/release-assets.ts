@@ -116,12 +116,12 @@ const application = join(
   "target",
   target,
   "release",
-  windows ? "talos-pilot.exe" : "talos-pilot",
+  windows ? "bronzepilot.exe" : "bronzepilot",
 );
 const helper = join(
   "src-tauri",
   "binaries",
-  windows ? "talos-pilot-helper.exe" : "talos-pilot-helper",
+  windows ? "bronzepilot-helper.exe" : "bronzepilot-helper",
 );
 const releaseConfig = ".github/tauri.release.conf.json";
 

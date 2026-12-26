@@ -111,7 +111,7 @@ func (MessageKind) EnumDescriptor() ([]byte, []int) {
 type Envelope struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ProtocolMajor uint32                 `protobuf:"varint,1,opt,name=protocol_major,json=protocolMajor,proto3" json:"protocol_major,omitempty"`
-	Kind          MessageKind            `protobuf:"varint,2,opt,name=kind,proto3,enum=talos_pilot.helper.v1.MessageKind" json:"kind,omitempty"`
+	Kind          MessageKind            `protobuf:"varint,2,opt,name=kind,proto3,enum=bronzepilot.helper.v1.MessageKind" json:"kind,omitempty"`
 	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	SessionId     *string                `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3,oneof" json:"session_id,omitempty"`
 	OperationId   *string                `protobuf:"bytes,5,opt,name=operation_id,json=operationId,proto3,oneof" json:"operation_id,omitempty"`
@@ -1149,10 +1149,10 @@ var File_helper_v1_envelope_proto protoreflect.FileDescriptor
 
 const file_helper_v1_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x18helper/v1/envelope.proto\x12\x15talos_pilot.helper.v1\"\xe1\v\n" +
+	"\x18helper/v1/envelope.proto\x12\x15bronzepilot.helper.v1\"\xe1\v\n" +
 	"\bEnvelope\x12%\n" +
 	"\x0eprotocol_major\x18\x01 \x01(\rR\rprotocolMajor\x126\n" +
-	"\x04kind\x18\x02 \x01(\x0e2\".talos_pilot.helper.v1.MessageKindR\x04kind\x12\x1d\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\".bronzepilot.helper.v1.MessageKindR\x04kind\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tR\trequestId\x12\"\n" +
 	"\n" +
@@ -1160,20 +1160,20 @@ const file_helper_v1_envelope_proto_rawDesc = "" +
 	"\foperation_id\x18\x05 \x01(\tH\x02R\voperationId\x88\x01\x01\x12\x1a\n" +
 	"\bsequence\x18\x06 \x01(\x04R\bsequence\x12V\n" +
 	"\x11handshake_request\x18\n" +
-	" \x01(\v2'.talos_pilot.helper.v1.HandshakeRequestH\x00R\x10handshakeRequest\x12Y\n" +
-	"\x12handshake_response\x18\v \x01(\v2(.talos_pilot.helper.v1.HandshakeResponseH\x00R\x11handshakeResponse\x12M\n" +
-	"\x0estatus_request\x18\f \x01(\v2$.talos_pilot.helper.v1.StatusRequestH\x00R\rstatusRequest\x12P\n" +
-	"\x0fstatus_response\x18\r \x01(\v2%.talos_pilot.helper.v1.StatusResponseH\x00R\x0estatusResponse\x12S\n" +
-	"\x10shutdown_request\x18\x0e \x01(\v2&.talos_pilot.helper.v1.ShutdownRequestH\x00R\x0fshutdownRequest\x12V\n" +
-	"\x11shutdown_response\x18\x0f \x01(\v2'.talos_pilot.helper.v1.ShutdownResponseH\x00R\x10shutdownResponse\x12<\n" +
-	"\x05error\x18\x10 \x01(\v2$.talos_pilot.helper.v1.ProtocolErrorH\x00R\x05error\x12Z\n" +
-	"\x13talos_probe_request\x18\x11 \x01(\v2(.talos_pilot.helper.v1.TalosProbeRequestH\x00R\x11talosProbeRequest\x12]\n" +
-	"\x14talos_probe_response\x18\x12 \x01(\v2).talos_pilot.helper.v1.TalosProbeResponseH\x00R\x12talosProbeResponse\x12W\n" +
-	"\x12talos_status_event\x18\x13 \x01(\v2'.talos_pilot.helper.v1.TalosStatusEventH\x00R\x10talosStatusEvent\x12]\n" +
-	"\x14talos_cancel_request\x18\x14 \x01(\v2).talos_pilot.helper.v1.TalosCancelRequestH\x00R\x12talosCancelRequest\x12`\n" +
-	"\x15talos_cancel_response\x18\x15 \x01(\v2*.talos_pilot.helper.v1.TalosCancelResponseH\x00R\x13talosCancelResponse\x12W\n" +
-	"\x12talos_stream_ended\x18\x16 \x01(\v2'.talos_pilot.helper.v1.TalosStreamEndedH\x00R\x10talosStreamEnded\x12W\n" +
-	"\x12talos_stream_stale\x18\x17 \x01(\v2'.talos_pilot.helper.v1.TalosStreamStaleH\x00R\x10talosStreamStaleB\t\n" +
+	" \x01(\v2'.bronzepilot.helper.v1.HandshakeRequestH\x00R\x10handshakeRequest\x12Y\n" +
+	"\x12handshake_response\x18\v \x01(\v2(.bronzepilot.helper.v1.HandshakeResponseH\x00R\x11handshakeResponse\x12M\n" +
+	"\x0estatus_request\x18\f \x01(\v2$.bronzepilot.helper.v1.StatusRequestH\x00R\rstatusRequest\x12P\n" +
+	"\x0fstatus_response\x18\r \x01(\v2%.bronzepilot.helper.v1.StatusResponseH\x00R\x0estatusResponse\x12S\n" +
+	"\x10shutdown_request\x18\x0e \x01(\v2&.bronzepilot.helper.v1.ShutdownRequestH\x00R\x0fshutdownRequest\x12V\n" +
+	"\x11shutdown_response\x18\x0f \x01(\v2'.bronzepilot.helper.v1.ShutdownResponseH\x00R\x10shutdownResponse\x12<\n" +
+	"\x05error\x18\x10 \x01(\v2$.bronzepilot.helper.v1.ProtocolErrorH\x00R\x05error\x12Z\n" +
+	"\x13talos_probe_request\x18\x11 \x01(\v2(.bronzepilot.helper.v1.TalosProbeRequestH\x00R\x11talosProbeRequest\x12]\n" +
+	"\x14talos_probe_response\x18\x12 \x01(\v2).bronzepilot.helper.v1.TalosProbeResponseH\x00R\x12talosProbeResponse\x12W\n" +
+	"\x12talos_status_event\x18\x13 \x01(\v2'.bronzepilot.helper.v1.TalosStatusEventH\x00R\x10talosStatusEvent\x12]\n" +
+	"\x14talos_cancel_request\x18\x14 \x01(\v2).bronzepilot.helper.v1.TalosCancelRequestH\x00R\x12talosCancelRequest\x12`\n" +
+	"\x15talos_cancel_response\x18\x15 \x01(\v2*.bronzepilot.helper.v1.TalosCancelResponseH\x00R\x13talosCancelResponse\x12W\n" +
+	"\x12talos_stream_ended\x18\x16 \x01(\v2'.bronzepilot.helper.v1.TalosStreamEndedH\x00R\x10talosStreamEnded\x12W\n" +
+	"\x12talos_stream_stale\x18\x17 \x01(\v2'.bronzepilot.helper.v1.TalosStreamStaleH\x00R\x10talosStreamStaleB\t\n" +
 	"\apayloadB\r\n" +
 	"\v_session_idB\x0f\n" +
 	"\r_operation_id\"q\n" +
@@ -1235,7 +1235,7 @@ const file_helper_v1_envelope_proto_rawDesc = "" +
 	"!MESSAGE_KIND_TALOS_CANCEL_REQUEST\x10\v\x12&\n" +
 	"\"MESSAGE_KIND_TALOS_CANCEL_RESPONSE\x10\f\x12#\n" +
 	"\x1fMESSAGE_KIND_TALOS_STREAM_ENDED\x10\r\x12#\n" +
-	"\x1fMESSAGE_KIND_TALOS_STREAM_STALE\x10\x0eBQZOgithub.com/agiledevel/talos-pilot/helper/internal/protocol/helper/v1;protocolv1b\x06proto3"
+	"\x1fMESSAGE_KIND_TALOS_STREAM_STALE\x10\x0eBQZOgithub.com/agiledevel/bronzepilot/helper/internal/protocol/helper/v1;protocolv1b\x06proto3"
 
 var (
 	file_helper_v1_envelope_proto_rawDescOnce sync.Once
@@ -1252,39 +1252,39 @@ func file_helper_v1_envelope_proto_rawDescGZIP() []byte {
 var file_helper_v1_envelope_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_helper_v1_envelope_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_helper_v1_envelope_proto_goTypes = []any{
-	(MessageKind)(0),            // 0: talos_pilot.helper.v1.MessageKind
-	(*Envelope)(nil),            // 1: talos_pilot.helper.v1.Envelope
-	(*HandshakeRequest)(nil),    // 2: talos_pilot.helper.v1.HandshakeRequest
-	(*HandshakeResponse)(nil),   // 3: talos_pilot.helper.v1.HandshakeResponse
-	(*StatusRequest)(nil),       // 4: talos_pilot.helper.v1.StatusRequest
-	(*StatusResponse)(nil),      // 5: talos_pilot.helper.v1.StatusResponse
-	(*ShutdownRequest)(nil),     // 6: talos_pilot.helper.v1.ShutdownRequest
-	(*ShutdownResponse)(nil),    // 7: talos_pilot.helper.v1.ShutdownResponse
-	(*ProtocolError)(nil),       // 8: talos_pilot.helper.v1.ProtocolError
-	(*TalosProbeRequest)(nil),   // 9: talos_pilot.helper.v1.TalosProbeRequest
-	(*TalosProbeResponse)(nil),  // 10: talos_pilot.helper.v1.TalosProbeResponse
-	(*TalosStatusEvent)(nil),    // 11: talos_pilot.helper.v1.TalosStatusEvent
-	(*TalosCancelRequest)(nil),  // 12: talos_pilot.helper.v1.TalosCancelRequest
-	(*TalosCancelResponse)(nil), // 13: talos_pilot.helper.v1.TalosCancelResponse
-	(*TalosStreamEnded)(nil),    // 14: talos_pilot.helper.v1.TalosStreamEnded
-	(*TalosStreamStale)(nil),    // 15: talos_pilot.helper.v1.TalosStreamStale
+	(MessageKind)(0),            // 0: bronzepilot.helper.v1.MessageKind
+	(*Envelope)(nil),            // 1: bronzepilot.helper.v1.Envelope
+	(*HandshakeRequest)(nil),    // 2: bronzepilot.helper.v1.HandshakeRequest
+	(*HandshakeResponse)(nil),   // 3: bronzepilot.helper.v1.HandshakeResponse
+	(*StatusRequest)(nil),       // 4: bronzepilot.helper.v1.StatusRequest
+	(*StatusResponse)(nil),      // 5: bronzepilot.helper.v1.StatusResponse
+	(*ShutdownRequest)(nil),     // 6: bronzepilot.helper.v1.ShutdownRequest
+	(*ShutdownResponse)(nil),    // 7: bronzepilot.helper.v1.ShutdownResponse
+	(*ProtocolError)(nil),       // 8: bronzepilot.helper.v1.ProtocolError
+	(*TalosProbeRequest)(nil),   // 9: bronzepilot.helper.v1.TalosProbeRequest
+	(*TalosProbeResponse)(nil),  // 10: bronzepilot.helper.v1.TalosProbeResponse
+	(*TalosStatusEvent)(nil),    // 11: bronzepilot.helper.v1.TalosStatusEvent
+	(*TalosCancelRequest)(nil),  // 12: bronzepilot.helper.v1.TalosCancelRequest
+	(*TalosCancelResponse)(nil), // 13: bronzepilot.helper.v1.TalosCancelResponse
+	(*TalosStreamEnded)(nil),    // 14: bronzepilot.helper.v1.TalosStreamEnded
+	(*TalosStreamStale)(nil),    // 15: bronzepilot.helper.v1.TalosStreamStale
 }
 var file_helper_v1_envelope_proto_depIdxs = []int32{
-	0,  // 0: talos_pilot.helper.v1.Envelope.kind:type_name -> talos_pilot.helper.v1.MessageKind
-	2,  // 1: talos_pilot.helper.v1.Envelope.handshake_request:type_name -> talos_pilot.helper.v1.HandshakeRequest
-	3,  // 2: talos_pilot.helper.v1.Envelope.handshake_response:type_name -> talos_pilot.helper.v1.HandshakeResponse
-	4,  // 3: talos_pilot.helper.v1.Envelope.status_request:type_name -> talos_pilot.helper.v1.StatusRequest
-	5,  // 4: talos_pilot.helper.v1.Envelope.status_response:type_name -> talos_pilot.helper.v1.StatusResponse
-	6,  // 5: talos_pilot.helper.v1.Envelope.shutdown_request:type_name -> talos_pilot.helper.v1.ShutdownRequest
-	7,  // 6: talos_pilot.helper.v1.Envelope.shutdown_response:type_name -> talos_pilot.helper.v1.ShutdownResponse
-	8,  // 7: talos_pilot.helper.v1.Envelope.error:type_name -> talos_pilot.helper.v1.ProtocolError
-	9,  // 8: talos_pilot.helper.v1.Envelope.talos_probe_request:type_name -> talos_pilot.helper.v1.TalosProbeRequest
-	10, // 9: talos_pilot.helper.v1.Envelope.talos_probe_response:type_name -> talos_pilot.helper.v1.TalosProbeResponse
-	11, // 10: talos_pilot.helper.v1.Envelope.talos_status_event:type_name -> talos_pilot.helper.v1.TalosStatusEvent
-	12, // 11: talos_pilot.helper.v1.Envelope.talos_cancel_request:type_name -> talos_pilot.helper.v1.TalosCancelRequest
-	13, // 12: talos_pilot.helper.v1.Envelope.talos_cancel_response:type_name -> talos_pilot.helper.v1.TalosCancelResponse
-	14, // 13: talos_pilot.helper.v1.Envelope.talos_stream_ended:type_name -> talos_pilot.helper.v1.TalosStreamEnded
-	15, // 14: talos_pilot.helper.v1.Envelope.talos_stream_stale:type_name -> talos_pilot.helper.v1.TalosStreamStale
+	0,  // 0: bronzepilot.helper.v1.Envelope.kind:type_name -> bronzepilot.helper.v1.MessageKind
+	2,  // 1: bronzepilot.helper.v1.Envelope.handshake_request:type_name -> bronzepilot.helper.v1.HandshakeRequest
+	3,  // 2: bronzepilot.helper.v1.Envelope.handshake_response:type_name -> bronzepilot.helper.v1.HandshakeResponse
+	4,  // 3: bronzepilot.helper.v1.Envelope.status_request:type_name -> bronzepilot.helper.v1.StatusRequest
+	5,  // 4: bronzepilot.helper.v1.Envelope.status_response:type_name -> bronzepilot.helper.v1.StatusResponse
+	6,  // 5: bronzepilot.helper.v1.Envelope.shutdown_request:type_name -> bronzepilot.helper.v1.ShutdownRequest
+	7,  // 6: bronzepilot.helper.v1.Envelope.shutdown_response:type_name -> bronzepilot.helper.v1.ShutdownResponse
+	8,  // 7: bronzepilot.helper.v1.Envelope.error:type_name -> bronzepilot.helper.v1.ProtocolError
+	9,  // 8: bronzepilot.helper.v1.Envelope.talos_probe_request:type_name -> bronzepilot.helper.v1.TalosProbeRequest
+	10, // 9: bronzepilot.helper.v1.Envelope.talos_probe_response:type_name -> bronzepilot.helper.v1.TalosProbeResponse
+	11, // 10: bronzepilot.helper.v1.Envelope.talos_status_event:type_name -> bronzepilot.helper.v1.TalosStatusEvent
+	12, // 11: bronzepilot.helper.v1.Envelope.talos_cancel_request:type_name -> bronzepilot.helper.v1.TalosCancelRequest
+	13, // 12: bronzepilot.helper.v1.Envelope.talos_cancel_response:type_name -> bronzepilot.helper.v1.TalosCancelResponse
+	14, // 13: bronzepilot.helper.v1.Envelope.talos_stream_ended:type_name -> bronzepilot.helper.v1.TalosStreamEnded
+	15, // 14: bronzepilot.helper.v1.Envelope.talos_stream_stale:type_name -> bronzepilot.helper.v1.TalosStreamStale
 	15, // [15:15] is the sub-list for method output_type
 	15, // [15:15] is the sub-list for method input_type
 	15, // [15:15] is the sub-list for extension type_name

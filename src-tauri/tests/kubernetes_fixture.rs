@@ -17,6 +17,10 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use bronzepilot::{
+    kubernetes::{KubernetesSessionStore, PodWatchChange, PodWatchEnd, PodWatchReceiver},
+    storage::{StorageRuntime, validate_kubeconfig},
+};
 use futures_util::FutureExt;
 use k8s_openapi::api::{
     authentication::v1::{TokenRequest, TokenRequestSpec},
@@ -29,10 +33,6 @@ use kube::{
 };
 use secrecy::{ExposeSecret, SecretBox, SecretString};
 use sha2::{Digest, Sha256};
-use talos_pilot::{
-    kubernetes::{KubernetesSessionStore, PodWatchChange, PodWatchEnd, PodWatchReceiver},
-    storage::{StorageRuntime, validate_kubeconfig},
-};
 use zeroize::Zeroizing;
 
 const EXPECTED_ENDPOINT: &str = "https://10.79.0.1:6443";
@@ -58,7 +58,7 @@ async fn live_fixture_sets_up_restricted_reader_and_cleans_up_by_uid() {
         "the live harness must not inherit ambient kube configuration"
     );
     let manifest_path = checked_manifest_input();
-    let kubeconfig_path = external_input("TALOS_PILOT_KUBERNETES_FIXTURE_ADMIN_KUBECONFIG");
+    let kubeconfig_path = external_input("BRONZEPILOT_KUBERNETES_FIXTURE_ADMIN_KUBECONFIG");
     let manifest = read_manifest(&manifest_path);
     let mut raw_kubeconfig = read_credential(&kubeconfig_path);
     let validation = validate_kubeconfig(&raw_kubeconfig).unwrap_or_else(|_| {
@@ -464,7 +464,7 @@ async fn create_watch_probe(pods: &Api<Pod>, name: &str) -> Pod {
                 automount_service_account_token: Some(false),
                 containers: vec![Container {
                     name: "pause".to_owned(),
-                    image: Some("fixture.invalid/talos-pilot-watch-probe:never".to_owned()),
+                    image: Some("fixture.invalid/bronzepilot-watch-probe:never".to_owned()),
                     image_pull_policy: Some("Never".to_owned()),
                     ..Default::default()
                 }],
@@ -498,7 +498,7 @@ async fn wait_for_watch_change(
 async fn next_watch_message(
     receiver: &mut PodWatchReceiver,
     timeout: Duration,
-) -> talos_pilot::kubernetes::PodWatchMessage {
+) -> bronzepilot::kubernetes::PodWatchMessage {
     tokio::time::timeout(timeout, receiver.messages.recv())
         .await
         .unwrap_or_else(|_| panic!("the fixture watch event deadline expired"))
@@ -835,7 +835,7 @@ fn external_input(name: &str) -> PathBuf {
 }
 
 fn checked_manifest_input() -> PathBuf {
-    let path = std::env::var_os("TALOS_PILOT_KUBERNETES_FIXTURE_MANIFEST")
+    let path = std::env::var_os("BRONZEPILOT_KUBERNETES_FIXTURE_MANIFEST")
         .map(PathBuf::from)
         .unwrap_or_else(|| panic!("the harness must pass the checked manifest file reference"));
     let canonical = path
