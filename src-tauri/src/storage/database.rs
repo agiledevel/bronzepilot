@@ -154,7 +154,9 @@ impl Database {
     /// the vault directly. The immediate transaction serializes first-key
     /// creation across processes that share this database file, preventing a
     /// second instance from overwriting a key after the first has encrypted
-    /// records with it. The transaction commits before the key is returned.
+    /// records with it. With existing ciphertext, the vault key must
+    /// authenticate a stored envelope before it can be used for persistence.
+    /// The transaction commits before the key is returned.
     ///
     /// # Errors
     ///
@@ -167,7 +169,46 @@ impl Database {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let key = vault.load_or_create_key()?;
+        // Start from ciphertext so an orphaned value cannot look like an empty store.
+        let sample = transaction
+            .query_row(
+                "SELECT e.reference_id, r.profile_id, r.value_kind \
+                 FROM encrypted_values e \
+                 LEFT JOIN credential_references r ON r.reference_id = e.reference_id \
+                 ORDER BY e.reference_id LIMIT 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let key = match sample {
+            Some((reference_id, Some(profile_id), Some(value_kind))) => {
+                let key = vault.load_key()?;
+                drop(
+                    Self::load_encrypted_value_from(
+                        &transaction,
+                        &profile_id,
+                        &reference_id,
+                        &value_kind,
+                        &key,
+                    )
+                    .map_err(|error| match error {
+                        StorageError::Encryption(_) | StorageError::MissingValue => {
+                            VaultError::InvalidKey.into()
+                        }
+                        other => other,
+                    })?,
+                );
+                key
+            }
+            Some(_) => return Err(VaultError::InvalidKey.into()),
+            None => vault.load_or_create_key()?,
+        };
         transaction.commit()?;
         Ok(key)
     }
@@ -495,8 +536,17 @@ impl Database {
         value_kind: &str,
         key: &EncryptionKey,
     ) -> Result<SecretBox<[u8]>, StorageError> {
-        let row = self
-            .connection
+        Self::load_encrypted_value_from(&self.connection, profile_id, reference_id, value_kind, key)
+    }
+
+    fn load_encrypted_value_from(
+        connection: &Connection,
+        profile_id: &str,
+        reference_id: &str,
+        value_kind: &str,
+        key: &EncryptionKey,
+    ) -> Result<SecretBox<[u8]>, StorageError> {
+        let row = connection
             .query_row(
                 "SELECT e.envelope_version, e.nonce, e.ciphertext \
                  FROM encrypted_values e \

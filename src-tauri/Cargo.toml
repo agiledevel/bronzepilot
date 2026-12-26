@@ -30,6 +30,7 @@ futures-util = { version = "=0.3.34", default-features = false, features = ["io"
 http = "=1.6.0"
 http-body = "=1.1.0"
 k8s-openapi = { version = "=0.29.0", default-features = false, features = ["v1_36"] }
+keyring-core = { version = "=1.1.1", default-features = false }
 kube = { version = "=5.3.0", default-features = false, features = [
   "client",
   "config",
@@ -85,16 +86,18 @@ name = "kubernetes-synthetic-apiserver"
 required-features = ["native-test"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "=3.6.3", default-features = false, features = [
+dbus-secret-service = { version = "=4.2.1", default-features = false, features = ["crypto-rust"] }
+dbus-secret-service-keyring-store = { version = "=1.1.0", default-features = false, features = [
   "crypto-rust",
-  "sync-secret-service",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-keyring = { version = "=3.6.3", default-features = false, features = ["apple-native"] }
+apple-native-keyring-store = { version = "=1.0.3", default-features = false, features = [
+  "keychain",
+] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-keyring = { version = "=3.6.3", default-features = false, features = ["windows-native"] }
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 
 [lints.rust]
 missing_docs = "deny"

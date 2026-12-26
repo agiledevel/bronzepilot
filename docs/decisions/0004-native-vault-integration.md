@@ -84,3 +84,47 @@ Primary references:
 - [KDE Wallet UTF-8 Secret Service limitation](https://docs.rs/keyring/3.6.3/keyring/#caveats)
 - [base64 0.22.1](https://docs.rs/base64/0.22.1/base64/)
 - [zeroize 1.9.1](https://docs.rs/zeroize/1.9.1/zeroize/)
+
+## TP14 amendment on 2026-12-26
+
+Use the approved split Keyring API. `keyring-core` 1.1.1 uses an explicit
+store per access, with `dbus-secret-service-keyring-store` 1.1.0 on Linux,
+`apple-native-keyring-store` 1.0.3 on macOS, and
+`windows-native-keyring-store` 1.1.0 on Windows. The Keychain uses its login
+domain and the Windows store uses the legacy `account.service` target.
+
+Linux searches for the exact target across collections before resolving the
+default alias. The Linux-only `dbus-secret-service` 4.2.1 dependency uses the
+same system D-Bus and Rust crypto path. It exposes the actual collection path
+and collection-scoped search that the split store keeps private. The adapter
+checks the exact parent of each returned item and unlocks only the selected
+item. A missing alias, ambiguous result, or incomplete lookup fails closed.
+The split store provides readback after an initial miss. Before creation, the
+D-Bus adapter checks the current alias and repeats the exact and legacy
+searches. It creates with replacement disabled, then checks the alias again
+and requires exactly one exact match whose object path is the returned path.
+A failed confirmation can leave the created item present. Retry starts again
+with lookup. The D-Bus service has no transaction combining these calls.
+A late legacy insertion can escape the pre-create search. An alias change
+between checks, or a secret change at the same item path, can also escape
+confirmation. The exact-path check establishes identity at the time of the
+recheck. Cross-client uniqueness and atomicity remain outside that guarantee.
+
+With existing ciphertext, persistent import and retry load the vault key
+read-only and authenticate one stored envelope inside the immediate database
+transaction. The authentication read uses the stored profile, reference,
+and value kind. A wrong or missing key or a corrupt selected envelope blocks
+persistence. The key check authenticates only the selected envelope. Every
+other envelope is authenticated when read. The caller can still choose
+session-only storage. Previously retained session values stay in memory if a
+retry fails.
+
+Synthetic checks cover platform identity, lookup order, the alias transport,
+ambiguity, and failed retry with existing ciphertext. Native restart, upgrade,
+and failure qualification remain open on all three platforms. The
+[qualification procedure](../verification/tp14-vaults.md) records the separate
+restart contract and machine authorization required for those checks.
+
+- [Owner decision](https://github.com/agiledevel/bronzepilot/issues/23#issuecomment-8101657045)
+- [Non-replacing creation and existing-record authentication approval](https://github.com/agiledevel/bronzepilot/issues/23#issuecomment-8103096825)
+- [Secret Service object paths and collection search](https://specifications.freedesktop.org/secret-service/latest-single/)

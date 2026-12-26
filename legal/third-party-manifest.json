@@ -1,11 +1,11 @@
 {
   "coverage": {
-    "cargo": 490,
-    "components": 626,
+    "cargo": 468,
+    "components": 604,
     "go": 35,
     "npm": 101,
-    "textBytes": 4719522,
-    "texts": 1038
+    "textBytes": 4565110,
+    "texts": 1000
   },
   "components": [
     {
@@ -2184,6 +2184,33 @@
     },
     {
       "ecosystem": "cargo",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "name": "apple-native-keyring-store",
+      "notes": [],
+      "selectedLicense": "MIT",
+      "source": "https://crates.io/api/v1/crates/apple-native-keyring-store/1.0.3/download",
+      "targets": [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "texts": [
+        {
+          "bytes": 10842,
+          "origin": "upstream",
+          "provenance": "cargo:apple-native-keyring-store@1.0.3/LICENSE-APACHE",
+          "sha256": "78ebc2ea2a1cec9cbec2e1a6fc15e73474fe22bdad7575518e7f4628651d49c4"
+        },
+        {
+          "bytes": 1062,
+          "origin": "upstream",
+          "provenance": "cargo:apple-native-keyring-store@1.0.3/LICENSE-MIT",
+          "sha256": "157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d"
+        }
+      ],
+      "version": "1.0.3"
+    },
+    {
+      "ecosystem": "cargo",
       "declaredLicense": "Apache-2.0 WITH LLVM-exception",
       "name": "ar_archive_writer",
       "notes": [],
@@ -2328,32 +2355,6 @@
         }
       ],
       "version": "0.3.6"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "async-trait",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/async-trait/0.1.92/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 9723,
-          "origin": "upstream",
-          "provenance": "cargo:async-trait@0.1.92/LICENSE-APACHE",
-          "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
-        },
-        {
-          "bytes": 1023,
-          "origin": "upstream",
-          "provenance": "cargo:async-trait@0.1.92/LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ],
-      "version": "0.1.92"
     },
     {
       "ecosystem": "cargo",
@@ -3168,32 +3169,6 @@
     },
     {
       "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "cfg_aliases",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/cfg_aliases/0.2.2/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1076,
-          "origin": "upstream",
-          "provenance": "cargo:cfg_aliases@0.2.2/LICENSE",
-          "sha256": "31b94860253d8ec7b4529f51901044d3b459d6292d996504a36b1bae3a36a812"
-        },
-        {
-          "bytes": 1472,
-          "origin": "upstream",
-          "provenance": "cargo:cfg_aliases@0.2.2/NOTICES.md",
-          "sha256": "1e2b7ade3fb228130408b9990cae6a7618eb314c75aa0b164bfe485d9d9756ee"
-        }
-      ],
-      "version": "0.2.2"
-    },
-    {
-      "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
       "name": "chacha20",
       "notes": [],
@@ -3991,6 +3966,32 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
+      "name": "dbus-secret-service-keyring-store",
+      "notes": [],
+      "selectedLicense": "MIT",
+      "source": "https://crates.io/api/v1/crates/dbus-secret-service-keyring-store/1.1.0/download",
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "texts": [
+        {
+          "bytes": 10842,
+          "origin": "upstream",
+          "provenance": "cargo:dbus-secret-service-keyring-store@1.1.0/LICENSE-APACHE",
+          "sha256": "78ebc2ea2a1cec9cbec2e1a6fc15e73474fe22bdad7575518e7f4628651d49c4"
+        },
+        {
+          "bytes": 1062,
+          "origin": "upstream",
+          "provenance": "cargo:dbus-secret-service-keyring-store@1.1.0/LICENSE-MIT",
+          "sha256": "157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d"
+        }
+      ],
+      "version": "1.1.0"
+    },
+    {
+      "ecosystem": "cargo",
+      "declaredLicense": "MIT OR Apache-2.0",
       "name": "deranged",
       "notes": [],
       "selectedLicense": "MIT",
@@ -4618,26 +4619,6 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT",
-      "name": "endi",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/endi/1.1.1/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1023,
-          "origin": "upstream",
-          "provenance": "cargo:endi@1.1.1/LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ],
-      "version": "1.1.1"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT",
       "name": "enum-ordinalize",
       "notes": [],
       "selectedLicense": "MIT",
@@ -4680,58 +4661,6 @@
         }
       ],
       "version": "4.4.2"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "enumflags2",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/enumflags2/0.7.12/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 9715,
-          "origin": "upstream",
-          "provenance": "cargo:enumflags2@0.7.12/LICENSE-APACHE",
-          "sha256": "41ba8a366e4129d0b7551f8b98211f59635b2e30c0a3c7845e828e2a7ce42064"
-        },
-        {
-          "bytes": 1077,
-          "origin": "upstream",
-          "provenance": "cargo:enumflags2@0.7.12/LICENSE-MIT",
-          "sha256": "2e3edd2716fb15616e867bd53f724f0906732242e9ae76bb1faad1d88f7eeebd"
-        }
-      ],
-      "version": "0.7.12"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "enumflags2_derive",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/enumflags2_derive/0.7.12/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 9696,
-          "origin": "upstream",
-          "provenance": "cargo:enumflags2_derive@0.7.12/LICENSE-APACHE",
-          "sha256": "68d7c3ae5b131ec533fb33a9fd63753eb82fac77d7597bb5058a5af07adf9f06"
-        },
-        {
-          "bytes": 1054,
-          "origin": "upstream",
-          "provenance": "cargo:enumflags2_derive@0.7.12/LICENSE-MIT",
-          "sha256": "d13669f0eaff9b7015bff0d8637297213b53d9f239826636c07a15633acf7052"
-        }
-      ],
-      "version": "0.7.12"
     },
     {
       "ecosystem": "cargo",
@@ -6247,32 +6176,6 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
-      "name": "hex",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/hex/0.4.3/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 11358,
-          "origin": "upstream",
-          "provenance": "cargo:hex@0.4.3/LICENSE-APACHE",
-          "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
-        },
-        {
-          "bytes": 1125,
-          "origin": "upstream",
-          "provenance": "cargo:hex@0.4.3/LICENSE-MIT",
-          "sha256": "f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9"
-        }
-      ],
-      "version": "0.4.3"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
       "name": "hkdf",
       "notes": [],
       "selectedLicense": "MIT",
@@ -7409,10 +7312,10 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
-      "name": "keyring",
+      "name": "keyring-core",
       "notes": [],
       "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/keyring/3.6.3/download",
+      "source": "https://crates.io/api/v1/crates/keyring-core/1.1.1/download",
       "targets": [
         "aarch64-apple-darwin",
         "x86_64-apple-darwin",
@@ -7423,17 +7326,17 @@
         {
           "bytes": 10842,
           "origin": "upstream",
-          "provenance": "cargo:keyring@3.6.3/LICENSE-APACHE",
+          "provenance": "cargo:keyring-core@1.1.1/LICENSE-APACHE",
           "sha256": "78ebc2ea2a1cec9cbec2e1a6fc15e73474fe22bdad7575518e7f4628651d49c4"
         },
         {
           "bytes": 1062,
           "origin": "upstream",
-          "provenance": "cargo:keyring@3.6.3/LICENSE-MIT",
+          "provenance": "cargo:keyring-core@1.1.1/LICENSE-MIT",
           "sha256": "157cc607717b1b372a69f6b4526f6ad18c1279af9f3267835cca2943f37bc07d"
         }
       ],
-      "version": "3.6.3"
+      "version": "1.1.1"
     },
     {
       "ecosystem": "cargo",
@@ -8199,26 +8102,6 @@
     },
     {
       "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "nix",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/nix/0.29.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1097,
-          "origin": "upstream",
-          "provenance": "cargo:nix@0.29.0/LICENSE",
-          "sha256": "66e3ee1fa7f909ad3c612d556f2a0cdabcd809ad6e66f3b0605015ac64841b70"
-        }
-      ],
-      "version": "0.29.0"
-    },
-    {
-      "ecosystem": "cargo",
       "declaredLicense": "Apache-2.0 OR MIT",
       "name": "nohash-hasher",
       "notes": [],
@@ -8941,32 +8824,6 @@
         }
       ],
       "version": "2.10.1"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "ordered-stream",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/ordered-stream/0.2.1/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 10847,
-          "origin": "upstream",
-          "provenance": "cargo:ordered-stream@0.2.1/LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "bytes": 1023,
-          "origin": "upstream",
-          "provenance": "cargo:ordered-stream@0.2.1/LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ],
-      "version": "0.2.1"
     },
     {
       "ecosystem": "cargo",
@@ -9763,32 +9620,6 @@
     },
     {
       "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "ppv-lite86",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/ppv-lite86/0.2.21/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 10854,
-          "origin": "upstream",
-          "provenance": "cargo:ppv-lite86@0.2.21/LICENSE-APACHE",
-          "sha256": "0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a"
-        },
-        {
-          "bytes": 1076,
-          "origin": "upstream",
-          "provenance": "cargo:ppv-lite86@0.2.21/LICENSE-MIT",
-          "sha256": "4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f"
-        }
-      ],
-      "version": "0.2.21"
-    },
-    {
-      "ecosystem": "cargo",
       "declaredLicense": "MIT",
       "name": "precomputed-hash",
       "notes": [],
@@ -10070,70 +9901,6 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
-      "name": "rand",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/rand/0.8.8/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 569,
-          "origin": "upstream",
-          "provenance": "cargo:rand@0.8.8/COPYRIGHT",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "bytes": 9724,
-          "origin": "upstream",
-          "provenance": "cargo:rand@0.8.8/LICENSE-APACHE",
-          "sha256": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab"
-        },
-        {
-          "bytes": 1117,
-          "origin": "upstream",
-          "provenance": "cargo:rand@0.8.8/LICENSE-MIT",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
-        }
-      ],
-      "version": "0.8.8"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "rand_chacha",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/rand_chacha/0.3.1/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 569,
-          "origin": "upstream",
-          "provenance": "cargo:rand_chacha@0.3.1/COPYRIGHT",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "bytes": 10849,
-          "origin": "upstream",
-          "provenance": "cargo:rand_chacha@0.3.1/LICENSE-APACHE",
-          "sha256": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf"
-        },
-        {
-          "bytes": 1117,
-          "origin": "upstream",
-          "provenance": "cargo:rand_chacha@0.3.1/LICENSE-MIT",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
-        }
-      ],
-      "version": "0.3.1"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
       "name": "rand_core",
       "notes": [],
       "selectedLicense": "MIT",
@@ -10165,38 +9932,6 @@
         }
       ],
       "version": "0.10.1"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "rand_core",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/rand_core/0.6.4/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 569,
-          "origin": "upstream",
-          "provenance": "cargo:rand_core@0.6.4/COPYRIGHT",
-          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
-        },
-        {
-          "bytes": 10282,
-          "origin": "upstream",
-          "provenance": "cargo:rand_core@0.6.4/LICENSE-APACHE",
-          "sha256": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51"
-        },
-        {
-          "bytes": 1117,
-          "origin": "upstream",
-          "provenance": "cargo:rand_core@0.6.4/LICENSE-MIT",
-          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
-        }
-      ],
-      "version": "0.6.4"
     },
     {
       "ecosystem": "cargo",
@@ -10854,32 +10589,6 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
-      "name": "secret-service",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/secret-service/4.0.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 10847,
-          "origin": "upstream",
-          "provenance": "cargo:secret-service@4.0.0/LICENSE-APACHE",
-          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
-        },
-        {
-          "bytes": 1069,
-          "origin": "upstream",
-          "provenance": "cargo:secret-service@4.0.0/LICENSE-MIT",
-          "sha256": "0d13fdf5615ccc7e7123b58b5c88b0d2bbabe345cd70b94e094ee44034db5be6"
-        }
-      ],
-      "version": "4.0.0"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
       "name": "security-framework",
       "notes": [],
       "selectedLicense": "MIT",
@@ -11461,32 +11170,6 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
-      "name": "sha1",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/sha1/0.10.7/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 10849,
-          "origin": "upstream",
-          "provenance": "cargo:sha1@0.10.7/LICENSE-APACHE",
-          "sha256": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5"
-        },
-        {
-          "bytes": 1138,
-          "origin": "upstream",
-          "provenance": "cargo:sha1@0.10.7/LICENSE-MIT",
-          "sha256": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
-        }
-      ],
-      "version": "0.10.7"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
       "name": "sha2",
       "notes": [],
       "selectedLicense": "MIT",
@@ -11861,32 +11544,6 @@
         }
       ],
       "version": "0.1.25"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "static_assertions",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/static_assertions/1.1.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 11358,
-          "origin": "upstream",
-          "provenance": "cargo:static_assertions@1.1.0/LICENSE-APACHE",
-          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
-        },
-        {
-          "bytes": 1072,
-          "origin": "upstream",
-          "provenance": "cargo:static_assertions@1.1.0/LICENSE-MIT",
-          "sha256": "ea084a2373ebc1f0902c09266e7bf25a05ab3814c1805bb017ffa7308f90c061"
-        }
-      ],
-      "version": "1.1.0"
     },
     {
       "ecosystem": "cargo",
@@ -14393,6 +14050,32 @@
     {
       "ecosystem": "cargo",
       "declaredLicense": "MIT OR Apache-2.0",
+      "name": "windows-native-keyring-store",
+      "notes": [],
+      "selectedLicense": "MIT",
+      "source": "https://crates.io/api/v1/crates/windows-native-keyring-store/1.1.0/download",
+      "targets": [
+        "x86_64-pc-windows-msvc"
+      ],
+      "texts": [
+        {
+          "bytes": 11043,
+          "origin": "upstream",
+          "provenance": "cargo:windows-native-keyring-store@1.1.0/LICENSE-APACHE",
+          "sha256": "c50e49cbc9917204c7e1d9c046342069e839c4947ef8c6027d23a3184ae73706"
+        },
+        {
+          "bytes": 1087,
+          "origin": "upstream",
+          "provenance": "cargo:windows-native-keyring-store@1.1.0/LICENSE-MIT",
+          "sha256": "1b9916aeb17b63b74372d5493b6c6ce828eef2853e1dc48ac2bba701f148920c"
+        }
+      ],
+      "version": "1.1.0"
+    },
+    {
+      "ecosystem": "cargo",
+      "declaredLicense": "MIT OR Apache-2.0",
       "name": "windows-numerics",
       "notes": [],
       "selectedLicense": "MIT",
@@ -14500,32 +14183,6 @@
       "name": "windows-sys",
       "notes": [],
       "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/windows-sys/0.60.2/download",
-      "targets": [
-        "x86_64-pc-windows-msvc"
-      ],
-      "texts": [
-        {
-          "bytes": 11351,
-          "origin": "upstream",
-          "provenance": "cargo:windows-sys@0.60.2/license-apache-2.0",
-          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
-        },
-        {
-          "bytes": 1141,
-          "origin": "upstream",
-          "provenance": "cargo:windows-sys@0.60.2/license-mit",
-          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
-        }
-      ],
-      "version": "0.60.2"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "windows-sys",
-      "notes": [],
-      "selectedLicense": "MIT",
       "source": "https://crates.io/api/v1/crates/windows-sys/0.61.2/download",
       "targets": [
         "x86_64-pc-windows-msvc"
@@ -14545,32 +14202,6 @@
         }
       ],
       "version": "0.61.2"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "windows-targets",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/windows-targets/0.53.5/download",
-      "targets": [
-        "x86_64-pc-windows-msvc"
-      ],
-      "texts": [
-        {
-          "bytes": 11351,
-          "origin": "upstream",
-          "provenance": "cargo:windows-targets@0.53.5/license-apache-2.0",
-          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
-        },
-        {
-          "bytes": 1141,
-          "origin": "upstream",
-          "provenance": "cargo:windows-targets@0.53.5/license-mit",
-          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
-        }
-      ],
-      "version": "0.53.5"
     },
     {
       "ecosystem": "cargo",
@@ -14623,32 +14254,6 @@
         }
       ],
       "version": "0.1.7"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT OR Apache-2.0",
-      "name": "windows_x86_64_msvc",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.53.1/download",
-      "targets": [
-        "x86_64-pc-windows-msvc"
-      ],
-      "texts": [
-        {
-          "bytes": 11351,
-          "origin": "upstream",
-          "provenance": "cargo:windows_x86_64_msvc@0.53.1/license-apache-2.0",
-          "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
-        },
-        {
-          "bytes": 1141,
-          "origin": "upstream",
-          "provenance": "cargo:windows_x86_64_msvc@0.53.1/license-mit",
-          "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
-        }
-      ],
-      "version": "0.53.1"
     },
     {
       "ecosystem": "cargo",
@@ -14793,26 +14398,6 @@
     },
     {
       "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "xdg-home",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/xdg-home/1.3.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1023,
-          "origin": "upstream",
-          "provenance": "cargo:xdg-home@1.3.0/LICENSE-MIT",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ],
-      "version": "1.3.0"
-    },
-    {
-      "ecosystem": "cargo",
       "declaredLicense": "Unicode-3.0",
       "name": "yoke",
       "notes": [],
@@ -14856,66 +14441,6 @@
         }
       ],
       "version": "0.8.4"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "zbus",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/zbus/4.4.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1080,
-          "origin": "upstream",
-          "provenance": "cargo:zbus@4.4.0/LICENSE",
-          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
-        }
-      ],
-      "version": "4.4.0"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "zbus_macros",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/zbus_macros/4.4.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1080,
-          "origin": "upstream",
-          "provenance": "cargo:zbus_macros@4.4.0/LICENSE",
-          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
-        }
-      ],
-      "version": "4.4.0"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "zbus_names",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/zbus_names/3.0.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1023,
-          "origin": "upstream",
-          "provenance": "cargo:zbus_names@3.0.0/LICENSE",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ],
-      "version": "3.0.0"
     },
     {
       "ecosystem": "cargo",
@@ -15170,66 +14695,6 @@
         }
       ],
       "version": "1.0.23"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "zvariant",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/zvariant/4.2.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1080,
-          "origin": "upstream",
-          "provenance": "cargo:zvariant@4.2.0/LICENSE",
-          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
-        }
-      ],
-      "version": "4.2.0"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "zvariant_derive",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/zvariant_derive/4.2.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1080,
-          "origin": "upstream",
-          "provenance": "cargo:zvariant_derive@4.2.0/LICENSE",
-          "sha256": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
-        }
-      ],
-      "version": "4.2.0"
-    },
-    {
-      "ecosystem": "cargo",
-      "declaredLicense": "MIT",
-      "name": "zvariant_utils",
-      "notes": [],
-      "selectedLicense": "MIT",
-      "source": "https://crates.io/api/v1/crates/zvariant_utils/2.1.0/download",
-      "targets": [
-        "x86_64-unknown-linux-gnu"
-      ],
-      "texts": [
-        {
-          "bytes": 1023,
-          "origin": "upstream",
-          "provenance": "cargo:zvariant_utils@2.1.0/LICENSE",
-          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
-        }
-      ],
-      "version": "2.1.0"
     },
     {
       "ecosystem": "go",
@@ -16075,7 +15540,7 @@
   ],
   "generatedBy": "pnpm notices:generate",
   "inputs": {
-    "cargoLockSha256": "6a81d76b4551fa33730e0f5dd244238303a27f003210a31c8af1588b8303694d",
+    "cargoLockSha256": "200284cea66276db03e64e104b08eb7f45ca05f3776dfcd47c9ce2768c42981e",
     "goSumSha256": "d1f7ef97046826947f3f9ca77372158130cd32888fae89cd7050173d81aa6c81",
     "pnpmLockSha256": "3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12",
     "registrySha256": "775df2fb7f564c3715d2f3639a55b7740d4ba0c5cd0bec3396754798f4ca5b21",
@@ -16093,9 +15558,9 @@
     ]
   },
   "notices": {
-    "bytes": 5299176,
+    "bytes": 5125673,
     "path": "legal/THIRD-PARTY-NOTICES.txt",
-    "sha256": "4863cf28c6ca22f7f67294ce4234a79ff1aea36c086d142c0750390402967c74"
+    "sha256": "3c62cf5fe74961e7b86370db6505789979d77f818b9fabc8a7150fb21dd885a3"
   },
   "policy": "docs/decisions/0020-dependency-notice-generation.md",
   "schemaVersion": 1

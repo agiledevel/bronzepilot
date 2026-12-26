@@ -3,11 +3,25 @@
 use std::sync::Mutex;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use keyring::{Entry, Error as KeyringError};
+use keyring_core::{Entry, Error as KeyringError};
 use secrecy::SecretBox;
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+#[path = "vault/contract.rs"]
+mod contract;
+
+#[cfg(test)]
+#[path = "vault/alias_contract.rs"]
+mod alias_contract;
+
+#[cfg(test)]
+#[path = "vault/linux_create_contract.rs"]
+mod linux_create_contract;
+mod provider;
+
 use super::EncryptionKey;
+use provider::native_entry;
 
 const SERVICE_NAME: &str = "dev.bronzepilot.encryption-key";
 const ACCOUNT_NAME: &str = "default";
@@ -77,7 +91,11 @@ impl PlatformVault {
     }
 
     fn entry(&self) -> Result<Entry, VaultError> {
-        Entry::new(SERVICE_NAME, ACCOUNT_NAME).map_err(|_| VaultError::Unavailable)
+        #[cfg(test)]
+        if let Some(entry) = contract::seam::entry_override() {
+            return entry;
+        }
+        native_entry(SERVICE_NAME, ACCOUNT_NAME)
     }
 }
 
@@ -102,28 +120,38 @@ impl MasterKeyVault for PlatformVault {
 }
 
 fn load_entry(entry: &Entry) -> Result<EncryptionKey, VaultError> {
-    match entry.get_password() {
-        Ok(encoded) => key_from_encoded(encoded),
-        Err(_) => Err(VaultError::Unavailable),
-    }
+    read_entry_key(entry)?.ok_or(VaultError::Unavailable)
 }
 
 fn load_or_create_entry(entry: &Entry) -> Result<EncryptionKey, VaultError> {
+    if let Some(key) = read_entry_key(entry)? {
+        return Ok(key);
+    }
+    let key = generate_key()?;
+    let encoded = Zeroizing::new(STANDARD.encode(key.expose_to_vault()));
+    entry
+        .set_password(encoded.as_str())
+        .map_err(|_| VaultError::Unavailable)?;
+    Ok(key)
+}
+
+fn read_entry_key(entry: &Entry) -> Result<Option<EncryptionKey>, VaultError> {
     match entry.get_password() {
-        Ok(encoded) => key_from_encoded(encoded),
-        Err(KeyringError::NoEntry) => {
-            let key = generate_key()?;
-            let encoded = Zeroizing::new(STANDARD.encode(key.expose_to_vault()));
-            entry
-                .set_password(encoded.as_str())
-                .map_err(|_| VaultError::Unavailable)?;
-            Ok(key)
+        Ok(encoded) => key_from_encoded(encoded).map(Some),
+        Err(KeyringError::NoEntry) => Ok(None),
+        Err(KeyringError::BadEncoding(bytes)) => {
+            drop(Zeroizing::new(bytes));
+            Err(VaultError::InvalidKey)
         }
         Err(_) => Err(VaultError::Unavailable),
     }
 }
 
 fn generate_key() -> Result<EncryptionKey, VaultError> {
+    #[cfg(test)]
+    if contract::seam::entropy_failure() {
+        return Err(VaultError::RandomUnavailable);
+    }
     let mut bytes = Box::new([0_u8; 32]);
     getrandom::fill(bytes.as_mut_slice()).map_err(|_| VaultError::RandomUnavailable)?;
     Ok(EncryptionKey::from_secret(SecretBox::new(bytes)))
@@ -156,7 +184,7 @@ fn key_from_encoded(encoded: String) -> Result<EncryptionKey, VaultError> {
 mod tests {
     use secrecy::{ExposeSecret, SecretBox};
 
-    use super::{VaultError, key_from_bytes, key_from_encoded, load_or_create_entry};
+    use super::{VaultError, key_from_bytes, key_from_encoded, load_or_create_entry, native_entry};
     use crate::storage::{Database, ProfileMetadata};
 
     #[test]
@@ -179,7 +207,7 @@ mod tests {
     #[ignore = "requires an unlocked native OS credential vault"]
     fn native_vault_key_survives_database_reopen() {
         let account = format!("integration-{}", std::process::id());
-        let entry = keyring::Entry::new("dev.bronzepilot.integration", &account)
+        let entry = native_entry("dev.bronzepilot.integration", &account)
             .unwrap_or_else(|_| panic!("native vault entry should be valid"));
         let database_dir = tempfile::tempdir()
             .unwrap_or_else(|_| panic!("temporary database directory should be created"));

@@ -84,7 +84,14 @@ Persistent key initialization obtains the key through
 `Database::load_or_create_master_key`, which holds SQLite's immediate write
 reservation while consulting the vault. Instances sharing a database file
 therefore cannot race to generate and replace the first key before writing
-records. Every storage command runs on the blocking pool, never on the main
+records. The same transaction checks whether encrypted values already exist.
+When they do, import and retry load the existing key and authenticate one
+stored envelope with its original identity. Other envelopes are authenticated
+when they are read. A missing or wrong key or a corrupt
+selected envelope blocks persistence and leaves ciphertext intact. Restore
+access to the original vault key and retry, or explicitly choose session-only
+storage while persistence is unavailable.
+Every storage command runs on the blocking pool, never on the main
 thread, so a pending vault prompt cannot freeze the window. If a user retries
 the vault while session-only values are still in
 memory, new imports become persistent and the old values remain in memory; the
