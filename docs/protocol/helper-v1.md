@@ -176,7 +176,10 @@ on the same process, including during probe startup and streaming. Status
 reports helper readiness. Talos node health comes from the probe. Independent
 admission gates and single-slot inboxes allow one status exchange and one
 probe. Waiting probes stay outside the owner task until the probe slot is
-free. A dropped status caller's dispatched response is still drained.
+free. Admission registers session cancellation before the owner can receive
+the probe. The owner skips the credential write when it sees cancellation
+before dispatch.
+A dropped status caller's dispatched response is still drained.
 Dropping the probe caller requests cancellation and the slot stays occupied
 through cleanup.
 

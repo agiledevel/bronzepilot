@@ -2,7 +2,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex},
     time::Duration,
 };
 
@@ -14,15 +13,13 @@ use tokio::{
 use crate::contracts::{ApplicationErrorDto, HelperStatusDto, TalosProbeEventDto};
 
 use super::{
-    service::{application_error, project_status, talos_probe_error},
+    service::{ProbeAdmission, application_error, project_status, talos_probe_error},
     supervisor::{HelperStatus, HelperSupervisor, ProbeControl, SupervisorError, TalosProbeInput},
 };
 
 pub(super) const HELPER_DEADLINE: Duration = Duration::from_secs(5);
 // The helper has 12 s to return a classified startup timeout first.
 const PROBE_STARTUP_DEADLINE: Duration = Duration::from_secs(15);
-
-pub(super) type ActiveProbe = Arc<StdMutex<Option<(String, watch::Sender<bool>)>>>;
 
 type ProbeEvents = Box<dyn FnMut(TalosProbeEventDto) -> Result<(), ()> + Send>;
 
@@ -51,10 +48,9 @@ pub(super) struct ProbeCall {
     pub executable: PathBuf,
     pub input: TalosProbeInput,
     pub on_event: ProbeEvents,
-    pub cancel: watch::Sender<bool>,
     pub cancellation: watch::Receiver<bool>,
     pub reply: oneshot::Sender<Result<(), ApplicationErrorDto>>,
-    pub _gate: OwnedMutexGuard<()>,
+    pub _admission: ProbeAdmission,
 }
 
 pub(super) struct Owner {
@@ -65,11 +61,11 @@ pub(super) struct Owner {
 }
 
 impl Owner {
-    pub(super) fn start(active: ActiveProbe) -> Self {
+    pub(super) fn start() -> Self {
         let (status, statuses) = mpsc::channel(1);
         let (probe, probes) = mpsc::channel(1);
         let (shutdown, stopping) = watch::channel(false);
-        let task = tokio::spawn(run(statuses, probes, stopping, active));
+        let task = tokio::spawn(run(statuses, probes, stopping));
         Self {
             status,
             probe,
@@ -92,7 +88,6 @@ async fn run(
     mut statuses: mpsc::Receiver<StatusCall>,
     mut probes: mpsc::Receiver<ProbeCall>,
     mut stopping: watch::Receiver<bool>,
-    active: ActiveProbe,
 ) {
     let mut child = None;
     while !*stopping.borrow() {
@@ -109,7 +104,7 @@ async fn run(
             }
             Some(call) = probes.recv() => {
                 if !call.reply.is_closed() && !*stopping.borrow() {
-                    probe(&mut child, call, &active, &mut statuses, stopping.clone()).await;
+                    probe(&mut child, call, &mut statuses, stopping.clone()).await;
                 }
             }
         }
@@ -146,35 +141,20 @@ async fn status(
 async fn probe(
     child: &mut Option<HelperSupervisor>,
     call: ProbeCall,
-    active: &ActiveProbe,
     statuses: &mut mpsc::Receiver<StatusCall>,
     stopping: watch::Receiver<bool>,
 ) {
-    let registered = if let Ok(mut active) = active.lock() {
-        *active = Some((call.input.session_id.clone(), call.cancel));
-        true
-    } else {
-        false
-    };
     let mut control = ProbeControl::new(statuses, stopping);
-    let result = if registered {
-        let result = probe_on_child(
-            child,
-            &call.executable,
-            call.input,
-            call.cancellation,
-            call.on_event,
-            &call.reply,
-            &mut control,
-        )
-        .await;
-        if let Ok(mut active) = active.lock() {
-            active.take();
-        }
-        result
-    } else {
-        Err(SupervisorError::ResponseMismatch)
-    };
+    let result = probe_on_child(
+        child,
+        &call.executable,
+        call.input,
+        call.cancellation,
+        call.on_event,
+        &call.reply,
+        &mut control,
+    )
+    .await;
     let retire = result.is_err();
     let _ = call.reply.send(result.map_err(talos_probe_error));
     if control.has_status()
@@ -194,6 +174,9 @@ async fn probe_on_child(
     reply: &oneshot::Sender<Result<(), ApplicationErrorDto>>,
     control: &mut ProbeControl<'_>,
 ) -> Result<(), SupervisorError> {
+    if *cancellation.borrow() {
+        return Ok(());
+    }
     if child.is_none() {
         *child = Some(start(executable).await?);
     }
@@ -202,6 +185,9 @@ async fn probe_on_child(
     };
     if reply.is_closed() || control.is_stopping() {
         return Err(SupervisorError::ChildExited);
+    }
+    if *cancellation.borrow() {
+        return Ok(());
     }
     if !supervisor
         .status()

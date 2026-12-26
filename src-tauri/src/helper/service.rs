@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, Mutex as StdMutex},
 };
 
-use tokio::sync::{Mutex, oneshot, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, oneshot, watch};
 use zeroize::Zeroizing;
 
 use crate::contracts::{
@@ -13,7 +13,7 @@ use crate::contracts::{
 };
 
 use super::{
-    owner::{ActiveProbe, Owner, ProbeCall, StatusCall},
+    owner::{Owner, ProbeCall, StatusCall},
     supervisor::{SupervisorError, TalosProbeFailure, TalosProbeInput},
 };
 
@@ -21,6 +21,23 @@ use super::{
 struct Lifecycle {
     owner: Option<Arc<Owner>>,
     closed: bool,
+}
+
+type ActiveProbe = Arc<StdMutex<Option<(String, watch::Sender<bool>)>>>;
+
+/// Keeps the cancellation registration visible through handoff and cleanup.
+pub(super) struct ProbeAdmission {
+    active: ActiveProbe,
+    _gate: OwnedMutexGuard<()>,
+}
+
+impl Drop for ProbeAdmission {
+    fn drop(&mut self) {
+        // Clear registration before releasing the gate to the next probe.
+        if let Ok(mut active) = self.active.lock() {
+            active.take();
+        }
+    }
 }
 
 /// Owns the lazy helper task and admits one status and one probe at a time.
@@ -65,9 +82,9 @@ impl HelperService {
     /// Starts one authenticated Talos probe and forwards only bounded DTOs.
     ///
     /// The service owns both the supervised helper and cancellation sender. A
-    /// second probe waits for the active subscription to finish. The event
-    /// callback should be the native channel adapter; a closed renderer
-    /// channel cancels the helper subscription.
+    /// second probe waits for the active subscription to finish. The admitted
+    /// probe is cancellable before the owner receives it. A closed native
+    /// event channel cancels the helper subscription.
     ///
     /// # Errors
     ///
@@ -86,10 +103,21 @@ impl HelperService {
         F: FnMut(TalosProbeEventDto) -> Result<(), ()> + Send + 'static,
     {
         let gate = self.probe_gate.clone().lock_owned().await;
-        let owner = self.owner().map_err(talos_probe_error)?;
         let (cancel, cancellation) = watch::channel(false);
+        {
+            let mut active = self
+                .active_probe
+                .lock()
+                .map_err(|_| talos_probe_error(SupervisorError::ResponseMismatch))?;
+            *active = Some((session_id.clone(), cancel.clone()));
+        }
+        let admission = ProbeAdmission {
+            active: self.active_probe.clone(),
+            _gate: gate,
+        };
+        let owner = self.owner().map_err(talos_probe_error)?;
         let (reply, result) = oneshot::channel();
-        let _cancel_on_drop = CancelOnDrop(cancel.clone());
+        let _cancel_on_drop = CancelOnDrop(cancel);
         owner
             .probe
             .send(ProbeCall {
@@ -101,10 +129,9 @@ impl HelperService {
                     session_id,
                 },
                 on_event: Box::new(on_event),
-                cancel,
                 cancellation,
                 reply,
-                _gate: gate,
+                _admission: admission,
             })
             .await
             .map_err(|_| talos_probe_error(SupervisorError::ChildExited))?;
@@ -156,7 +183,7 @@ impl HelperService {
         }
         Ok(lifecycle
             .owner
-            .get_or_insert_with(|| Arc::new(Owner::start(self.active_probe.clone())))
+            .get_or_insert_with(|| Arc::new(Owner::start()))
             .clone())
     }
 }
