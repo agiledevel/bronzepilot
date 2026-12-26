@@ -32,3 +32,11 @@ Linux and Windows on x86-64, and macOS 13.3 or later on Apple Silicon and Intel.
 - [Product design](docs/design.md): the full feature list and the reasons behind it
 - [Roadmap](docs/implementation-plan.md): what is being built, and in which order
 - [Contributing](CONTRIBUTING.md): build it from source and work on it
+
+## Licence
+
+Copyright (C) 2026 the Bronzepilot authors.
+
+Bronzepilot is free software under the [GNU General Public License, version 3](LICENSE) only (`GPL-3.0-only`). You may use, study, share and change it, at work too. If you distribute it, changed or not, pass on the source code and the same rights. It comes without any warranty.
+
+Third-party components keep their own licences, listed in the [third-party notices](legal/THIRD-PARTY-NOTICES.txt).

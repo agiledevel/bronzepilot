@@ -34,3 +34,7 @@ Live cluster tests are separate. They run only against the [approved disposable 
 ## Submit it
 
 Use Angular commit messages, such as `feat(clusters): add connection validation`. Keep tests and documentation in the same change as the behavior, and fill in the pull request template. [CI and releases](docs/ci-release.md) explains the hosted checks and how packages are built.
+
+## Licence of contributions
+
+Bronzepilot is licensed under [GPL-3.0-only](LICENSE), and so is every contribution to it. Submit only work that you are allowed to license this way. A new shipped dependency needs a licence that is [compatible with it](docs/decisions/0026-gpl-3-licence.md).

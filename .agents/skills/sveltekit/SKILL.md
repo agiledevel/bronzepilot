@@ -28,3 +28,7 @@ A filesystem router, data loading tied to routes, server rendering and prerender
 - Do not keep per-user data in module-level variables on the server: the process is shared between requests. Use `event.locals`, cookies, or context.
 - Read page state from `$app/state` (`page`, `navigating`, `updated`). `$app/stores` is removed in SvelteKit 3.
 - Use `<a href>` for navigation and `goto` only for programmatic navigation.
+
+---
+
+Adapted from the SvelteKit documentation, which is under the [MIT licence](LICENSE.txt).

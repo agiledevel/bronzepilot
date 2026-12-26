@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { PACKAGED_FILE_NAMES, inspectPayload } from "./payload";
+import { LICENSE_PATH, PACKAGED_FILE_NAMES, inspectPayload } from "./payload";
 import { MANIFEST_PATH, NOTICES_PATH, renderNotices } from "./render";
 import type { CollectedNotices } from "./types";
 
@@ -55,7 +55,8 @@ function payload(files: Readonly<Record<string, string | undefined>>): string {
   return root;
 }
 
-const expected = { manifest: rendered.manifestJson, notices: rendered.notices };
+const license = "GNU GENERAL PUBLIC LICENSE\n";
+const expected = { license, manifest: rendered.manifestJson, notices: rendered.notices };
 
 afterEach(() => {
   for (const root of temporaryRoots.splice(0)) {
@@ -68,6 +69,7 @@ describe("packaged legal payload inspection", () => {
     const root = payload({
       [PACKAGED_FILE_NAMES[0] ?? ""]: rendered.notices,
       [PACKAGED_FILE_NAMES[1] ?? ""]: rendered.manifestJson,
+      [LICENSE_PATH]: license,
     });
     const report = inspectPayload({ expected, payloadRoot: root });
     expect(report.problems).toEqual([]);
@@ -77,7 +79,10 @@ describe("packaged legal payload inspection", () => {
   });
 
   it("reports a missing packaged file", () => {
-    const root = payload({ [PACKAGED_FILE_NAMES[0] ?? ""]: rendered.notices });
+    const root = payload({
+      [PACKAGED_FILE_NAMES[0] ?? ""]: rendered.notices,
+      [LICENSE_PATH]: license,
+    });
     const report = inspectPayload({ expected, payloadRoot: root });
     expect(report.problems).toEqual([
       {
@@ -85,6 +90,21 @@ describe("packaged legal payload inspection", () => {
         kind: "missing",
         path: PACKAGED_FILE_NAMES[1],
       },
+    ]);
+  });
+
+  it("reports a missing and an altered application licence", () => {
+    const files = {
+      [PACKAGED_FILE_NAMES[0] ?? ""]: rendered.notices,
+      [PACKAGED_FILE_NAMES[1] ?? ""]: rendered.manifestJson,
+    };
+    const problems = (root: string): string[] =>
+      inspectPayload({ expected, payloadRoot: root }).problems.map(
+        (problem) => `${problem.path}:${problem.kind}`,
+      );
+    expect(problems(payload(files))).toEqual(["LICENSE:missing"]);
+    expect(problems(payload({ ...files, [LICENSE_PATH]: "other terms\n" }))).toEqual([
+      "LICENSE:tampered",
     ]);
   });
 
@@ -101,11 +121,11 @@ describe("packaged legal payload inspection", () => {
     const root = payload({
       [PACKAGED_FILE_NAMES[0] ?? ""]: rendered.notices,
       [PACKAGED_FILE_NAMES[1] ?? ""]: "{}",
-      LICENSE: "extra",
+      "EXTRA.txt": "extra",
     });
     const report = inspectPayload({ expected, payloadRoot: root });
     const kinds = report.problems.map((problem) => `${problem.path}:${problem.kind}`);
-    expect(kinds).toContain("LICENSE:unexpected");
+    expect(kinds).toContain("EXTRA.txt:unexpected");
     expect(kinds).toContain(`${PACKAGED_FILE_NAMES[1] ?? ""}:malformed`);
     expect(kinds).toContain(`${PACKAGED_FILE_NAMES[1] ?? ""}:tampered`);
     expect(MANIFEST_PATH.endsWith(PACKAGED_FILE_NAMES[1] ?? "")).toBe(true);

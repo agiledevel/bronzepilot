@@ -508,9 +508,12 @@ describe("notice CLI on a synthetic graph", () => {
     mkdirSync(payload, { recursive: true });
     copyFileSync(join(root, NOTICES_PATH), join(payload, "THIRD-PARTY-NOTICES.txt"));
     copyFileSync(join(root, MANIFEST_PATH), join(payload, "third-party-manifest.json"));
-    expect(run(root, graph, ["check-packaged", payload]).message).toContain(
-      "matches the committed artifacts",
-    );
+    const check = (): string => run(root, graph, ["check-packaged", payload]).message;
+    expect(check).toThrow("LICENSE is missing from the repository root");
+    write(join(root, "LICENSE"), "application terms\n");
+    expect(check).toThrow("LICENSE: missing");
+    write(join(payload, "LICENSE"), "application terms\n");
+    expect(check()).toContain("matches the committed artifacts: 3 files");
     write(
       join(payload, "THIRD-PARTY-NOTICES.txt"),
       `${read(join(payload, "THIRD-PARTY-NOTICES.txt"))}tampered\n`,

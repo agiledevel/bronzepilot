@@ -263,7 +263,8 @@ retargets an open tab.
    Returning to a view restores its filter, sort, selection and scroll position.
 5. Deliver the command palette, the shortcuts and the menus from one command
    list, zoom to 200%, a copy action on full names, and the cluster in the window
-   title. The `/` shortcut acts only in a list.
+   title. Add an About view with the version, the [licence](decisions/0026-gpl-3-licence.md),
+   the missing warranty and the address of the source code. The `/` shortcut acts only in a list.
 6. Agree the shared list and detail pattern of the [UI and UX
    review](ux-review.md#2-change-in-the-milestone-2-plan) here. M2.5 and M2.7
    both build on it.

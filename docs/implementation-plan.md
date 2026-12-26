@@ -35,7 +35,6 @@ Only the owner can do these. Agents prepare them and then wait.
 | Action                                                                                                                    | Needed for                         | Until then                    |
 | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------- |
 | Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                        | TP01, and so every other row       | Nothing starts                |
-| Choose a licence (Apache-2.0 is recommended)                                                                              | TP17, then TP06 and TP31           | Other rows continue           |
 | Search the trademark registers for the name                                                                               | TP18, then TP31                    | No public package             |
 | Accept or reject the foundation, in writing                                                                               | TP09, then milestone 2             | Foundation fixes continue     |
 | Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                | TP22                               | The design stays as it is     |
@@ -58,32 +57,31 @@ Only the owner can do these. Agents prepare them and then wait.
 | 2    | TP11            | TP05             | TP11 changes the helper pipes, so it comes before live stream evidence |
 | 3    | TP13            | TP03, then TP12  | One fixture session covers both live rows                              |
 | 4    | TP08, harness   | TP04             | Kubernetes 1.36 needs the fixture that step 3 releases                 |
-| 5    | TP17            | TP06, after TP17 | Package evidence must carry the final licence                          |
-| 6    | TP08, final run | TP07, first      | Budgets are measured on the final package                              |
+| 5    | TP06            | TP07, after TP06 | Packages are scanned once they install and run                         |
+| 6    | TP08, final run | —                | Budgets are measured on the final package                              |
 | 7    | TP09            | —                | Collects every result for the owner                                    |
 
 TP15 follows TP07 when the owner can push the tag. TP10 and TP14 wait for machines. TP18 waits for the owner and blocks only TP31.
 
-| Key  | Outcome                                                       | Depends on                       | Implementer                        | Reserves                              |
-| ---- | ------------------------------------------------------------- | -------------------------------- | ---------------------------------- | ------------------------------------- |
-| TP01 | `main` builds and every scheduled workflow is green           | Owner merge                      | Orchestrator confirms, SOL repairs | —                                     |
-| TP02 | Talos 1.14 patch and fixture versions refreshed               | TP01                             | SOL                                | Talos fixture                         |
-| TP03 | Stalled Talos streams proved on a live node                   | TP02, TP11                       | SOL                                | Talos fixture                         |
-| TP04 | Kubernetes 1.35, 1.36 and 1.37 qualified                      | TP02                             | SOL                                | Docker daemon; Talos fixture for 1.36 |
-| TP05 | Clean Ubuntu 22.04 and Fedora desktop guests                  | TP01                             | SOL                                | KVM                                   |
-| TP06 | Installed AppImage, DEB and RPM qualified                     | TP05, TP17                       | SOL                                | KVM, Talos fixture                    |
-| TP07 | Final Linux artifacts scanned and checked                     | TP06                             | Haiku                              | —                                     |
-| TP08 | Performance harness and enforced budgets                      | TP01; final run on TP07          | SOL                                | A quiet machine for the final run     |
-| TP09 | Foundation accepted on Linux                                  | TP02–TP08, TP11–TP13, TP16, TP17 | Haiku                              | Owner                                 |
-| TP10 | Installed macOS and Windows packages qualified                | TP07                             | SOL                                | Mac, Windows 11 machine               |
-| TP11 | Helper status never waits for a probe                         | TP01                             | SOL                                | Helper protocol                       |
-| TP12 | Live cancellation during a reconnect attempt                  | TP02, TP11                       | SOL                                | Talos fixture                         |
-| TP13 | First migration does not fail with `DatabaseBusy`             | TP01                             | SOL                                | —                                     |
-| TP14 | Credential vault crate moved to keyring 4                     | TP01                             | SOL                                | macOS and Windows vaults              |
-| TP15 | One release published end to end as a draft                   | TP07                             | Haiku                              | Owner tag                             |
-| TP16 | The shell shows only applied context and leaves room for data | TP01                             | Haiku                              | —                                     |
-| TP17 | Licence added                                                 | TP01                             | Haiku                              | Owner                                 |
-| TP18 | Name cleared for a public package                             | TP01                             | Haiku                              | Owner                                 |
+| Key  | Outcome                                                       | Depends on                 | Implementer                        | Reserves                              |
+| ---- | ------------------------------------------------------------- | -------------------------- | ---------------------------------- | ------------------------------------- |
+| TP01 | `main` builds and every scheduled workflow is green           | Owner merge                | Orchestrator confirms, SOL repairs | —                                     |
+| TP02 | Talos 1.14 patch and fixture versions refreshed               | TP01                       | SOL                                | Talos fixture                         |
+| TP03 | Stalled Talos streams proved on a live node                   | TP02, TP11                 | SOL                                | Talos fixture                         |
+| TP04 | Kubernetes 1.35, 1.36 and 1.37 qualified                      | TP02                       | SOL                                | Docker daemon; Talos fixture for 1.36 |
+| TP05 | Clean Ubuntu 22.04 and Fedora desktop guests                  | TP01                       | SOL                                | KVM                                   |
+| TP06 | Installed AppImage, DEB and RPM qualified                     | TP05                       | SOL                                | KVM, Talos fixture                    |
+| TP07 | Final Linux artifacts scanned and checked                     | TP06                       | Haiku                              | —                                     |
+| TP08 | Performance harness and enforced budgets                      | TP01; final run on TP07    | SOL                                | A quiet machine for the final run     |
+| TP09 | Foundation accepted on Linux                                  | TP02–TP08, TP11–TP13, TP16 | Haiku                              | Owner                                 |
+| TP10 | Installed macOS and Windows packages qualified                | TP07                       | SOL                                | Mac, Windows 11 machine               |
+| TP11 | Helper status never waits for a probe                         | TP01                       | SOL                                | Helper protocol                       |
+| TP12 | Live cancellation during a reconnect attempt                  | TP02, TP11                 | SOL                                | Talos fixture                         |
+| TP13 | First migration does not fail with `DatabaseBusy`             | TP01                       | SOL                                | —                                     |
+| TP14 | Credential vault crate moved to keyring 4                     | TP01                       | SOL                                | macOS and Windows vaults              |
+| TP15 | One release published end to end as a draft                   | TP07                       | Haiku                              | Owner tag                             |
+| TP16 | The shell shows only applied context and leaves room for data | TP01                       | Haiku                              | —                                     |
+| TP18 | Name cleared for a public package                             | TP01                       | Haiku                              | Owner                                 |
 
 ## Foundation rows
 
@@ -149,7 +147,6 @@ Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows
 - **TP14.** keyring 4 restructures the credential backends. Accept with store, restart and failure evidence on each OS, and remove [decision 0017](decisions/0017-keyring-zbus-advisory-applicability.md)'s records if its unused crates leave the lockfile.
 - **TP15.** Must finish before the preview, TP31, which uses the same path. The parallel asset builds and the gated draft have only been linted. Do not push a tag to obtain test installers; use the qualification workflow.
 - **TP16.** Section 1 of the [UI and UX review](ux-review.md#1-correct-now), with its row counts as acceptance. The first item needs a regression test that edits the namespace during a live watch.
-- **TP17.** Accept when the owner's licence is in `LICENSE`, in every package manifest and in the contents of the built packages, and the dependency notices still pass.
 - **TP18.** Accept when the owner's trademark search is recorded in [0025](decisions/0025-rename-to-bronzepilot.md) with registers, date and result. The owner registered the domains on 2026-12-26. Agents do not judge the legal result.
 
 ## Milestone 2 rows
@@ -171,7 +168,7 @@ Starts after TP09. [Milestone 2](milestone-2.md) holds the full specification of
 | TP28 | Details, events and read-only YAML            | [M2.8](milestone-2.md#m28--add-safe-resource-details-events-and-read-only-yaml)             | SOL redaction, Haiku views | Kubernetes fixture             |
 | TP30 | Read-only Pod logs                            | [M2.10](milestone-2.md#m210--add-read-only-pod-logs)                                        | SOL backend, Haiku views   | Kubernetes fixture             |
 | TP29 | Milestone qualified, handoff to TP40 recorded | [M2.9](milestone-2.md#m29--qualify-the-milestone-and-prepare-the-creation-handoff)          | SOL                        | All fixtures, owner            |
-| TP31 | Read-only preview published                   | [Below](#tp31--read-only-preview)                                                           | Haiku prepares             | TP15, TP17, TP18, owner tag    |
+| TP31 | Read-only preview published                   | [Below](#tp31--read-only-preview)                                                           | Haiku prepares             | TP15, TP18, owner tag          |
 
 ### TP31 — Read-only preview
 

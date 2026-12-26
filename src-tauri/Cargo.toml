@@ -3,6 +3,7 @@ name = "bronzepilot"
 version = "0.1.0"
 description = "Talos and Kubernetes desktop management"
 edition = "2024"
+license = "GPL-3.0-only"
 rust-version = "1.100"
 publish = false
 default-run = "bronzepilot"

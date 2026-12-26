@@ -11,7 +11,7 @@ Locked inputs:
   pnpm-lock.yaml            sha256 3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12
   src-tauri/Cargo.lock      sha256 6a81d76b4551fa33730e0f5dd244238303a27f003210a31c8af1588b8303694d
   helper/go.sum             sha256 491ff5a447c75e1c1825d0d54cef3f6f44ba21790bc88335d301492a0c405602
-  legal/sources/registry.json sha256 5b7e3d02191e0236774cbc0163d986787ce43db54dba33ccc7eee75d5ba1905d
+  legal/sources/registry.json sha256 775df2fb7f564c3715d2f3639a55b7740d4ba0c5cd0bec3396754798f4ca5b21
 
 Scope:
   npm    101 production packages (frontend assets, workers and CSS)
@@ -19,7 +19,7 @@ Scope:
   go     35 modules (bundled helper binary)
   Cargo targets: aarch64-apple-darwin, x86_64-apple-darwin, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu
   Go targets:    darwin/amd64, darwin/arm64, linux/amd64, windows/amd64
-  Texts: 1037 files, 4718035 bytes
+  Texts: 1038 files, 4719522 bytes
 
 Development-only packages, test harnesses and first-party application code are excluded.
 Upstream licence and notice texts are reproduced verbatim; line endings are preserved.
@@ -85458,10 +85458,11 @@ SOFTWARE.
 [cargo] webview2-com-sys 0.39.1
 ================================================================================
 Declared license: MIT
-Selected license: MIT
+Selected license: MIT AND BSD-3-Clause
 Redistributed by: x86_64-pc-windows-msvc
 Source: https://crates.io/api/v1/crates/webview2-com-sys/0.39.1/download
 Curated override: The published crate omits its license file; the repository LICENSE at the published commit is the project's MIT text.
+Note: On Windows this crate links Microsoft's WebView2Loader from the WebView2 SDK 1.0.3800.47, which has its own BSD-style licence.
 --------------------------------------------------------------------------------
 Text: curated copy of an upstream file at curated:upstream/webview2-rs-LICENSE.txt
 Upstream: https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE
@@ -85489,6 +85490,40 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+Text: curated copy of an upstream file at curated:upstream/webview2-sdk-LICENSE.txt
+Upstream: https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47/License
+sha256 0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55, 1487 bytes
+--------------------------------------------------------------------------------
+
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors 
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 [cargo] winapi-util 0.1.11

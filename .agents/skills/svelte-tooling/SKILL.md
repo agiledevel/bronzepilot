@@ -49,3 +49,7 @@ The Svelte team publishes tooling for coding agents in [sveltejs/ai-tools](https
 - **Skills and subagent.** `svelte-code-writer` (how to call the CLI above), `svelte-core-bestpractices` (the guidance condensed in the [svelte](../svelte/SKILL.md) skill), and a `svelte-file-editor` subagent definition. They ship in plugins for Claude Code, Codex CLI, GitHub Copilot CLI, Cursor, and OpenCode.
 
 These tools fetch and run an unpinned package and, in remote mode, send source code to an external service. They are optional aids, not project gates: use them only where running unpinned tooling is acceptable, and never as a substitute for `svelte-check`, the linter, or the tests.
+
+---
+
+Adapted from the Svelte CLI documentation, which is under the [MIT licence](LICENSE.txt).

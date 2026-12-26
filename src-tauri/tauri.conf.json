@@ -30,6 +30,7 @@
     "icon": ["icons/icon.png", "icons/icon.ico"],
     "resources": {
       "binaries/": "binaries/",
+      "../LICENSE": "legal/LICENSE",
       "../legal/THIRD-PARTY-NOTICES.txt": "legal/THIRD-PARTY-NOTICES.txt",
       "../legal/third-party-manifest.json": "legal/third-party-manifest.json"
     }

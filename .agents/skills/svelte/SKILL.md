@@ -47,3 +47,7 @@ Write runes-mode Svelte 5. Do not write Svelte 4 syntax; [legacy.md](references/
 ## Verify
 
 Type errors in scripts and templates, unused CSS, and accessibility warnings are reported by `svelte-check`; see [svelte-tooling](../svelte-tooling/SKILL.md). Compiler warnings such as `state_referenced_locally` or an `a11y_*` code name a real defect: fix the cause instead of silencing it with `<!-- svelte-ignore -->`.
+
+---
+
+Adapted from the Svelte documentation, which is under the [MIT licence](LICENSE.txt).

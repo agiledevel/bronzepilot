@@ -4,8 +4,8 @@
     "components": 626,
     "go": 35,
     "npm": 101,
-    "textBytes": 4718035,
-    "texts": 1037
+    "textBytes": 4719522,
+    "texts": 1038
   },
   "components": [
     {
@@ -14089,9 +14089,11 @@
       "ecosystem": "cargo",
       "declaredLicense": "MIT",
       "name": "webview2-com-sys",
-      "notes": [],
+      "notes": [
+        "On Windows this crate links Microsoft's WebView2Loader from the WebView2 SDK 1.0.3800.47, which has its own BSD-style licence."
+      ],
       "overrideReason": "The published crate omits its license file; the repository LICENSE at the published commit is the project's MIT text.",
-      "selectedLicense": "MIT",
+      "selectedLicense": "MIT AND BSD-3-Clause",
       "source": "https://crates.io/api/v1/crates/webview2-com-sys/0.39.1/download",
       "targets": [
         "x86_64-pc-windows-msvc"
@@ -14103,6 +14105,13 @@
           "provenance": "curated:upstream/webview2-rs-LICENSE.txt",
           "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73",
           "source": "https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE"
+        },
+        {
+          "bytes": 1487,
+          "origin": "curated-upstream",
+          "provenance": "curated:upstream/webview2-sdk-LICENSE.txt",
+          "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55",
+          "source": "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47/License"
         }
       ],
       "version": "0.39.1"
@@ -16069,7 +16078,7 @@
     "cargoLockSha256": "6a81d76b4551fa33730e0f5dd244238303a27f003210a31c8af1588b8303694d",
     "goSumSha256": "491ff5a447c75e1c1825d0d54cef3f6f44ba21790bc88335d301492a0c405602",
     "pnpmLockSha256": "3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12",
-    "registrySha256": "5b7e3d02191e0236774cbc0163d986787ce43db54dba33ccc7eee75d5ba1905d",
+    "registrySha256": "775df2fb7f564c3715d2f3639a55b7740d4ba0c5cd0bec3396754798f4ca5b21",
     "cargoTargets": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin",
@@ -16084,9 +16093,9 @@
     ]
   },
   "notices": {
-    "bytes": 5297122,
+    "bytes": 5299176,
     "path": "legal/THIRD-PARTY-NOTICES.txt",
-    "sha256": "fc62c7e731f1fd10712143c2f81915f3e4456c433519dd3e00e603616da87874"
+    "sha256": "ca9ac5ca61353b7bb915a049c57002be3c835ea4719b75a303bae0cab4d56b89"
   },
   "policy": "docs/decisions/0020-dependency-notice-generation.md",
   "schemaVersion": 1
