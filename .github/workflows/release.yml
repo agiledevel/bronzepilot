@@ -42,6 +42,11 @@ jobs:
         env:
           RELEASE_MODE: release
           RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      # Fails before any build when the version's reviewed target file is missing or invalid.
+      - name: Validate the reviewed draft selection
+        run: node scripts/draft-assets.ts select
+        env:
+          RELEASE_VERSION: ${{ steps.metadata.outputs.version }}
 
   qa:
     needs: source
@@ -92,32 +97,43 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      RELEASE_SHA: ${{ needs.source.outputs.revision }}
+      RELEASE_REVISION: ${{ needs.source.outputs.revision }}
+      RELEASE_VERSION: ${{ needs.source.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.source.outputs.revision }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      # Each matrix artifact lands in its own directory; nothing is merged.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: release-assets
-          merge-multiple: true
       - name: Generate Angular commit release notes
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
         with:
           version: v2.14.2
           config: cliff.toml
           args: ${{ needs.source.outputs.range }} --output release-notes.md
-      - name: Attach notes and create the reviewable draft
+      - name: Verify the matrix and stage the selected draft attachments
+        run: |
+          set -euo pipefail
+          node scripts/draft-assets.ts assemble --downloads release-assets --preview docs/release-preview.md --notes release-notes.md --output "${RUNNER_TEMP}/bronzepilot-draft-assets" --attachments "${RUNNER_TEMP}/bronzepilot-draft-attachments.txt"
+      - name: Create the reviewable draft
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.source.outputs.tag }}
-          RELEASE_SHA: ${{ needs.source.outputs.revision }}
         run: |
-          cat docs/release-preview.md release-notes.md > release-assets/CHANGELOG.md
-          cat release-assets/*-SHA256SUMS.txt > release-assets/SHA256SUMS.txt
-          cd release-assets
-          sha256sum --check SHA256SUMS.txt
-          cd ..
-          gh release create "$RELEASE_TAG" release-assets/* --verify-tag --target "$RELEASE_SHA" --draft --prerelease --title "Bronzepilot $RELEASE_TAG — preview" --notes-file release-assets/CHANGELOG.md
+          set -euo pipefail
+          staging="${RUNNER_TEMP}/bronzepilot-draft-assets"
+          (cd "$staging" && sha256sum --check --quiet SHA256SUMS.txt)
+          mapfile -t names < "${RUNNER_TEMP}/bronzepilot-draft-attachments.txt"
+          files=()
+          for name in "${names[@]}"; do files+=("${staging}/${name}"); done
+          gh release create "$RELEASE_TAG" "${files[@]}" --verify-tag --target "$RELEASE_SHA" --draft --prerelease --title "Bronzepilot $RELEASE_TAG — preview" --notes-file "${staging}/CHANGELOG.md"
