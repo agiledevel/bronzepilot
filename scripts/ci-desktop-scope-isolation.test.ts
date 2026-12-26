@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
 import {
@@ -177,7 +178,21 @@ function hookCase(
     const driver = join(c.root, "driver.mjs");
     const marker = join(c.root, "marker");
     const result = join(c.root, "result");
-    const trace = join(c.root, "git-trace");
+    const traceNames = [
+      "GIT_TRACE",
+      "GIT_TRACE_SETUP",
+      "GIT_TRACE_PERFORMANCE",
+      "GIT_TRACE_PACKET",
+      "GIT_TRACE_PACK_ACCESS",
+      "GIT_TRACE_PACKFILE",
+      "GIT_TRACE_CURL",
+      "GIT_TRACE_SHALLOW",
+      "GIT_TRACE_FSMONITOR",
+      "GIT_TRACE2",
+      "GIT_TRACE2_EVENT",
+      "GIT_TRACE2_PERF",
+    ];
+    const traces = traceNames.map((name) => join(c.root, name));
     const closed = join(c.root, "driver-closed");
     const descendantClosed = join(c.root, "descendant-closed");
     const moduleUrl = pathToFileURL(fixtureModule).href;
@@ -188,14 +203,19 @@ function hookCase(
 import { writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-process.env.GIT_TRACE = ${JSON.stringify(trace)};
-const signal = AbortSignal.timeout(${controlledTimeout ? 150 : 15000});
+for (const [index, name] of ${JSON.stringify(traceNames)}.entries()) process.env[name] = ${JSON.stringify(traces)}[index];
+process.env.GIT_FIXTURE_CONTROL = 'synthetic-control';
+const controller = new AbortController();
+const deadline = setTimeout(() => controller.abort(new Error('CALLER_CANCELLED')), ${controlledTimeout ? 150 : 15000});
+const signal = controller.signal;
 const runner = ${
         controlledTimeout
           ? `{
   async runGit(request) {
     if (request.args.join(' ') === 'rev-parse --local-env-vars') return ${JSON.stringify(gitNames.join("\n") + "\n")};
     if (request.args[0] !== 'init') throw new Error('Unexpected Git operation');
+    for (const name of ${JSON.stringify(traceNames)}) if (request.env[name] !== undefined) throw new Error('Git trace control reached fixture child');
+    if (request.env.GIT_FIXTURE_CONTROL !== 'synthetic-control') throw new Error('Unrelated environment value was lost');
     const program = ${JSON.stringify(childProgram)};
     const child = spawn(process.execPath, ['-e', program], { cwd: request.cwd, env: request.env, stdio: ['ignore','ignore','ignore','ipc'] });
     child.on('message', message => { if (message === 'descendant-closed') writeFileSync(${JSON.stringify(descendantClosed)}, 'closed'); });
@@ -203,7 +223,8 @@ const runner = ${
     request.signal.addEventListener('abort', stop, { once: true });
     if (request.signal.aborted) stop();
     await once(child, 'exit');
-    throw new Error('Git cancelled after owned descendant cleanup');
+    if (!(request.signal.reason instanceof Error) || request.signal.reason.message !== 'CALLER_CANCELLED') throw new Error('Unexpected cancellation cause');
+    throw new Error('CALLER_CANCELLED');
   }
 }`
           : "undefined"
@@ -215,7 +236,7 @@ try {
 } catch (error) {
   writeFileSync(${JSON.stringify(result)}, String(error));
   process.exitCode = 1;
-} finally { writeFileSync(${JSON.stringify(closed)}, 'closed'); }
+} finally { clearTimeout(deadline); writeFileSync(${JSON.stringify(closed)}, 'closed'); }
 `,
     );
     const common = resolve(c.main, c.git(c.main, "rev-parse", "--git-common-dir"));
@@ -265,7 +286,7 @@ try {
       result: existsSync(result) ? readFileSync(result, "utf8") : "missing",
       status,
       remaining: readdirSync(c.temp),
-      traceCreated: existsSync(trace),
+      traceCreated: traces.some((trace) => existsSync(trace)),
       driverClosed: existsSync(closed),
       descendantClosed: existsSync(descendantClosed),
       commandFailure,
@@ -293,7 +314,7 @@ function parseResult(text: string): { output: string; log: string; requests: num
   return { output: value.output, log: value.log, requests: value.requests };
 }
 
-async function stopOwnedChild(child: ReturnType<typeof spawn>): Promise<void> {
+async function stopOwnedChild(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (child.connected) child.send("stop");
   try {
@@ -372,6 +393,73 @@ describe("CI scope fixture isolation", () => {
     });
   }
 
+  it("enforces the real default Git runner deadline and reaps its child", async () => {
+    const c = createCase();
+    const controller = new AbortController();
+    const marker = join(c.root, "default-runner-started");
+    let owned: ChildProcess | undefined;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let failure = "";
+    let elapsed = 0;
+    try {
+      const before = snapshot(c);
+      vi.stubEnv("TMPDIR", c.temp);
+      vi.stubEnv("TMP", c.temp);
+      vi.stubEnv("TEMP", c.temp);
+      vi.stubEnv("GIT_DIR", c.git(c.linked, "rev-parse", "--absolute-git-dir"));
+      vi.stubEnv("GIT_OBJECT_DIRECTORY", join(c.main, ".git", "objects"));
+      const program = `const {writeFileSync}=require('node:fs'); const op=process.argv[1]; if(op==='rev-parse'){process.stdout.write(${JSON.stringify(gitNames.join("\n") + "\n")});}else if(op==='init'){writeFileSync(${JSON.stringify(marker)},'started');setTimeout(()=>process.exit(0),10000);}else{process.exit(2);}`;
+      const started = Date.now();
+      try {
+        await Promise.race([
+          scope(
+            {},
+            {
+              signal: controller.signal,
+              gitCommand: {
+                executable: process.execPath,
+                prefixArgs: ["-e", program, "--"],
+                onSpawn(child, args) {
+                  if (args[0] === "init") owned = child;
+                },
+              },
+            },
+          ),
+          new Promise<never>((_resolve, reject) => {
+            watchdog = setTimeout(() => {
+              controller.abort(new Error("OUTER_WATCHDOG"));
+              reject(new Error("OUTER_WATCHDOG"));
+            }, 12_000);
+          }),
+        ]);
+      } catch (error) {
+        failure = String(error);
+      }
+      elapsed = Date.now() - started;
+      if (watchdog !== undefined) clearTimeout(watchdog);
+      const reapedAtReturn =
+        owned !== undefined && (owned.exitCode !== null || owned.signalCode !== null);
+      if (owned !== undefined) await stopOwnedChild(owned);
+      const after = snapshot(c);
+      expect(after).toBe(before);
+      expect(readdirSync(c.temp)).toEqual([]);
+      expect(existsSync(marker)).toBe(true);
+      expect(controller.signal.aborted).toBe(false);
+      expect(reapedAtReturn).toBe(true);
+      expect(elapsed).toBeGreaterThanOrEqual(4500);
+      expect(elapsed).toBeLessThan(9000);
+      expect(failure).toContain("GIT_DEADLINE");
+      expect(failure).not.toContain("CALLER_CANCELLED");
+      expect(failure).not.toContain("OUTER_WATCHDOG");
+    } finally {
+      if (watchdog !== undefined) clearTimeout(watchdog);
+      controller.abort(new Error("TEST_CLEANUP"));
+      if (owned !== undefined) await stopOwnedChild(owned);
+      vi.unstubAllEnvs();
+      rmSync(c.root, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   it("awaits owned descendants and preserves snapshots after an outer deadline", async () => {
     const c = createCase();
     const controller = new AbortController();
@@ -410,7 +498,11 @@ describe("CI scope fixture isolation", () => {
                   });
                   owned = child;
                   child.on("message", (message) => {
-                    if (message === "ready") deadline = setTimeout(() => controller.abort(), 50);
+                    if (message === "ready")
+                      deadline = setTimeout(
+                        () => controller.abort(new Error("CALLER_CANCELLED")),
+                        50,
+                      );
                     if (message === "descendant-closed") descendantClosed = true;
                   });
                   request.signal.addEventListener(
@@ -423,15 +515,20 @@ describe("CI scope fixture isolation", () => {
                   if (request.signal.aborted && child.connected) child.send("stop");
                   await once(child, "exit");
                   settled = true;
-                  throw new Error("Git cancelled after owned child cleanup");
+                  if (
+                    !(request.signal.reason instanceof Error) ||
+                    request.signal.reason.message !== "CALLER_CANCELLED"
+                  )
+                    throw new Error("Unexpected cancellation cause");
+                  throw new Error("CALLER_CANCELLED");
                 },
               },
             },
           ),
           new Promise<never>((_resolve, reject) => {
             watchdog = setTimeout(() => {
-              controller.abort();
-              reject(new Error("Outer deadline expired"));
+              controller.abort(new Error("OUTER_WATCHDOG"));
+              reject(new Error("OUTER_WATCHDOG"));
             }, 10_000);
           }),
         ]);
@@ -448,7 +545,8 @@ describe("CI scope fixture isolation", () => {
       expect(readdirSync(c.temp)).toEqual([]);
       expect(descendantClosedAtReturn).toBe(true);
       expect(settledAtReturn).toBe(true);
-      expect(failure).toMatch(/cancel|abort|timeout/i);
+      expect(failure).toContain("CALLER_CANCELLED");
+      expect(failure).not.toContain("GIT_DEADLINE");
     } finally {
       if (deadline !== undefined) clearTimeout(deadline);
       if (watchdog !== undefined) clearTimeout(watchdog);
@@ -505,7 +603,8 @@ describe("CI scope fixture isolation", () => {
     expect(run.descendantClosed).toBe(true);
     expect(existsSync(run.root)).toBe(false);
     expect(run.status).not.toBe(0);
-    expect(run.result).toMatch(/cancel|abort|timeout/i);
+    expect(run.result).toContain("CALLER_CANCELLED");
+    expect(run.result).not.toContain("GIT_DEADLINE");
   }, 60_000);
 
   it("snapshots and cleans up when the outer hook command cannot start", () => {

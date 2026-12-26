@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
   mkdirSync,
@@ -60,10 +61,19 @@ export interface FixtureProcessRunner {
   runGit(request: FixtureGitRequest): Promise<string>;
 }
 
-/** Optional test-only subprocess and cooperative cancellation controls. */
+/** Test-only override for the default Git runner; it retains ownership and reports each child before it can settle. */
+export interface FixtureGitCommand {
+  readonly executable: string;
+  readonly prefixArgs: readonly string[];
+  /** Observe the owned child and logical Git arguments, excluding the executable prefix. */
+  readonly onSpawn: (child: ChildProcess, args: readonly string[]) => void;
+}
+
+/** Test-only subprocess and cancellation controls. Distinguish GIT_DEADLINE from CALLER_CANCELLED in errors. */
 export interface FixtureScopeOptions {
   readonly runner?: FixtureProcessRunner;
   readonly signal?: AbortSignal;
+  readonly gitCommand?: FixtureGitCommand;
 }
 
 /** Run one scenario, closing the evidence server and removing private files on failure. */
