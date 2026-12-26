@@ -21,7 +21,7 @@ shell is mounted, so popup content shares them, and removed on unmount.
   import { Navigation } from "@skeletonlabs/skeleton-svelte";
   import ClustersView from "../features/clusters/ClustersView.svelte";
   import WorkloadsView from "../features/kubernetes/WorkloadsView.svelte";
-  import CredentialsPanel from "../features/settings/CredentialsPanel.svelte";
+  import SettingsView from "../features/settings/SettingsView.svelte";
   import TalosProbePanel from "../features/talos/TalosProbePanel.svelte";
   import {
     credentialStorageSummary,
@@ -72,6 +72,12 @@ shell is mounted, so popup content shares them, and removed on unmount.
   const workloads = $derived(new KubernetesWorkloadsState(transport));
 
   const activeLabel = $derived(VIEWS.find((view) => view.id === activeView)?.label);
+  // The Workloads title names the applied context and namespace once a list is applied.
+  const viewTitle = $derived(
+    activeView === "workloads" && workloads.session !== null && workloads.appliedNamespace !== null
+      ? `${activeLabel} · ${workloads.session.context_label} · namespace ${workloads.appliedNamespace}`
+      : activeLabel,
+  );
   const menus = $derived([
     {
       label: "View",
@@ -93,17 +99,23 @@ shell is mounted, so popup content shares them, and removed on unmount.
       ],
     },
   ]);
+  // Primary identity (cluster, applied Kubernetes context) comes first and never truncates.
   const statusItems = $derived([
-    { label: "Cluster", value: "none connected" },
-    { label: "Talos", value: talosContextSummary(probe) },
+    { label: "Cluster", value: "none connected", primary: true },
     {
       label: "Kubernetes",
       value: kubernetesContextSummary({
         session: workloads.session,
-        namespace: workloads.namespace,
+        namespace: workloads.appliedNamespace,
       }),
+      primary: true,
     },
-    { label: "Credentials", value: credentialStorageSummary(shell.storageMode, shell.native) },
+    { label: "Talos", value: talosContextSummary(probe), primary: false },
+    {
+      label: "Credentials",
+      value: credentialStorageSummary(shell.storageMode, shell.native),
+      primary: false,
+    },
   ]);
 
   $effect(() => {
@@ -179,8 +191,8 @@ shell is mounted, so popup content shares them, and removed on unmount.
         </Navigation>
       </nav>
 
-      <main class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">
-        <h1 class="mb-4 h4">{activeLabel}</h1>
+      <main class="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4">
+        <h1 class="mb-2 shrink-0 h4">{viewTitle}</h1>
         {#if activeView === "home"}
           <ClustersView />
         {:else if activeView === "talos"}
@@ -188,7 +200,7 @@ shell is mounted, so popup content shares them, and removed on unmount.
         {:else if activeView === "workloads"}
           <WorkloadsView {workloads} />
         {:else}
-          <CredentialsPanel {shell} />
+          <SettingsView {shell} />
         {/if}
       </main>
     </div>

@@ -15,21 +15,29 @@ export interface TalosContextStatus {
   readonly probeEvent: TalosProbeEventDto | null;
 }
 
-/** The Kubernetes session and namespace named by the persistent status bar. */
+/**
+ * The Kubernetes context and applied namespace named by the persistent status
+ * bar. Only an applied list is shown; an unsubmitted draft never appears here.
+ */
 export interface KubernetesContextStatus {
   /** Open backend session, or `null` when no Kubernetes context is open. */
   readonly session: KubernetesSessionDto | null;
-  /** Namespace currently selected for the next Pod list. */
-  readonly namespace: string;
+  /** Namespace of the applied Pod list, or `null` before one is applied. */
+  readonly namespace: string | null;
 }
 
-/** Names the Kubernetes context, backend session, and current namespace. */
+/**
+ * Names the Kubernetes context label and, once a list is applied, its
+ * namespace. The backend session ID is deliberately omitted: it is internal
+ * and not useful to an operator.
+ */
 export function kubernetesContextSummary(status: KubernetesContextStatus): string {
   if (status.session === null) {
     return "no session";
   }
-  const namespace = status.namespace.trim() || "no namespace selected";
-  return `${status.session.context_label} · ${status.session.session_id} · namespace ${namespace}`;
+  const label = status.session.context_label;
+  const namespace = status.namespace?.trim() ?? "";
+  return namespace === "" ? label : `${label} · namespace ${namespace}`;
 }
 
 /**

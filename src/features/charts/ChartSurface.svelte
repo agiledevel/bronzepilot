@@ -3,7 +3,7 @@
 The lazily loaded synthetic chart surface.
 
 This component and its uPlot imports are never part of the initial shell chunk:
-Home imports it only after the user opens the chart. The chart host is owned by
+The Diagnostics page imports it only after the user opens the chart. The chart host is owned by
 the chart attachment, which admits aligned replacement windows, updates or
 recreates the single instance, follows the shell appearance, and releases the
 instance and every observer on unmount. Because a canvas is not accessible on

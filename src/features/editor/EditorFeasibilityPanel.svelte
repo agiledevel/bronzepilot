@@ -1,6 +1,6 @@
 <!--
 @component
-The Home view's synthetic editor feasibility surface.
+The Diagnostics page's synthetic editor feasibility surface.
 
 It shows the target identity, the resource counters that prove worker/model/
 listener ownership, and one persistent toggle button. The editor component is

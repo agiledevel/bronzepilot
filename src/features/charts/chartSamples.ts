@@ -2,7 +2,7 @@ import { CHART_SAMPLE_LIMIT, CHART_SERIES_LIMIT } from "./chartSnapshot";
 import type { ChartProposal } from "./chartSnapshot";
 
 /**
- * Synthetic chart proposals generated on demand by the Home surface.
+ * Synthetic chart proposals generated on demand by the Diagnostics surface.
  *
  * The owner retains only the requested kind and a small sequence number; every
  * timestamp and value array is materialized synchronously when the chart

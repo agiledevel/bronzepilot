@@ -100,15 +100,22 @@ export class KubernetesWorkloadsState {
     return this.#transport !== undefined;
   }
 
-  /** Current complete-snapshot query identity, or `null` before a list request. */
+  /**
+   * Applied complete-snapshot query identity, or `null` before a list request
+   * for the open session. Editing the draft fields never changes it; only
+   * {@link listPods} creates a new applied key.
+   */
   get queryKey(): KubernetesPodQueryKey | null {
-    const requested = this.#queryKey;
+    const applied = this.#queryKey;
     const session = this.session;
-    if (requested === null || session === null) {
-      return null;
-    }
-    const current = this.#makeQueryKey(session.session_id, requested[8]);
-    return requested.every((part, index) => part === current[index]) ? requested : null;
+    return applied !== null && session !== null && applied[2] === session.session_id
+      ? applied
+      : null;
+  }
+
+  /** Namespace of the applied snapshot, or `null` before a list is applied. */
+  get appliedNamespace(): string | null {
+    return this.queryKey?.[3] ?? null;
   }
 
   /** Returns reactive TanStack options for the current query identity. */
@@ -194,6 +201,17 @@ export class KubernetesWorkloadsState {
     }
   }
 
+  /**
+   * Restores the draft fields from the applied query, or the documented initial
+   * values before one is applied. It never issues a request.
+   */
+  restoreDraft(): void {
+    const applied = this.queryKey;
+    this.namespace = applied?.[3] ?? "default";
+    this.labelSelector = applied?.[5] ?? "";
+    this.fieldSelector = applied?.[6] ?? "";
+  }
+
   /** Starts a Pod snapshot request using the current session and query fields. */
   listPods(): void {
     if (this.#transport === undefined || this.session === null || this.busy) {
@@ -205,9 +223,11 @@ export class KubernetesWorkloadsState {
     this.hasRequestedPods = true;
     this.#live.clear();
     this.watchPods = [];
-    if (this.#watchIdentity !== null) {
-      this.stopWatch().catch(() => undefined);
-    }
+    // A replacement invalidates an active, acquiring, or late watch for the old
+    // key. The status is reset synchronously; a late acquisition releases itself.
+    this.stopWatch().catch(() => undefined);
+    this.watchStatus = "stopped";
+    this.watchError = null;
   }
 
   /** Opens an acknowledged live watch for the currently requested Pod query. */
@@ -218,10 +238,16 @@ export class KubernetesWorkloadsState {
     if (transport === undefined || session === null || queryKey === null) {
       return;
     }
-    await this.stopWatch();
-    const request = (this.#watchRequest += 1);
+    // The token is taken before any await, so a later apply or stop always
+    // supersedes this start, even while the previous lease is still releasing.
+    const previous = this.#detachWatch();
+    const request = this.#watchRequest;
     this.watchError = null;
     this.watchStatus = this.#live.size > 0 ? "stale" : "connecting";
+    await this.#releaseWatch(previous, request);
+    if (request !== this.#watchRequest) {
+      return;
+    }
     const [, , sessionId, namespace, , labelSelector, fieldSelector] = queryKey;
     try {
       const lease = await acquireKubernetesPodWatch(
@@ -234,7 +260,7 @@ export class KubernetesWorkloadsState {
         !this.#isCurrentWatchQuery(queryKey) ||
         lease.identity.session_id !== sessionId
       ) {
-        await lease.release();
+        await this.#releaseWatch(lease, request);
         return;
       }
       this.#watchIdentity = {
@@ -269,6 +295,11 @@ export class KubernetesWorkloadsState {
           "The Kubernetes API could not continue this watch. Reconnect to try again.";
       }
     } catch (cause: unknown) {
+      // A superseded acquisition owns no state; its replacement or stop already
+      // reset the projection, so its failure must not reach the new view.
+      if (request !== this.#watchRequest) {
+        return;
+      }
       this.#watchIdentity = null;
       this.#watchLease = null;
       this.#watchQuery = null;
@@ -280,22 +311,40 @@ export class KubernetesWorkloadsState {
 
   /** Stops this view's watch while retaining its session and last projection. */
   async stopWatch(): Promise<void> {
-    const transport = this.#transport;
+    const lease = this.#detachWatch();
+    const request = this.#watchRequest;
+    if (this.watchStatus !== "stale" && this.watchStatus !== "failed") {
+      this.watchStatus = "stopped";
+    }
+    await this.#releaseWatch(lease, request);
+  }
+
+  /**
+   * Supersedes the current watch. It advances the request token and detaches
+   * the identity synchronously, so no late acquisition, event or stop can
+   * publish into a successor. The caller must release the returned lease.
+   */
+  #detachWatch(): KubernetesPodWatchLease | null {
     const lease = this.#watchLease;
     this.#watchRequest += 1;
     this.#watchIdentity = null;
     this.#watchLease = null;
     this.#watchQuery = null;
     this.#staging = null;
-    if (transport !== undefined && lease !== null) {
-      try {
-        await lease.release();
-      } catch (cause: unknown) {
+    return lease;
+  }
+
+  /** Releases a detached lease. A failure is shown only while its request is still current. */
+  async #releaseWatch(lease: KubernetesPodWatchLease | null, request: number): Promise<void> {
+    if (lease === null) {
+      return;
+    }
+    try {
+      await lease.release();
+    } catch (cause: unknown) {
+      if (request === this.#watchRequest) {
         this.watchError = safeActionError(cause, "The Kubernetes watch could not be stopped.");
       }
-    }
-    if (this.watchStatus !== "stale" && this.watchStatus !== "failed") {
-      this.watchStatus = "stopped";
     }
   }
 
@@ -331,12 +380,12 @@ export class KubernetesWorkloadsState {
   dispose(): void {
     const transport = this.#transport;
     const session = this.session;
+    const lease = this.#detachWatch();
+    const stop = lease === null ? Promise.resolve() : lease.release();
     if (transport !== undefined && session !== null) {
-      const lease = this.#watchLease;
-      this.#watchIdentity = null;
-      this.#watchLease = null;
-      const stop = lease === null ? Promise.resolve() : lease.release();
       stop.then(() => closeKubernetesSession(transport, session.session_id)).catch(() => undefined);
+    } else {
+      stop.catch(() => undefined);
     }
   }
 
@@ -500,31 +549,47 @@ export class KubernetesWorkloadsState {
   }
 }
 
-/** A safe outcome label and message for one Pod-list error state. */
+/** A safe outcome label, message and next step for one Pod-list error state. */
 export interface KubernetesPodListError {
   /** Distinct state suitable for visible text. */
   readonly outcome: string;
   /** Sanitized application message or a static fallback. */
   readonly message: string;
+  /** Action the operator can take next, or `null` when none is known. */
+  readonly nextStep: string | null;
 }
 
 /** Maps stable backend error codes to distinct, user-facing list states. */
 export function kubernetesPodListError(cause: unknown): KubernetesPodListError {
   if (cause instanceof IpcApplicationError) {
-    const outcome = POD_ERROR_OUTCOMES[cause.detail.code] ?? "List failed";
-    return { outcome, message: cause.message };
+    const code = cause.detail.code;
+    return {
+      outcome: POD_ERROR_OUTCOMES[code] ?? "List failed",
+      message: cause.message,
+      nextStep: POD_NEXT_STEPS[code] ?? null,
+    };
   }
   if (cause instanceof IpcContractError) {
     return {
       outcome: "Invalid response",
       message: "The Kubernetes API returned data that does not match the supported Pod summary.",
+      nextStep: null,
     };
   }
   if (cause instanceof IpcTransportError) {
-    return { outcome: "Unavailable", message: cause.message };
+    return { outcome: "Unavailable", message: cause.message, nextStep: null };
   }
-  return { outcome: "List failed", message: "The Pod list could not be loaded." };
+  return { outcome: "List failed", message: "The Pod list could not be loaded.", nextStep: null };
 }
+
+const POD_NEXT_STEPS: Readonly<Record<string, string>> = {
+  KUBERNETES_UNAUTHORIZED: "Import a current kubeconfig in Settings, then open the context again.",
+  KUBERNETES_FORBIDDEN:
+    "Choose another namespace, or open a context whose credential can read Pods here.",
+  KUBERNETES_NAMESPACE_NOT_FOUND: "Choose an existing namespace, then list again.",
+  KUBERNETES_QUERY_INVALID: "Correct the namespace or selector, then list again.",
+  KUBERNETES_CONTINUATION_EXPIRED: "List again to take a new snapshot.",
+};
 
 const POD_ERROR_OUTCOMES: Readonly<Record<string, string>> = {
   KUBERNETES_UNAUTHORIZED: "Unauthorized",

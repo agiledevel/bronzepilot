@@ -1,6 +1,6 @@
 <!--
 @component
-The Home view's synthetic terminal feasibility surface.
+The Diagnostics page's synthetic terminal feasibility surface.
 
 It shows the target identity, the honest resource counters of the terminal
 attachment, and one persistent toggle button. The terminal component is imported
