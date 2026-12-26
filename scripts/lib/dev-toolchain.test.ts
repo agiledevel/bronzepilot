@@ -1,3 +1,8 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -23,6 +28,77 @@ import {
   verifyVersion,
 } from "./dev-toolchain";
 
+// The subprocess has an isolated copy of the bootstrap and fake process and HTTP boundaries.
+// A zero-filled body cannot match the published digest, so a complete response must reach
+// digest verification while an incomplete or oversized response must stop earlier.
+function simulatedTalosDownload(
+  mode: "declared" | "short" | "over" | "exact",
+  host: "linux-amd64" | "darwin-amd64" | "darwin-arm64" = "linux-amd64",
+): string {
+  const expectedSize = {
+    "linux-amd64": 119439522,
+    "darwin-amd64": 121312928,
+    "darwin-arm64": 114581874,
+  }[host];
+  const root = mkdtempSync(join(tmpdir(), "bronzepilot-bootstrap-contract-"));
+  try {
+    mkdirSync(join(root, "scripts"), { recursive: true });
+    cpSync(resolve("scripts/dev-toolchain.ts"), join(root, "scripts", "dev-toolchain.ts"));
+    cpSync(resolve("scripts/lib"), join(root, "scripts", "lib"), { recursive: true });
+    const preload = join(root, "mock.mjs");
+    writeFileSync(
+      preload,
+      `
+      import child from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      child.execFileSync = (binary, args) => {
+        if (String(binary).endsWith("talosctl")) throw new Error("absent");
+        if (args[0] === "--version") {
+          if (String(binary).endsWith("node")) return "v26.13.1";
+          if (String(binary).endsWith("pnpm")) return "12.15.0";
+          if (String(binary).endsWith("protoc")) return "libprotoc 37.1";
+        }
+        throw new Error("unexpected command");
+      };
+      syncBuiltinESMExports();
+      const host = ${JSON.stringify(host)};
+      Object.defineProperty(process, "platform", { value: host.startsWith("linux") ? "linux" : "darwin" });
+      Object.defineProperty(process, "arch", { value: host.endsWith("arm64") ? "arm64" : "x64" });
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith("/sha256sum.txt")) return new Response("${"f".repeat(64)}  talosctl-" + host + "\\n");
+        if (!String(url).endsWith("/v1.14.2/" + host) && !String(url).endsWith("/v1.14.9/talosctl-" + host)) throw new Error("unexpected URL");
+        const mode = ${JSON.stringify(mode)};
+        const expectedSize = ${expectedSize};
+        let remaining = mode === "short" ? 16 : mode === "over" ? expectedSize + 1 : expectedSize;
+        const body = new ReadableStream({ pull(controller) {
+          if (mode === "declared") throw new Error("declared oversize body was read");
+          if (remaining === 0) { controller.close(); return; }
+          const count = Math.min(remaining, 1048576); remaining -= count;
+          controller.enqueue(new Uint8Array(count));
+        }});
+        return new Response(body, { status: 200, headers: mode === "declared" ? {"content-length":String(expectedSize + 1)} : {} });
+      };
+    `,
+    );
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        preload,
+        join(root, "scripts", "dev-toolchain.ts"),
+        "--tools-dir",
+        join(root, "tools"),
+      ],
+      { encoding: "utf8", timeout: 60000 },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    return result.stderr;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 describe("developer toolchain bootstrap", () => {
   it("records the reviewed pins and published digests", () => {
     expect(TOOLCHAIN_PINS).toEqual({
@@ -31,7 +107,7 @@ describe("developer toolchain bootstrap", () => {
       rust: "1.100.1",
       go: "1.27.5",
       protoc: "37.1",
-      talosctl: "v1.14.2",
+      talosctl: "v1.14.9",
     });
     expect(Object.keys(PROTOC_SHA256).sort()).toEqual([
       "linux-x86_64",
@@ -43,9 +119,54 @@ describe("developer toolchain bootstrap", () => {
       expect(digest).toMatch(/^[0-9a-f]{64}$/u);
     }
     expect(TALOSCTL_SHA256["linux-amd64"]).toBe(
-      "c6c9552b0e5f767352c595fa1c0af4f186f697488646872955057d23990a66c4",
+      "08a909d44f01b9e808734cef4d06c8968b98c4518af2a26f98bcbd21c7e112f8",
     );
   });
+
+  it("pins Go machinery to the reviewed Talos release", () => {
+    const goModule = readFileSync(resolve("helper/go.mod"), "utf8");
+    expect(goModule).toMatch(/github\.com\/siderolabs\/talos\/pkg\/machinery v1\.14\.9(?:\s|$)/u);
+  });
+
+  it("records the reviewed image in the renamed fixture allowlist", () => {
+    const allowlist = readFileSync(
+      resolve("docs/verification/fixtures/talos-c4-disposable.md"),
+      "utf8",
+    );
+    const renamed =
+      allowlist.split("### Renamed fixture")[1]?.split("### Client configuration scope")[0] ?? "";
+    expect(renamed).toContain("ghcr.io/siderolabs/talos:v1.14.9");
+    expect(renamed).toContain("v1.36.8");
+  });
+
+  it("pins both fixture Kubernetes version fields and the Talos version", () => {
+    const manifest: unknown = JSON.parse(
+      readFileSync(resolve("tests/fixtures/talos-c4.json"), "utf8"),
+    );
+    expect(manifest).toMatchObject({
+      talosVersion: "v1.14.9",
+      kubernetesVersion: "v1.36.8",
+      kubernetes: { expectedServerVersion: "v1.36.8" },
+    });
+  });
+
+  it.each(["declared", "short", "over"] as const)(
+    "rejects a %s Talos asset before digest verification",
+    (mode) => {
+      const error = simulatedTalosDownload(mode);
+      expect(error).toMatch(/size|length|bytes|limit/iu);
+      expect(error).not.toMatch(/SHA-256|declared oversize body was read/iu);
+    },
+    60000,
+  );
+
+  it.each(["linux-amd64", "darwin-amd64", "darwin-arm64"] as const)(
+    "accepts the exact %s asset length and checks its digest",
+    (host) => {
+      expect(simulatedTalosDownload("exact", host)).toMatch(/SHA-256/iu);
+    },
+    60000,
+  );
 
   it("maps supported hosts to the archive names upstream publishes", () => {
     expect(resolveToolPlatform("linux", "x64")).toEqual({

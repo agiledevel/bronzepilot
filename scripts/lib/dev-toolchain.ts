@@ -19,14 +19,14 @@ export interface ToolchainPins {
 }
 
 /** The recorded pins. Refresh them together with the files that `docs/dependencies.md` names. */
-export const TOOLCHAIN_PINS: ToolchainPins = {
+export const TOOLCHAIN_PINS = {
   node: "26.13.1",
   pnpm: "12.15.0",
   rust: "1.100.1",
   go: "1.27.5",
   protoc: "37.1",
-  talosctl: "v1.14.2",
-};
+  talosctl: "v1.14.9",
+} as const satisfies ToolchainPins;
 
 /** A host the bootstrap can provision without a platform-specific installer. */
 export interface ToolPlatform {
@@ -52,7 +52,14 @@ export const PROTOC_SHA256: Readonly<Record<string, string>> = {
  * download time instead of trusting a remembered value.
  */
 export const TALOSCTL_SHA256: Readonly<Record<string, string>> = {
-  "linux-amd64": "c6c9552b0e5f767352c595fa1c0af4f186f697488646872955057d23990a66c4",
+  "linux-amd64": "08a909d44f01b9e808734cef4d06c8968b98c4518af2a26f98bcbd21c7e112f8",
+};
+
+/** Exact talosctl asset lengths in bytes from the pinned release metadata. */
+export const TALOSCTL_ASSET_BYTES: Readonly<Record<string, number>> = {
+  "linux-amd64": 119_439_522,
+  "darwin-amd64": 121_312_928,
+  "darwin-arm64": 114_581_874,
 };
 
 /** Bound on one tool download, so a stalled server cannot hang a session. */
@@ -62,7 +69,6 @@ export const DOWNLOAD_TIMEOUT_MS = 600_000;
 export const DOWNLOAD_LIMITS: Readonly<Record<string, number>> = {
   node: 300 * 1024 * 1024,
   protoc: 100 * 1024 * 1024,
-  talosctl: 100 * 1024 * 1024,
   shasums: 2 * 1024 * 1024,
 };
 

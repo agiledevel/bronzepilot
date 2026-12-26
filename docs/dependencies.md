@@ -32,6 +32,14 @@ What the refresh changed beyond versions:
 - WebdriverIO 10 needs `@wdio/spec-reporter` as a direct dependency.
 - `lefthook` was added for the Git hooks. Its install script stays blocked; the `prepare` script installs the hooks.
 
+## TP02 fixture patch refresh
+
+The Go machinery module, CLI and C4 image use [Talos v1.14.9](https://github.com/siderolabs/talos/releases/tag/v1.14.9). The checked fixture uses Kubernetes v1.36.8 with the existing `v1_36` schema feature. Go's module tooling regenerated the two machinery checksum entries.
+
+The bootstrap enforces the published per-asset lengths of 119,439,522 bytes on Linux amd64, 121,312,928 on macOS amd64, and 114,581,874 on macOS arm64. Downloads stream to temporary files with the existing timeout, SHA-256 and client version checks before installation. The published asset names include the `talosctl-` prefix.
+
+The [Talos advisories](https://github.com/siderolabs/talos/security/advisories) GHSA-3w6x-qqr2-7jqq and GHSA-p7p9-8vf7-3xmj require the planned Talos 1.15 review after TP09. The release stays on 1.14 under the approved scope.
+
 ## Constraints
 
 - **Svelte build chain.** vite-plugin-svelte 7 needs Vite 8. Skeleton 5 needs Tailwind CSS 4, which needs WebKit 16.4, so the macOS minimum is 13.3 ([0010](decisions/0010-macos-minimum-webview.md)). Bits UI needs `@internationalized/date`.

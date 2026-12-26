@@ -36,11 +36,11 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 const EXPECTED_ENDPOINT: &str = "https://10.79.0.1:6443";
-const EXPECTED_VERSION: &str = "v1.36.5";
-const EXPECTED_CLUSTER_NAME: &str = "talos-pilot-c4-20261009";
-const EXPECTED_CONTEXT: &str = "admin@talos-pilot-c4-20261009";
-const EXPECTED_READER_CONTEXT: &str = "reader@talos-pilot-c4-20261009";
-const EXPECTED_NAMESPACE: &str = "talos-pilot-list-probe";
+const EXPECTED_VERSION: &str = "v1.36.8";
+const EXPECTED_CLUSTER_NAME: &str = "bronzepilot-c4";
+const EXPECTED_CONTEXT: &str = "admin@bronzepilot-c4";
+const EXPECTED_READER_CONTEXT: &str = "reader@bronzepilot-c4";
+const EXPECTED_NAMESPACE: &str = "bronzepilot-list-probe";
 const EXPECTED_SERVICE_ACCOUNT: &str = "list-reader";
 const EXPECTED_ROLE: &str = "list-reader";
 const EXPECTED_ROLE_BINDING: &str = "list-reader";
@@ -629,7 +629,7 @@ async fn create_fixture_pods(client: &kube::Client) {
                     automount_service_account_token: Some(false),
                     containers: vec![Container {
                         name: "pause".to_owned(),
-                        image: Some("fixture.invalid/talos-pilot-list-probe:never".to_owned()),
+                        image: Some("fixture.invalid/bronzepilot-list-probe:never".to_owned()),
                         image_pull_policy: Some("Never".to_owned()),
                         ..Default::default()
                     }],

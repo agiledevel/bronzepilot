@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use bronzepilot::{
     contracts::{
         ApplicationErrorDto, CredentialStorageModeDto, HelperCapability, HelperState,
@@ -32,7 +33,7 @@ const READER_TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_READER_TALOSCONFIG";
 const DENIED_TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_DENIED_TALOSCONFIG";
 const HELPER_ENV: &str = "BRONZEPILOT_FIXTURE_HELPER";
 const TALOSCTL_ENV: &str = "BRONZEPILOT_FIXTURE_TALOSCTL";
-const FIXTURE_ID: &str = "talos-pilot-c4-20261009";
+const FIXTURE_ID: &str = "bronzepilot-c4";
 const FIRST_EVENT_DEADLINE: Duration = Duration::from_secs(30);
 /// Grace given to a second live projection before the harness cancels, so stream
 /// ordering is observed rather than assumed when the fixture reports a change.
@@ -126,35 +127,42 @@ fn validate_identity(manifest: &FixtureManifest) {
         "the selected context must be the allowlisted cluster"
     );
     assert_eq!(
-        manifest.talos_version, "v1.14.2",
+        manifest.talos_version, "v1.14.9",
         "C4 targets the pinned Talos patch"
     );
     assert_eq!(
-        manifest.kubernetes_version, "v1.36.5",
+        manifest.kubernetes_version, "v1.36.8",
         "C4 targets the pinned development Kubernetes baseline"
     );
-    assert!(
-        !manifest.allowed_endpoints.is_empty() && manifest.allowed_endpoints.len() <= 8,
-        "the endpoint allowlist must be present and bounded"
+    assert_eq!(
+        manifest.allowed_endpoints,
+        ["10.79.0.2", "10.79.0.3", "10.79.0.4"],
+        "fixture endpoints must follow the allowlisted order"
     );
-    assert!(
-        !manifest.allowed_nodes.is_empty() && manifest.allowed_nodes.len() <= 64,
-        "the node allowlist must be present and bounded"
+    assert_eq!(
+        manifest.allowed_nodes,
+        ["10.79.0.2", "10.79.0.3", "10.79.0.4", "10.79.0.5"],
+        "fixture nodes must follow the allowlisted order"
     );
-    for address in manifest
-        .allowed_endpoints
-        .iter()
-        .chain(&manifest.allowed_nodes)
-        .chain(std::iter::once(&manifest.negative_endpoint))
-    {
-        let parsed: std::net::IpAddr = address
-            .parse()
-            .unwrap_or_else(|_| panic!("{address} must be a literal fixture address"));
-        assert!(
-            parsed.is_ipv4() && !parsed.is_unspecified(),
-            "fixture addresses must be literal IPv4 host addresses"
-        );
-    }
+    let negative_endpoint: std::net::IpAddr = manifest
+        .negative_endpoint
+        .parse()
+        .unwrap_or_else(|_| panic!("the negative endpoint must be a literal fixture address"));
+    assert!(
+        negative_endpoint.is_ipv4() && !negative_endpoint.is_unspecified(),
+        "the negative endpoint must be a literal IPv4 host address"
+    );
+}
+
+#[test]
+#[should_panic(expected = "fixture nodes must follow the allowlisted order")]
+fn worker_first_manifest_is_rejected_at_the_rust_boundary() {
+    let mut manifest: FixtureManifest =
+        serde_json::from_str(include_str!("../../tests/fixtures/talos-c4.json"))
+            .unwrap_or_else(|_| panic!("checked fixture manifest must parse"));
+    validate_identity(&manifest);
+    manifest.allowed_nodes.rotate_right(1);
+    validate_identity(&manifest);
 }
 
 /// Imports a credential through the production session path and proves it stays
@@ -175,21 +183,113 @@ fn import(
             panic!("the fixture talosconfig must import as a session-only context")
         });
     assert_eq!(session.context_name, expected_context);
+    if expected_context == fixture.manifest.reader_context {
+        assert!(
+            reader_certificate_only(config, expected_context) == Some(true),
+            "the reader fixture certificate must carry only the os:reader role"
+        );
+    }
     assert_eq!(session.endpoints, fixture.manifest.allowed_endpoints);
     assert!(matches!(
         session.storage_mode,
         CredentialStorageModeDto::SessionOnly
     ));
-    for node in &session.nodes {
-        assert!(
-            fixture.manifest.allowed_nodes.contains(node),
-            "node {node} is outside the recorded allowlist"
-        );
-    }
+    assert_eq!(session.nodes, fixture.manifest.allowed_nodes);
     let input = store
         .probe_input(&session.session_id, &session.nodes[0])
         .unwrap_or_else(|_| panic!("the first fixture node must be selectable"));
     (store, input)
+}
+
+/// Reads the selected leaf certificate's subject. Talos maps each subject
+/// organization to a role. The live TLS probe verifies the certificate itself.
+fn reader_certificate_only(config: &[u8], expected_context: &str) -> Option<bool> {
+    #[derive(Deserialize)]
+    struct ContextCertificate {
+        crt: String,
+    }
+
+    #[derive(Deserialize)]
+    struct ClientCertificate {
+        context: String,
+        contexts: std::collections::BTreeMap<String, ContextCertificate>,
+    }
+
+    let config: ClientCertificate =
+        serde_saphyr::from_str(std::str::from_utf8(config).ok()?).ok()?;
+    if config.context != expected_context {
+        return None;
+    }
+    let encoded = &config.contexts.get(expected_context)?.crt;
+    let certificates = pem::parse_many(STANDARD.decode(encoded).ok()?).ok()?;
+    let [certificate] = certificates.as_slice() else {
+        return None;
+    };
+    if certificate.tag() != "CERTIFICATE" {
+        return None;
+    }
+    subject_has_reader_only(certificate.contents())
+}
+
+fn subject_has_reader_only(mut der: &[u8]) -> Option<bool> {
+    let mut certificate = take_der(&mut der, 0x30)?;
+    if !der.is_empty() {
+        return None;
+    }
+    let mut tbs = take_der(&mut certificate, 0x30)?;
+    if tbs.first() == Some(&0xa0) {
+        take_der(&mut tbs, 0xa0)?; // Explicit version, omitted for v1.
+    }
+    for tag in [0x02, 0x30, 0x30, 0x30] {
+        take_der(&mut tbs, tag)?; // Serial number, signature, issuer, validity.
+    }
+    let mut subject = take_der(&mut tbs, 0x30)?;
+    let mut reader = false;
+    while !subject.is_empty() {
+        let mut attributes = take_der(&mut subject, 0x31)?;
+        while !attributes.is_empty() {
+            let mut attribute = take_der(&mut attributes, 0x30)?;
+            // id-at-organizationName (2.5.4.10). Preserve repeated attributes.
+            if take_der(&mut attribute, 0x06)? != [0x55, 0x04, 0x0a] {
+                continue;
+            }
+            let tag = *attribute.first()?;
+            if reader || !matches!(tag, 0x0c | 0x13) {
+                return Some(false);
+            }
+            if take_der(&mut attribute, tag)? != b"os:reader" || !attribute.is_empty() {
+                return Some(false);
+            }
+            reader = true;
+        }
+    }
+    Some(reader)
+}
+
+/// Advances over one expected DER field. Certificate bytes are already bounded
+/// by the Talos credential limit. Indefinite and non-minimal lengths are invalid.
+fn take_der<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
+    let (header, rest) = input.split_at_checked(2)?;
+    if header[0] != tag {
+        return None;
+    }
+    let (length, rest) = match header[1] {
+        length @ 0..=127 => (usize::from(length), rest),
+        length @ 129..=132 => {
+            let (encoded, rest) = rest.split_at_checked(usize::from(length - 128))?;
+            let length = encoded
+                .iter()
+                .fold(0usize, |n, byte| (n << 8) | usize::from(*byte));
+            if encoded.first() == Some(&0) || length < 128 {
+                return None;
+            }
+            (length, rest)
+        }
+        _ => return None,
+    };
+    let (value, remaining) = rest.split_at_checked(length)?;
+    *input = remaining;
+    Some(value)
 }
 
 /// Runs one probe. With `cancel_on_first_event`, the owning session requests
@@ -381,7 +481,7 @@ async fn reads_and_streams_the_allowlisted_fixture() {
 /// `/machine.MachineService/EtcdAlarmList`, `EtcdMemberList`, `EtcdSnapshot`,
 /// and `EtcdStatus`; every other method falls back to `os:admin`, so neither
 /// the version read nor the watch is permitted. The pinned upstream rules are
-/// [`machined.go`](https://github.com/siderolabs/talos/blob/v1.14.2/internal/app/machined/pkg/system/services/machined.go),
+/// [`machined.go`](https://github.com/siderolabs/talos/blob/v1.14.9/internal/app/machined/pkg/system/services/machined.go),
 /// and the denial is asserted through the production path rather than a
 /// synthetic one.
 #[tokio::test]
@@ -1434,4 +1534,126 @@ async fn live_cancellation_during_reconnect_ends_promptly() {
 
     wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
     service.shutdown().await;
+}
+
+#[cfg(test)]
+mod reader_credential_contract {
+    use std::{panic::AssertUnwindSafe, path::PathBuf};
+
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+    use zeroize::Zeroizing;
+
+    use super::{Fixture, FixtureManifest, import};
+
+    fn synthetic_config(role: Option<&str>, also_admin: bool) -> Zeroizing<Vec<u8>> {
+        let mut params = CertificateParams::new(Vec::new())
+            .unwrap_or_else(|_| panic!("synthetic certificate parameters must be valid"));
+        params
+            .distinguished_name
+            .push(DnType::CommonName, "synthetic");
+        if let Some(role) = role {
+            params
+                .distinguished_name
+                .push(DnType::OrganizationName, role);
+        }
+        // rcgen replaces duplicate DnType entries; the custom form uses the same
+        // organization OID while retaining a second distinct DN entry.
+        if also_admin {
+            params
+                .distinguished_name
+                .push(DnType::CustomDnType(vec![2, 5, 4, 10]), "os:admin");
+        }
+        let key = KeyPair::generate().unwrap_or_else(|_| panic!("synthetic key generation failed"));
+        let mut authority = CertificateParams::new(Vec::new())
+            .unwrap_or_else(|_| panic!("synthetic authority parameters must be valid"));
+        authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        let authority_key = KeyPair::generate()
+            .unwrap_or_else(|_| panic!("synthetic authority key generation failed"));
+        let authority_cert = authority
+            .self_signed(&authority_key)
+            .unwrap_or_else(|_| panic!("synthetic authority generation failed"));
+        let issuer = Issuer::from_params(&authority, &authority_key);
+        let cert = params
+            .signed_by(&key, &issuer)
+            .unwrap_or_else(|_| panic!("synthetic certificate generation failed"));
+        if also_admin {
+            let der: &[u8] = cert.der().as_ref();
+            assert!(
+                der.windows(b"\x06\x03\x55\x04\x0a\x0c\x09os:reader".len())
+                    .any(|part| part == b"\x06\x03\x55\x04\x0a\x0c\x09os:reader")
+            );
+            assert!(
+                der.windows(b"\x06\x03\x55\x04\x0a\x0c\x08os:admin".len())
+                    .any(|part| part == b"\x06\x03\x55\x04\x0a\x0c\x08os:admin")
+            );
+        }
+        let certificate = STANDARD.encode(cert.pem());
+        let ca = STANDARD.encode(authority_cert.pem());
+        let private_key = STANDARD.encode(key.serialize_pem());
+        Zeroizing::new(format!(
+            "context: reader@bronzepilot-c4\ncontexts:\n  reader@bronzepilot-c4:\n    endpoints: [10.79.0.2, 10.79.0.3, 10.79.0.4]\n    nodes: [10.79.0.2, 10.79.0.3, 10.79.0.4, 10.79.0.5]\n    ca: {ca}\n    crt: {certificate}\n    key: {private_key}\n"
+        ).into_bytes())
+    }
+
+    fn synthetic_fixture() -> Fixture {
+        let manifest: FixtureManifest =
+            serde_json::from_str(include_str!("../../tests/fixtures/talos-c4.json"))
+                .unwrap_or_else(|_| panic!("checked synthetic fixture manifest must parse"));
+        Fixture {
+            manifest,
+            config: Zeroizing::new(Vec::new()),
+            reader_config: Zeroizing::new(Vec::new()),
+            denied_config: Zeroizing::new(Vec::new()),
+            helper: PathBuf::new(),
+        }
+    }
+
+    #[test]
+    fn reader_identity_accepts_the_reader_certificate_role() {
+        let fixture = synthetic_fixture();
+        let valid = synthetic_config(Some("os:reader"), false);
+        let _ = import(&fixture, &valid, &fixture.manifest.reader_context);
+    }
+
+    fn reject_relabeled_role(role: Option<&str>, also_admin: bool) {
+        let fixture = synthetic_fixture();
+        let relabeled = synthetic_config(role, also_admin);
+        let rejected = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            import(&fixture, &relabeled, &fixture.manifest.reader_context)
+        }));
+        let error = rejected
+            .err()
+            .unwrap_or_else(|| panic!("a non-reader certificate must be rejected before probing"));
+        let message = error
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| error.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.to_ascii_lowercase().contains("reader")
+                || message.to_ascii_lowercase().contains("role"),
+            "the rejection must identify the reader role mismatch"
+        );
+        assert!(!message.contains("BEGIN PRIVATE KEY"));
+    }
+
+    #[test]
+    fn reader_identity_rejects_relabelled_admin_certificate_before_probe() {
+        reject_relabeled_role(Some("os:admin"), false);
+    }
+
+    #[test]
+    fn reader_identity_rejects_relabelled_backup_certificate_before_probe() {
+        reject_relabeled_role(Some("os:etcd:backup"), false);
+    }
+
+    #[test]
+    fn reader_identity_rejects_certificate_without_role_before_probe() {
+        reject_relabeled_role(None, false);
+    }
+    #[test]
+    fn reader_identity_rejects_mixed_reader_and_admin_roles_before_probe() {
+        reject_relabeled_role(Some("os:reader"), true);
+    }
 }

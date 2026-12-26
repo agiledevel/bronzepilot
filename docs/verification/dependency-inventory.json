@@ -9,7 +9,7 @@
     "lockfiles": {
       "pnpmLock": "3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12",
       "cargoLock": "6a81d76b4551fa33730e0f5dd244238303a27f003210a31c8af1588b8303694d",
-      "goSum": "491ff5a447c75e1c1825d0d54cef3f6f44ba21790bc88335d301492a0c405602"
+      "goSum": "d1f7ef97046826947f3f9ca77372158130cd32888fae89cd7050173d81aa6c81"
     }
   },
   "npm": [
@@ -8682,7 +8682,7 @@
     },
     {
       "path": "github.com/siderolabs/talos/pkg/machinery",
-      "version": "v1.14.2",
+      "version": "v1.14.9",
       "indirect": false,
       "linked": true,
       "license": "MPL-2.0",

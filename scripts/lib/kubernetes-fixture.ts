@@ -2,9 +2,11 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { isRecord } from "./validation.ts";
+import { TOOLCHAIN_PINS } from "./dev-toolchain.ts";
 
-const FIXTURE_ID = "talos-pilot-c4-20261009";
-const EXPECTED_VERSION = "v1.36.5";
+const FIXTURE_ID = "bronzepilot-c4";
+const TALOS_VERSION = TOOLCHAIN_PINS.talosctl;
+const EXPECTED_VERSION = "v1.36.8";
 const EXPECTED_ENDPOINT = "https://10.79.0.1:6443";
 const MAX_CREDENTIAL_BYTES = 4 * 1024 * 1024;
 const SETUP_SCOPE = [
@@ -34,7 +36,7 @@ const CLEANUP_SCOPE = [
 export interface KubernetesFixtureManifest {
   readonly schemaVersion: 1;
   readonly fixtureId: typeof FIXTURE_ID;
-  readonly talosVersion: "v1.14.2";
+  readonly talosVersion: typeof TALOS_VERSION;
   readonly kubernetesVersion: typeof EXPECTED_VERSION;
   readonly contextName: typeof FIXTURE_ID;
   readonly stateDir: "/tmp/tpc4/state";
@@ -44,8 +46,8 @@ export interface KubernetesFixtureManifest {
     readonly endpoint: typeof EXPECTED_ENDPOINT;
     readonly expectedServerVersion: typeof EXPECTED_VERSION;
     readonly certificateAuthoritySha256: string;
-    readonly contextName: "admin@talos-pilot-c4-20261009";
-    readonly namespace: "talos-pilot-list-probe";
+    readonly contextName: "admin@bronzepilot-c4";
+    readonly namespace: "bronzepilot-list-probe";
     readonly serviceAccount: "list-reader";
     readonly role: "list-reader";
     readonly roleBinding: "list-reader";
@@ -75,7 +77,7 @@ export function parseKubernetesFixtureManifest(value: unknown): KubernetesFixtur
     !isRecord(value) ||
     value.schemaVersion !== 1 ||
     value.fixtureId !== FIXTURE_ID ||
-    value.talosVersion !== "v1.14.2" ||
+    value.talosVersion !== TALOS_VERSION ||
     value.kubernetesVersion !== EXPECTED_VERSION ||
     value.contextName !== FIXTURE_ID ||
     value.stateDir !== "/tmp/tpc4/state" ||
@@ -91,8 +93,8 @@ export function parseKubernetesFixtureManifest(value: unknown): KubernetesFixtur
     kube.endpoint !== EXPECTED_ENDPOINT ||
     kube.expectedServerVersion !== EXPECTED_VERSION ||
     !isFingerprint(kube.certificateAuthoritySha256) ||
-    kube.contextName !== "admin@talos-pilot-c4-20261009" ||
-    kube.namespace !== "talos-pilot-list-probe" ||
+    kube.contextName !== "admin@bronzepilot-c4" ||
+    kube.namespace !== "bronzepilot-list-probe" ||
     kube.serviceAccount !== "list-reader" ||
     kube.role !== "list-reader" ||
     kube.roleBinding !== "list-reader" ||
@@ -107,7 +109,7 @@ export function parseKubernetesFixtureManifest(value: unknown): KubernetesFixtur
   return {
     schemaVersion: 1,
     fixtureId: FIXTURE_ID,
-    talosVersion: "v1.14.2",
+    talosVersion: TALOS_VERSION,
     kubernetesVersion: EXPECTED_VERSION,
     contextName: FIXTURE_ID,
     stateDir: "/tmp/tpc4/state",
@@ -117,8 +119,8 @@ export function parseKubernetesFixtureManifest(value: unknown): KubernetesFixtur
       endpoint: EXPECTED_ENDPOINT,
       expectedServerVersion: EXPECTED_VERSION,
       certificateAuthoritySha256: kube.certificateAuthoritySha256,
-      contextName: "admin@talos-pilot-c4-20261009",
-      namespace: "talos-pilot-list-probe",
+      contextName: "admin@bronzepilot-c4",
+      namespace: "bronzepilot-list-probe",
       serviceAccount: "list-reader",
       role: "list-reader",
       roleBinding: "list-reader",
@@ -143,70 +145,101 @@ export function parseKubernetesFixtureArguments(
   repositoryRoot: string,
   environment: NodeJS.ProcessEnv,
 ): KubernetesFixtureArguments {
+  rejectAmbientKubeconfig(environment);
+  const options = parseFixtureOptions(argv, ["--manifest", "--admin-kubeconfig"]);
+  const root = realpathSync(repositoryRoot);
+  return {
+    manifestPath: checkedFixtureManifestPath(options.get("--manifest"), root),
+    adminKubeconfigPath: checkedFixtureCredentialPath(
+      options.get("--admin-kubeconfig"),
+      root,
+      "--admin-kubeconfig",
+      MAX_CREDENTIAL_BYTES,
+    ),
+  };
+}
+
+/** Rejects ambient Kubernetes credential selection before running a fixture. */
+export function rejectAmbientKubeconfig(environment: NodeJS.ProcessEnv): void {
   if (environment.KUBECONFIG !== undefined && environment.KUBECONFIG.length > 0) {
     throw new Error(
       "Unset KUBECONFIG; the fixture harness accepts explicit credential files only.",
     );
   }
+}
 
+/** Reads unique fixture flag-value pairs with an optional leading pnpm separator. */
+export function parseFixtureOptions(
+  argv: readonly string[],
+  allowed: readonly string[],
+): ReadonlyMap<string, string> {
   const options = new Map<string, string>();
-  const args = argv.slice(argv.indexOf("--") >= 0 ? argv.indexOf("--") + 1 : 2);
-  for (let index = 0; index < args.length; index += 1) {
-    const key = args[index];
-    const value = args[index + 1];
+  for (let index = argv[2] === "--" ? 3 : 2; index < argv.length; index += 2) {
+    const key = argv[index];
+    const value = argv[index + 1];
     if (
-      (key !== "--manifest" && key !== "--admin-kubeconfig") ||
+      key === undefined ||
+      !allowed.includes(key) ||
       value === undefined ||
+      value.length === 0 ||
       value.startsWith("--") ||
       options.has(key)
     ) {
-      throw new Error("Use --manifest <checked-file> --admin-kubeconfig <external-file>.");
+      throw new Error(
+        `Invalid fixture option. Use only ${allowed.join(", ")} with one value each.`,
+      );
     }
     options.set(key, value);
-    index += 1;
   }
-
-  const root = realpathSync(repositoryRoot);
-  const manifestPath = resolveFile(options.get("--manifest"), root, "--manifest");
-  if (!isWithinRoot(root, manifestPath)) {
-    throw new Error("--manifest must reference a checked file inside this repository.");
-  }
-  if (manifestPath !== resolve(root, "tests", "fixtures", "talos-c4.json")) {
-    throw new Error("--manifest must reference tests/fixtures/talos-c4.json.");
-  }
-  const adminKubeconfigPath = resolveFile(
-    options.get("--admin-kubeconfig"),
-    root,
-    "--admin-kubeconfig",
-  );
-  if (isWithinRoot(root, adminKubeconfigPath)) {
-    throw new Error("--admin-kubeconfig must reference a file outside this repository.");
-  }
-  const credential = statSync(adminKubeconfigPath);
-  if (!credential.isFile() || credential.size === 0 || credential.size > MAX_CREDENTIAL_BYTES) {
-    throw new Error(
-      `--admin-kubeconfig must be a regular file of at most ${MAX_CREDENTIAL_BYTES} bytes.`,
-    );
-  }
-
-  return { manifestPath, adminKubeconfigPath };
+  return options;
 }
 
-function resolveFile(value: string | undefined, root: string, flag: string): string {
-  if (value === undefined || value.length === 0) {
-    throw new Error(`${flag} is required and must reference a file.`);
-  }
-  const candidate = isAbsolute(value) ? value : resolve(root, value);
-  const path = realpathSync(candidate);
-  if (!statSync(path).isFile()) {
-    throw new Error(`${flag} must reference a regular file.`);
+/** Resolves the canonical manifest path or rejects a different fixture file. */
+export function checkedFixtureManifestPath(value: string | undefined, root: string): string {
+  const { path } = resolveFixtureFile(value, root, "--manifest");
+  if (path !== resolve(root, "tests", "fixtures", "talos-c4.json")) {
+    throw new Error("--manifest must reference tests/fixtures/talos-c4.json.");
   }
   return path;
 }
 
-function isWithinRoot(root: string, path: string): boolean {
-  const pathFromRoot = relative(root, path);
-  return pathFromRoot === "" || (pathFromRoot !== ".." && !pathFromRoot.startsWith(`..${sep}`));
+/** Resolves an external regular credential file with a nonzero bounded byte length. */
+export function checkedFixtureCredentialPath(
+  value: string | undefined,
+  root: string,
+  flag: string,
+  maxBytes: number,
+): string {
+  const { path, size } = resolveFixtureFile(value, root, flag);
+  const fromRoot = relative(root, path);
+  if (!isAbsolute(fromRoot) && fromRoot !== ".." && !fromRoot.startsWith(`..${sep}`)) {
+    throw new Error(`${flag} must reference a file outside this repository.`);
+  }
+  if (size === 0 || size > maxBytes) {
+    throw new Error(`${flag} must reference a credential file of 1–${String(maxBytes)} bytes.`);
+  }
+  return path;
+}
+
+/** Resolves a readable regular file reference and keeps input paths out of errors. */
+export function resolveFixtureFile(
+  value: string | undefined,
+  root: string,
+  flag: string,
+): { path: string; size: number } {
+  if (value === undefined || value.length === 0) {
+    throw new Error(`${flag} is required and must reference a file.`);
+  }
+  try {
+    const path = realpathSync(resolve(root, value));
+    const info = statSync(path);
+    if (info.isFile()) {
+      return { path, size: info.size };
+    }
+  } catch {
+    throw new Error(`${flag} must reference an accessible regular file.`);
+  }
+  throw new Error(`${flag} must reference a regular file.`);
 }
 
 function isLiteralAddressList(value: unknown): value is string[] {
