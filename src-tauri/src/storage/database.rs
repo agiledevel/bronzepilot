@@ -132,7 +132,13 @@ impl Database {
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         migrate(&mut connection)?;
-        let _: String = connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        #[cfg(test)]
+        initialization_tests::after_migration();
+        let journal_result: rusqlite::Result<String> =
+            connection.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0));
+        #[cfg(test)]
+        initialization_tests::journal_contention_point();
+        let _: String = journal_result?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         Ok(Self { connection })
     }
@@ -1155,3 +1161,6 @@ mod tests {
         assert_eq!(reference_count, 0);
     }
 }
+
+#[cfg(test)]
+mod initialization_tests;
