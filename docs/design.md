@@ -225,6 +225,7 @@ Navigation groups:
 | Configuration and access | Namespaces, ConfigMaps, Secrets, RBAC, quotas, limits, autoscaling, policy |
 | Custom resources | CRDs and discovery-driven resource views |
 | Helm | Releases, charts, values, history |
+| GitOps | Argo CD applications, application sets and projects; Flux sources, Kustomizations and HelmReleases. Shown only when the cluster has them |
 | Operations | Active jobs, results, backups, recovery workflows |
 | Settings | Connections, credentials, retention, updates; appearance is in the View menu |
 
@@ -291,9 +292,24 @@ Use server-side apply with a dedicated field manager for managed manifests, prev
 
 Pod terminals execute in containers. Talos administration uses Talos APIs. Metrics-server and Prometheus are optional cluster integrations; historical data is unavailable without a history source. Resource editing remains usable when metrics are absent. Existing GitOps-managed objects display ownership context so users understand that controllers can reconcile a manual change.
 
+### Argo CD and Flux features
+
+When a cluster runs Argo CD or Flux, the application shows and operates it natively ([0027](decisions/0027-argo-cd-and-flux.md)). Without them, no empty view appears.
+
+| Capability | v1 scope |
+| --- | --- |
+| Detection | Product, version, installation type, namespace, stopped controllers, and missing permissions |
+| Managed objects | The manager and source of every object, and what will happen to a manual change |
+| Flux status | Sources, Kustomizations and HelmReleases with a plain failure reason, object tree, history, events, and suspended objects |
+| Argo CD status | Applications, application sets and projects; why an application is not synced or not healthy, linked to its Pods, logs and events |
+| GitOps actions | Refresh or reconcile, sync with the list of objects it will remove, stop, pause and resume |
+| Export for Git | An edit of a managed object becomes a file to commit; no Git credentials are stored |
+
+The first update after v1 completes the lifecycle: previews and real diffs, creating, editing and deleting, rollback, installation, upgrade and removal, with full Git support.
+
 ### Subsequent work
 
-AI assistance, MCP access, third-party extensions, dedicated Argo CD/Flux dashboards, Omni authentication, corporate proxies, cloud/VM provisioning, unattended backup services, full CA rotation workflows, JSON Patch for Talos, a Talos process list, Helm repository search, and specialized workload-data backup integrations follow v1. Existing Argo CD/Flux resources are still accessible through the v1 custom-resource browser.
+AI assistance, MCP access, third-party extensions, Omni authentication, corporate proxies, cloud/VM provisioning, unattended backup services, full CA rotation workflows, JSON Patch for Talos, a Talos process list, Helm repository search, and specialized workload-data backup integrations follow v1. The complete Argo CD and Flux lifecycle is milestone 9.
 
 v1's etcd backup protects Kubernetes control-plane state. Persistent volume contents require workload/storage-specific backups. Scheduled desktop backups, if later added, operate only while the application is running unless a separate service is designed.
 
@@ -349,7 +365,7 @@ Charts support an operational question. Overview cards summarize health; tables 
 | Clear errors | Explain the failed action, affected target, known cause, and available next step |
 | Mutation review | Show a meaningful diff, targets, expected interruption, and per-target outcome |
 | Read-only lock | Imported clusters start locked. Rust rejects every change to a locked cluster; actions stay visible with the reason. Unlocking is per cluster |
-| Destructive confirmation | Name the cluster/node/resource and wipe scope; require typed identity for reset/restore/bulk deletion |
+| Destructive confirmation | Name the cluster/node/resource and wipe scope; require typed identity for reset/restore/bulk deletion and for deleting an Argo CD application set or a Flux Kustomization |
 | Secret handling | Redacted by default; reveal/copy/export are explicit and limited to the active view |
 | Live data control | Pause, follow, search, clear, and export logs; stop unused subscriptions |
 | Empty states | Explain absent permissions, optional APIs, or metrics dependencies and show a useful next action |
@@ -378,11 +394,12 @@ Build in vertical increments with a runnable result at each step. Each task reco
 | 1. Feasibility and foundation | Tauri/Svelte/Skeleton shell, Oxc development checks, packaged helper, typed IPC, secure storage, test harness | Launches on all three OSes; Oxlint/Oxfmt and `svelte-check` checks, Skeleton themes/CSP, helper handshake, mTLS Talos read/stream, Rust Kubernetes read/watch, editor workers, and vault behavior demonstrated |
 | 2. Connections and read views | Context import/linking, overview, Talos nodes/services/logs and etcd health, Kubernetes discovery/browser and Pod logs; then the read-only preview | Invalid credentials, partial permissions, unavailable nodes, and reconnects produce usable states |
 | 3. Creation and configuration | Maintenance onboarding, generator, editor, patches, bootstrap/add-node workflows | Create a disposable cluster, join a node, preserve shared identity, apply/stage/try changes, and verify results |
-| 4. Kubernetes management | First workload logs, exec, forwarding, restart, scale, rollback and current CPU/memory; then resource CRUD, network/storage/access views, file copy and debug containers | Complete namespace-scoped operator workflow; editor conflicts, stream lifetimes, RBAC, and port cleanup verified |
+| 4. Kubernetes management | First workload logs, exec, forwarding, restart, scale, rollback and current CPU/memory; then resource CRUD, network/storage/access views, file copy and debug containers; Argo CD and Flux status and everyday actions | Complete namespace-scoped operator workflow; editor conflicts, stream lifetimes, RBAC, and port cleanup verified |
 | 5. Safe lifecycle operations | On-demand etcd snapshot first, then plan engine, Talos/Kubernetes upgrade, drain, node removal/reset, etcd maintenance | Sequential control-plane actions, disruption checks, partial failures, cancellation, and restart reconciliation verified |
 | 6. Backup and recovery | Encrypted snapshots/config bundles and recovery wizard | Restore a deliberately broken disposable control plane and import a recovery bundle on a fresh desktop profile |
 | 7. Kubernetes completeness | Helm lifecycle, metrics history, CRDs/custom columns, relationships/topology, bulk actions | Every Kubernetes feature row in section 5 has a verified path or an explicit missing-cluster-dependency state |
 | 8. Release preparation | Installers, documentation, accessibility/performance checks, signing/update preparation | v1 matrix passes; every Talos feature row is verified; installers and bundled helper work on clean target systems |
+| 9. GitOps lifecycle, after v1 | Argo CD and Flux previews, authoring, rollback, installation, upgrade and removal; Git credentials, commits and pull requests | Both products are installed, used, upgraded and removed on disposable clusters without their command-line tools |
 
 Implement the shared operation plan/journal primitives before the first mutation in milestone 3, then expand the engine in milestone 5. Implement basic CRD discovery in milestone 2; milestone 7 adds richer views. Platform builds run from milestone 1 onward so packaging issues surface early.
 

@@ -38,6 +38,34 @@ reported endpoint, Kubernetes endpoint, and node addresses; those exact values
 are the only network identities the C4 integration harness may target. Do not
 use wildcard endpoint or node entries.
 
+The recorded commands below name `talosctl` by its path in the first checkout.
+Read that path as the digest-checked binary of the assigned worktree, as the
+[runbook](runbook.md#step-1-tools) sets it.
+
+### Renamed fixture
+
+Status: **approved by the owner on 2026-12-26 for the rows below, in milestones 1
+and 2.** Not provisioned yet. It replaces the old fixture; the earlier approval
+named only that one and packets F1 to F5.
+
+| Item                        | Value                                                                                                                                                                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fixture ID and cluster name | `bronzepilot-c4`                                                                                                                                                                                                           |
+| Bridge                      | `talos6a747b9b`: `talos` and the first eight digits of the SHA-256 of the cluster name, as `talosb8c871e1` was for the old one                                                                                             |
+| Firewall zone               | `bronzepilot-c4`                                                                                                                                                                                                           |
+| Kubernetes test namespace   | `bronzepilot-list-probe`                                                                                                                                                                                                   |
+| Unchanged                   | Topology, `10.79.0.0/24`, node addresses, `/tmp/tpc4`, synthetic credentials                                                                                                                                               |
+| Versions                    | Set by TP02 and by each later version update, in this table, before provisioning                                                                                                                                           |
+| Host changes                | The [recorded commands](#applied-host-remediation-owner-approved-2026-10-09) with only the zone and bridge names replaced, removed in the same session by the [restoration checklist](#teardown-and-restoration-checklist) |
+| Actions on the fixture      | Those recorded below for F1, F3 and F4, with the new names                                                                                                                                                                 |
+| Rows                        | TP02, TP03, TP04, TP06, TP12, TP20 with its update TP20b, TP23, TP24, TP25, TP26 and TP29                                                                                                                                  |
+
+If the bridge gets another name, bind nothing and add no forwarding rule. Destroy
+the fixture and complete the restoration checklist at once. A row may add a
+read-only action here itself, before it runs. Any other new action, host change
+or row needs the owner again; the specification of each later milestone asks for
+what it needs.
+
 ### Client configuration scope (owner decision, 2026-10-13)
 
 No fixture session may let `talosctl` load the host's ambient configuration

@@ -13,6 +13,7 @@
 - **Create clusters:** turn machines in Talos maintenance mode into a working cluster, step by step.
 - **See what is wrong:** node health, services, disks, network and live logs, next to Pods, events and resources.
 - **Manage Kubernetes:** browse and edit workloads, networking, storage, access rules and custom resources; open terminals, forward ports and manage Helm releases.
+- **Work with Argo CD and Flux:** see what they manage and why something is not deployed, then sync, pause or resume it.
 - **Change machines safely:** edit configuration with a preview, reuse patches, and upgrade Talos and Kubernetes node by node.
 - **Recover:** back up etcd and restore a cluster with guidance.
 
@@ -31,6 +32,7 @@ Linux and Windows on x86-64, and macOS 13.3 or later on Apple Silicon and Intel.
 
 - [Product design](docs/design.md): the full feature list and the reasons behind it
 - [Roadmap](docs/implementation-plan.md): what is being built, and in which order
+- [Progress towards version 1](https://github.com/agiledevel/bronzepilot/milestone/1): what is done and what is next
 - [Contributing](CONTRIBUTING.md): build it from source and work on it
 
 ## Licence

@@ -22,4 +22,4 @@ Send **one grouped choice form** per issue during planning. Never ask about dele
 - **Other options** — with their consequences, including deferral.
 - **Decision type** — “Reversible, recommendation applies at [UTC deadline]” or “Explicit answer required, [work] waits”.
 
-An unanswered **reversible product choice** takes the stated default two hours after delivery. Check for an answer first. Everything in the [never-default list](../../AGENTS.md#how-we-work) waits for an explicit answer. Record options, answer and affected criteria on the issue, and durable decisions in the design or `docs/decisions/`.
+An unanswered **reversible product choice** takes the stated default two hours after delivery: a normal revert undoes it, and it is not on the never-default list. Check for an answer first. Everything in the [never-default list](../../AGENTS.md#how-we-work) waits for an explicit answer. Record options, answer and affected criteria on the issue, and durable decisions in the design or `docs/decisions/`.

@@ -76,7 +76,7 @@ These stay inside the planned scope. The planner of each packet adds them to its
 - **Redact every configuration diff in the backend.** Upstream's diff [prints secrets](https://github.com/siderolabs/talos/issues/15208).
 - **Never preselect targets.** The deleted namespaces above were all selected by default. A bulk action starts empty, and its review counts and names every target.
 - **Explain an automatic rollback.** Talos returns to the old version when a new extension service never becomes healthy, which [confused an operator](https://www.reddit.com/r/TalosLinux/comments/1p7czxl/). After an upgrade, compare the running version and schematic with the plan.
-- **Keep typed identity for reset, restore and bulk deletion.** In a [trial of clinical orders](https://pmc.ncbi.nlm.nih.gov/articles/PMC3638184/), typing the identity again lowered the odds of a wrong-patient order by 40%, and one confirmation click by 16%. Use it nowhere else, so it stays noticeable.
+- **Keep typed identity for reset, restore and bulk deletion.** In a [trial of clinical orders](https://pmc.ncbi.nlm.nih.gov/articles/PMC3638184/), typing the identity again lowered the odds of a wrong-patient order by 40%, and one confirmation click by 16%. Use it nowhere else, so it stays noticeable. [0027](decisions/0027-argo-cd-and-flux.md) adds one case: deleting an Argo CD application set or a Flux Kustomization, because that can delete every workload it manages.
 - **Say when an import ignores `proxy-url`.** The kubeconfig import drops it on purpose but does not tell the user, who then gets a direct connection. The Talos import already rejects it. Fix in M2.1.
 
 ## 6. Corrections to the UI and UX review

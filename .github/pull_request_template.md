@@ -4,6 +4,8 @@
 
 Closes #
 
+<!-- Use "Refs #" while an owner action or a later result is open. -->
+
 Plan: <!-- link to the plan comment -->
 
 ## Evidence

@@ -162,8 +162,9 @@ the exact additions with producer/consumer tests.
 
 Sequence: **M2.0 → M2.1 → M2.2 → M2.3 → (M2.4 → M2.5 and M2.7 → M2.8 → M2.10 in parallel) → M2.6 → M2.9**.
 M2.10 also needs the log viewer from M2.5.
-The parallel packets use different adapters. Serialize their changes to shared
-contracts, the shell and shared list components.
+The parallel packets use different adapters. Only generated IPC files may overlap.
+Serialize their changes to other shared contracts, the shell, shared list
+components and the evidence file.
 Each packet leaves a runnable app and updates its contracts and documentation.
 An unavailable required integration keeps its packet in progress.
 
@@ -174,7 +175,9 @@ session can identify accepted APIs, limits, measured budgets and platform/versio
 evidence without reconstructing chat history.
 
 1. Inspect the current revision and working tree. Reconcile every foundation
-   acceptance row with final-candidate evidence; resolve stale status prose.
+   acceptance row with final-candidate evidence; resolve stale status prose. The
+   macOS and Windows rows that the owner deferred (TP10, TP14) are listed as not
+   executed.
 2. Create `docs/verification/milestone-2.md` with these packet IDs, observable
    acceptance criteria, base revision, environment/tool pins, and pending status.
    Do not prepopulate passes from this planning document.
@@ -185,10 +188,10 @@ evidence without reconstructing chat history.
    identity/version allowlists and available native/platform runners.
 5. Recheck the current Talos 1.14 patch and the Kubernetes fixture patches from
    primary sources, per the design's version policy. A newer patch moves module,
-   CLI, image and manifests together, as F1 did. Record the expiry dates of
+   CLI, image and manifests together, as F1 did, in an issue of its own. Record the expiry dates of
    accepted security exceptions.
 
-**Acceptance:** prerequisite rows have evidence; the baseline passes or newly
+**Acceptance:** prerequisite rows have evidence, except the deferred ones; the baseline passes or newly
 found defects are fixed and verified before dependent feature packets proceed.
 
 ### M2.1 — Deliver backend profiles and safe multi-context import
@@ -203,6 +206,9 @@ through an explicit reviewed action.
    Reuse existing validation; reject unsupported auth before any SDK action.
    Add the persistent Talos credential kind under the storage contract. The
    session-only Talos path remains for an unavailable vault or explicit choice.
+   Also accept Talos access without a talosconfig: CA, client certificate and key
+   from files that the native picker opens, plus typed endpoints. Rust reads the
+   files; their content never reaches the renderer.
 2. Add backend profile list/update/remove and credential association services.
    Duplicate names remain distinguishable by opaque identity; repeated imports
    require explicit create/update choice and never overwrite another profile.
@@ -466,7 +472,8 @@ acceptance decision and a concrete handoff to milestone 3.
 
 1. Run the final applicable suites and real fixture scenarios on the final
    candidate. Refresh affected native/package/vault/helper evidence on the
-   declared platform targets; build runners alone do not prove minimum OS use.
+   platforms qualified so far; build runners alone do not prove minimum OS use. List
+   the deferred macOS and Windows rows as not executed.
 2. Run the accepted foundation performance harness/budget command against the
    new profiles, queries, logs and virtualized lists. Separate synthetic
    20-profile/3-cluster/100-node/10,000-object load from native/live evidence.
@@ -504,7 +511,7 @@ environments, results and unexecuted limits in `docs/verification/milestone-2.md
 
 | Required result                           | Packets   | Evidence                                                                                                                                                  |
 | ----------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Foundation accepted                       | M2.0      | All original C/FND acceptance rows, measured budgets, final review and milestone handoff                                                                  |
+| Foundation accepted                       | M2.0      | All original C/FND acceptance rows except the deferred macOS and Windows rows, measured budgets, final review and milestone handoff                       |
 | Safe profile/context lifecycle            | M2.1      | Atomic import/selection, persistent/session/mixed modes, migration, restart, rename/tag/favorite/remove, reviewed credential export, no plaintext secrets |
 | Context and navigation isolation          | M2.2      | Two clusters with same names, namespaces, workspace separation, old response rejection, keyboard/resize/theme checks                                      |
 | Independent linked access                 | M2.3      | Talos-only/Kubernetes-only/linked access, retrieval, mismatched/failed links, restricted identities, TLS and trusted exec failure paths                   |
@@ -512,7 +519,7 @@ environments, results and unexecuted limits in `docs/verification/milestone-2.md
 | Honest overview                           | M2.6      | Partial coverage, API independence, stale/recovery, missing metrics and identity-safe node links                                                          |
 | Kubernetes discovery/browser              | M2.7–M2.8 | Built-in/custom scope, optional/denied APIs, pagination/watch/relist, UID identity, safe detail/YAML/events and version matrix                            |
 | Read-only Pod logs                        | M2.10     | Current/previous log of one container, denied `pods/log`, replaced or deleted Pod with a marked gap, bounded buffer, export, cancellation on scope change |
-| Native/platform/performance qualification | M2.9      | Real native/fixture evidence, affected target packages/vaults/offline CSP, measured budgets, no production test surfaces                                  |
+| Native/platform/performance qualification | M2.9      | Real native/fixture evidence, affected packages/vaults/offline CSP on the platforms qualified so far, measured budgets, no production test surfaces       |
 | Documentation and review                  | M2.9      | Current contracts/workflows/setup, final diff review, explicit limitations, owner milestone review and next handoff                                       |
 
 ## 8. Open questions and decision triggers
