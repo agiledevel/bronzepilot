@@ -495,13 +495,24 @@ test("the footer keeps primary context values readable at supported widths", asy
 });
 
 for (const size of [
-  { width: 1280, height: 800, minimum: 14 },
-  { width: 1024, height: 700, minimum: 0 },
-  { width: 720, height: 480, minimum: 6 },
+  { width: 1280, height: 800, minimum: 14, contextLabel: "synthetic-workloads", theme: null },
+  { width: 1024, height: 700, minimum: 0, contextLabel: "synthetic-workloads", theme: null },
+  { width: 720, height: 480, minimum: 6, contextLabel: "synthetic-workloads", theme: null },
+  {
+    width: 720,
+    height: 480,
+    minimum: 6,
+    contextLabel: `context-${"a".repeat(67)}`,
+    theme: "light",
+  },
+  { width: 720, height: 480, minimum: 6, contextLabel: `context-${"a".repeat(67)}`, theme: "dark" },
 ] as const) {
-  test(`measures whole Pod rows at ${size.width}x${size.height}`, async ({ page }, testInfo) => {
+  test(`measures whole Pod rows at ${size.width}x${size.height} with ${size.contextLabel.length}-character context ${size.theme ?? "system"}`, async ({
+    page,
+  }, testInfo) => {
     await page.setViewportSize(size);
-    await page.addInitScript(() => {
+    if (size.theme !== null) await page.emulateMedia({ colorScheme: size.theme });
+    await page.addInitScript((contextLabel) => {
       const invoke = async (
         command: string,
         args: Record<string, unknown> = {},
@@ -515,14 +526,14 @@ for (const size of [
             return [
               {
                 credential_handle: "kubecred-AAAAAAAAAAAAAAAAAAAAAA",
-                context_label: "synthetic-workloads",
+                context_label: contextLabel,
                 storage_mode: "session_only",
               },
             ];
           case "open_kubernetes_session":
             return {
               session_id: "kube-session-15",
-              context_label: "synthetic-workloads",
+              context_label: contextLabel,
               storage_mode: "session_only",
             };
           case "list_kubernetes_pods":
@@ -545,7 +556,7 @@ for (const size of [
         }
       };
       Object.assign(globalThis, { isTauri: true, __TAURI_INTERNALS__: { invoke } });
-    });
+    }, size.contextLabel);
     await page.goto("/");
     await selectWorkloads(page);
     await page.getByRole("button", { name: "Load saved contexts" }).click();
@@ -575,7 +586,40 @@ for (const size of [
       }).length;
     });
     await testInfo.attach("whole-pod-rows", { body: String(wholeRows), contentType: "text/plain" });
-    expect(wholeRows).toBeGreaterThanOrEqual(size.minimum);
+    if (size.contextLabel.length === 75) {
+      const bounds = await page
+        .getByRole("heading", { level: 1, name: /Workloads/u })
+        .evaluate((heading) => {
+          const main = heading.closest("main");
+          if (main === null) throw new Error("Workloads main is missing");
+          const headingBox = heading.getBoundingClientRect();
+          const mainBox = main.getBoundingClientRect();
+          return {
+            headingLeft: headingBox.left,
+            headingRight: headingBox.right,
+            headingScrollWidth: heading.scrollWidth,
+            headingWidth: heading.clientWidth,
+            mainLeft: mainBox.left,
+            mainRight: mainBox.right,
+            mainScrollWidth: main.scrollWidth,
+            mainWidth: main.clientWidth,
+            viewport: innerWidth,
+          };
+        });
+      expect.soft(wholeRows, "whole visible Pod rows").toBeGreaterThanOrEqual(size.minimum);
+      expect
+        .soft(bounds.mainScrollWidth, "main horizontal overflow")
+        .toBeLessThanOrEqual(bounds.mainWidth);
+      expect
+        .soft(bounds.headingScrollWidth, "heading horizontal overflow")
+        .toBeLessThanOrEqual(bounds.headingWidth);
+      expect.soft(bounds.headingLeft).toBeGreaterThanOrEqual(bounds.mainLeft);
+      expect
+        .soft(bounds.headingRight)
+        .toBeLessThanOrEqual(Math.min(bounds.mainRight, bounds.viewport));
+    } else {
+      expect(wholeRows).toBeGreaterThanOrEqual(size.minimum);
+    }
     const fixedElements = [
       page.getByRole("menubar", { name: "Application menu" }),
       page.getByRole("navigation", { name: "Primary" }),
