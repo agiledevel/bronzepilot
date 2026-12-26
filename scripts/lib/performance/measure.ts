@@ -57,8 +57,9 @@ function resources(points: Point[], start: number, intervals: number, roster: Re
 
 // Completion and drain are independently observed before another replay is allowed.
 function replayReadings(trial: ReplayTrial, roster: ReadonlySet<string>): Reading[] {
-  const start = trial.replay[0]?.timeMs;
-  if (start === undefined) invalid("trace");
+  const initial = trial.replay[0];
+  if (!initial || initial.drainMs > initial.timeMs) invalid("trace");
+  const start = initial.timeMs;
   const samples = resources(trial.replay, start, 300, roster);
   let drainedAt = start;
   for (const [index, point] of trial.replay.entries()) {

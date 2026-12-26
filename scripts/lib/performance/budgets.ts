@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { measure } from "./measure.ts";
 import { invalid, parseComparison } from "./observations.ts";
+import type { ObservationDocument } from "./observations.ts";
 
 type Metric = ReturnType<typeof measure>["metrics"][number];
+type Conditions = ReturnType<typeof parseComparison>["policy"]["conditions"];
 
 /** A scoped p95 overrun with the measured value and reviewed ceiling in the same units. */
 interface Overrun {
@@ -17,9 +19,42 @@ interface Overrun {
 
 const metricKey = (load: Metric["load"], metric: string) => `${load}:${metric}`;
 
+function orderedWorkloads(workloads: Conditions["workloads"]) {
+  return workloads
+    .map(({ workload, load, roster }) => ({
+      workload,
+      load,
+      roster: [...roster].sort((a, b) => a.id.localeCompare(b.id)),
+    }))
+    .sort((a, b) => a.workload.localeCompare(b.workload));
+}
+
+function captureCoverage({ series, missing, coverage }: ReturnType<typeof measure>) {
+  return { series, missing, coverage };
+}
+
 /** Recompute both reports and check every required p95 against its reviewed absolute margin. */
 export function checkBudgets(input: unknown) {
   const { baseline, candidate, policy } = parseComparison(input);
+  const reviewed = {
+    ...policy.conditions,
+    environment: { ...policy.conditions.environment, kind: policy.environment },
+    workloads: orderedWorkloads(policy.conditions.workloads),
+  };
+  const matchesReviewed = ({
+    environment,
+    method,
+    applicationState,
+    counts,
+    series,
+  }: ObservationDocument) =>
+    isDeepStrictEqual(reviewed, {
+      environment,
+      method,
+      applicationState,
+      counts,
+      workloads: orderedWorkloads(series),
+    });
   if (
     baseline.source.revision !== policy.baselineRevision ||
     baseline.source.artifactDigest !== policy.baselineDigest ||
@@ -28,10 +63,8 @@ export function checkBudgets(input: unknown) {
     baseline.source.artifactFormat !== candidate.source.artifactFormat ||
     baseline.environment.kind !== policy.environment ||
     baseline.method.version !== policy.methodVersion ||
-    !isDeepStrictEqual(baseline.environment, candidate.environment) ||
-    !isDeepStrictEqual(baseline.method, candidate.method) ||
-    !isDeepStrictEqual(baseline.counts, candidate.counts) ||
-    baseline.applicationState !== candidate.applicationState ||
+    !matchesReviewed(baseline) ||
+    !matchesReviewed(candidate) ||
     baseline.origin !== candidate.origin ||
     (policy.scope === "invented") !== (baseline.origin === "invented") ||
     (policy.scope === "package" && policy.environment !== "packaged-native")
@@ -88,6 +121,11 @@ export function checkBudgets(input: unknown) {
     candidateRevision: current.revision,
     candidateDigest: current.artifactDigest,
     methodVersion: reference.methodVersion,
+    coverage: {
+      checkedLoads: reference.series.map((entry) => entry.load),
+      baseline: captureCoverage(reference),
+      candidate: captureCoverage(current),
+    },
     overruns,
   };
 }

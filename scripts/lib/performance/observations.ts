@@ -137,36 +137,47 @@ const replay = object({
 });
 const requiredRoles = ["application", "helper", "webview"] as const;
 const roster = list(object({ id: identifier, role: oneOf(...requiredRoles) }), 512);
-const localSeries = object({
+const localWorkload = {
   workload: oneOf("local"),
   load: oneOf("local"),
   roster,
-  trials: list(local, 5),
-});
-const clusterSeries = object({
+};
+const clusterWorkload = {
   workload: oneOf("imported-cluster"),
   load: oneOf("real-cluster"),
   roster,
-  trials: list(local, 5),
-});
-const replaySeries = object({
+};
+const replayWorkload = {
   workload: oneOf("terminal-replay"),
   load: oneOf("synthetic"),
   roster,
-  trials: list(replay, 5),
-});
+};
+const localSeries = object({ ...localWorkload, trials: list(local, 5) });
+const clusterSeries = object({ ...clusterWorkload, trials: list(local, 5) });
+const replaySeries = object({ ...replayWorkload, trials: list(replay, 5) });
+const localConditions = object(localWorkload);
+const clusterConditions = object(clusterWorkload);
+const replayConditions = object(replayWorkload);
 type Validated<V> = V extends Validator<infer T> ? T : never;
 type Series = Validated<typeof localSeries | typeof clusterSeries | typeof replaySeries>;
+type WorkloadConditions = Validated<
+  typeof localConditions | typeof clusterConditions | typeof replayConditions
+>;
+const workloadConditions = (value: unknown): value is WorkloadConditions =>
+  localConditions(value) || clusterConditions(value) || replayConditions(value);
 const series = (value: unknown): value is Series =>
   localSeries(value) || clusterSeries(value) || replaySeries(value);
-const observations = object({
-  version,
-  source,
+const conditions = {
   environment,
   method,
-  origin: oneOf("invented", "observed"),
   applicationState: identifier,
   counts: object({ profiles: count, clusters: count, nodes: count, objects: count }),
+};
+const observations = object({
+  ...conditions,
+  version,
+  source,
+  origin: oneOf("invented", "observed"),
   series: list(series, 8),
 });
 
@@ -221,6 +232,7 @@ const comparison = object({
     candidateDigest: digest,
     methodVersion: oneOf("1"),
     environment: environmentKind,
+    conditions: object({ ...conditions, workloads: list(workloadConditions, 8) }),
     margins: list(
       object({
         metric: identifier,

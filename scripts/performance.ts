@@ -11,7 +11,7 @@ type InputResult =
   | { bytes: Buffer }
   | { failure: "size" | "timeout" | "input" | "interrupted" | "terminated"; code: number };
 
-/** The caller owns the streams and supplies a signal for the foreground reader. */
+/** The caller owns the streams and supplies cancellation for the reader and pending write. */
 export interface CliPorts {
   input: Readable;
   output: Writable;
@@ -78,54 +78,85 @@ function readInput(input: Readable, signal: AbortSignal): Promise<InputResult> {
   });
 }
 
-// Count nesting before parsing and ignore delimiters in JSON strings.
-function excessiveDepth(document: string): boolean {
-  let depth = 0;
-  let quoted = false;
+// Scan before JSON.parse can erase duplicate keys. Arrays have no keys.
+function inputProblem(document: string): "depth" | "duplicate keys" | undefined {
+  const scopes: Array<Set<string> | null> = [];
+  let quotedFrom = -1;
   let escaped = false;
-  for (const char of document) {
+  for (let index = 0; index < document.length; index += 1) {
+    const char = document[index];
+    if (quotedFrom < 0) {
+      if (char === '"') quotedFrom = index;
+      else if (char === "{" || char === "[") {
+        scopes.push(char === "{" ? new Set() : null);
+        if (scopes.length > 16) return "depth";
+      } else if (char === "}" || char === "]") scopes.pop();
+      continue;
+    }
+
     if (escaped) escaped = false;
-    else if (quoted && char === "\\") escaped = true;
-    else if (char === '"') quoted = !quoted;
-    else if (!quoted && (char === "[" || char === "{")) {
-      depth += 1;
-      if (depth > 16) return true;
-    } else if (!quoted && (char === "]" || char === "}")) {
-      depth -= 1;
+    else if (char === "\\") escaped = true;
+    else if (char === '"') {
+      const keys = scopes.at(-1);
+      if (keys) {
+        let next = index + 1;
+        while (next < document.length && " \t\r\n".includes(document.charAt(next))) next += 1;
+        if (document[next] === ":") {
+          const key: unknown = JSON.parse(document.slice(quotedFrom, index + 1));
+          if (typeof key === "string") {
+            if (keys.has(key)) return "duplicate keys";
+            keys.add(key);
+          }
+        }
+      }
+      quotedFrom = -1;
     }
   }
-  return false;
+  return undefined;
 }
 
-function sendResult(output: Writable, result: unknown): Promise<boolean> {
+type WriteOutcome = "written" | "failed" | "cancelled";
+
+function sendResult(output: Writable, result: unknown, signal: AbortSignal): Promise<WriteOutcome> {
   return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve("cancelled");
+      return;
+    }
     if (!output.writable) {
-      resolve(false);
+      resolve("failed");
       return;
     }
     let fallback: NodeJS.Immediate | undefined;
-    const finish = (ok: boolean) => {
+    let finished = false;
+    const finish = (outcome: WriteOutcome) => {
+      if (finished) return;
+      finished = true;
       if (fallback !== undefined) clearImmediate(fallback);
       output.off("error", failed).off("close", failed);
-      resolve(ok);
+      signal.removeEventListener("abort", cancel);
+      resolve(outcome);
     };
-    const failed = () => finish(false);
+    const failed = () => finish("failed");
+    const cancel = () => finish("cancelled");
+    signal.addEventListener("abort", cancel, { once: true });
     output.once("error", failed).once("close", failed);
     try {
       if (
         !writeResult(output, result, (error) => {
+          if (finished) return;
           if (error) fallback = setImmediate(failed);
-          else finish(true);
+          else finish("written");
         })
       )
-        finish(false);
+        failed();
     } catch {
-      finish(false);
+      failed();
     }
   });
 }
 
-/** Read one document and return its command status, releasing reader ownership on every exit. */
+/** Read one document and write one result, releasing owned listeners on every exit. */
 export async function runCli(
   command: string,
   { input, output, errors, signal }: CliPorts,
@@ -142,7 +173,8 @@ export async function runCli(
   let value: unknown;
   try {
     const document = new TextDecoder("utf-8", { fatal: true }).decode(read.bytes);
-    if (excessiveDepth(document)) return fail("depth");
+    const problem = inputProblem(document);
+    if (problem) return fail(problem);
     value = JSON.parse(document);
   } catch {
     return fail("malformed input");
@@ -155,7 +187,9 @@ export async function runCli(
       command === "measure" ? "invalid observations or trace" : "invalid comparison or trace",
     );
   }
-  if (!(await sendResult(output, result))) return fail("output");
+  const outcome = await sendResult(output, result, signal);
+  if (outcome === "cancelled" || signal.aborted) return signal.reason === "SIGTERM" ? 143 : 130;
+  if (outcome === "failed") return fail("output");
   return result.status === "overrun" ? 1 : 0;
 }
 
@@ -167,8 +201,9 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   process.stderr.on("error", () => {
     process.exitCode = 2;
   });
+  let code: number;
   try {
-    process.exitCode = await runCli(process.argv.length === 3 ? (process.argv[2] ?? "") : "", {
+    code = await runCli(process.argv.length === 3 ? (process.argv[2] ?? "") : "", {
       input: process.stdin,
       output: process.stdout,
       errors: process.stderr,
@@ -177,4 +212,7 @@ if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.a
   } finally {
     process.off("SIGINT", interrupt).off("SIGTERM", terminate);
   }
+  // A blocked pipe can keep Node alive after setting exitCode.
+  if (code === 130 || code === 143) process.exit(code);
+  process.exitCode = code;
 }
