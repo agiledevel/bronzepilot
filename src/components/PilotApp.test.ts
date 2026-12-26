@@ -262,7 +262,9 @@ describe("navigation and status bar", () => {
     expect(message).toHaveTextContent(/watch/iu);
     expect(message).toHaveTextContent(/synthetic-kubernetes/iu);
     expect(message).toHaveTextContent(/workloads/iu);
-    expect(message).toHaveTextContent(/unavailable|connect/iu);
+    expect(message).toHaveTextContent(
+      /unavailable|connection (?:failed|lost|refused)|could not connect/iu,
+    );
     expect(message).toHaveTextContent(/retry|reconnect|try again|check/iu);
   });
   it.each([
