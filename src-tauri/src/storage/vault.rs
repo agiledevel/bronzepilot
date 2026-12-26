@@ -10,8 +10,10 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 #[path = "vault/contract.rs"]
 mod contract;
+mod provider;
 
 use super::EncryptionKey;
+use provider::native_entry;
 
 const SERVICE_NAME: &str = "dev.bronzepilot.encryption-key";
 const ACCOUNT_NAME: &str = "default";
@@ -87,11 +89,6 @@ impl PlatformVault {
         }
         native_entry(SERVICE_NAME, ACCOUNT_NAME)
     }
-}
-
-// TP14 stage two connects the native providers after locking lookup compatibility.
-fn native_entry(_service: &str, _account: &str) -> Result<Entry, VaultError> {
-    Err(VaultError::Unavailable)
 }
 
 impl Default for PlatformVault {
