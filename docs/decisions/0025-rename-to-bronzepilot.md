@@ -46,17 +46,17 @@ Terms, all unrestricted by status, date, territory or office: `Bronzepilot`, `Br
 
 **Fuzzy matching.** TMview fuzzy search for _Bronze Pilot_ returned 26,312 rows in all classes, 4,514 in class 9 and 2,885 in class 42. These counts overlap and must not be added together. The first 30 rows shown in each class were checked for both fragments _bronz_ and _pilot_ in either order; none contained both. The remaining rows were not assessed, so these counts are neither a conflict nor an absence of conflict.
 
-**Positive controls.** The interfaces returned results for a known term: TMview _Is_ for _PILOT_ returned 1,756 rows in all classes and 330 in class 9, and USPTO `CM:pilot AND IC:009` returned 1,091. The zero results are therefore not a fault of the query form.
+**Positive controls.** The interfaces returned results for a known term: TMview _Is_ for _PILOT_ returned 1,756 rows in all classes and 330 in class 9, and USPTO `CM:pilot AND IC:009` returned 1,091. These controls show that TMview and USPTO returned rows for known terms. They do not rule out query or filter errors for every zero result.
 
 **Limitations.**
 
 - This is a public word search only. It does not cover figurative marks or logos, similarity of sound, meaning or translation, similarity of goods and services, unregistered use, company names, or domain names.
-- The UK IPO search page showed a security check before query entry, so the UK register was not searched. Great Britain's participation in TMview does not cover the UK register.
-- Only Hungary was searched among national registers. US state registers and other national or regional registers outside the listed interfaces were not searched.
+- The UK IPO search page showed a security check before query entry, so the UK register was not searched directly. Great Britain's participation in TMview cannot establish a direct UK result or how complete its UK data is. This record makes no statement about TMview's UK coverage.
+- The US federal register (USPTO) and the Hungarian register were searched directly. US state registers were excluded. Other national and regional registers were not searched directly; WIPO and TMview aggregate some of them, and their collections were not checked one by one.
 - Modes differ. TMview _Is_ and WIPO _Match exact expression_ are exact. The other interfaces may match literal strings inside larger marks and may normalise punctuation and spacing.
 - Collections overlap, and WIPO's landing page reported 90 sources. Individual collections may lag their index.
 - Browser problems were handled as follows. One long browser call timed out and was repeated with shorter checks. An ambiguous observation was discarded and TMview was reloaded to confirm the _Is_ mode before filtered counts were recorded. One Hungarian host showed a browser error, and the linked host was used.
 - One researcher ran the searches and no second person repeated them.
 - Results are as of 2026-12-26 and can change.
 
-**Owner decision.** The owner has accepted this search as recorded here. Any later public package still needs the owner's decision and a legal assessment outside this record.
+**Owner decision.** The owner accepted this search for recording here and kept the publication decision. This record contains no legal conclusion and no publication authorization. Any public package still needs the owner's decision.
