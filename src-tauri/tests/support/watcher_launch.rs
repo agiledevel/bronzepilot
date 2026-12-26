@@ -7,6 +7,14 @@ use std::{
     path::Path,
 };
 
+#[cfg(target_os = "linux")]
+#[path = "watcher_copy.rs"]
+mod watcher_copy;
+
+#[cfg(target_os = "linux")]
+type CopyExecutable =
+    fn(&Path, &Path, &mut dyn FnMut(String)) -> Result<(), watcher_copy::CopyFailure>;
+
 fn failure(stage: Stage, error: &io::Error) -> Failure {
     Failure {
         stage,
@@ -25,9 +33,15 @@ pub(crate) fn launch(
     before_copy: &mut dyn FnMut() -> io::Result<()>,
     spawn: &mut dyn FnMut(&Path) -> io::Result<tokio::process::Child>,
 ) -> Result<Launch, LaunchError> {
-    launch_with_diagnostics(peer, watcher, before_copy, spawn, &mut |message| {
-        eprintln!("{message}");
-    })
+    launch_with_diagnostics(
+        peer,
+        watcher,
+        before_copy,
+        spawn,
+        #[cfg(target_os = "linux")]
+        watcher_copy::copy_executable,
+        &mut |message| eprintln!("{message}"),
+    )
 }
 
 fn launch_with_diagnostics(
@@ -35,6 +49,7 @@ fn launch_with_diagnostics(
     watcher: &Path,
     before_copy: &mut dyn FnMut() -> io::Result<()>,
     spawn: &mut dyn FnMut(&Path) -> io::Result<tokio::process::Child>,
+    #[cfg(target_os = "linux")] copy: CopyExecutable,
     report: &mut dyn FnMut(String),
 ) -> Result<Launch, LaunchError> {
     let fixture = watcher
@@ -73,12 +88,15 @@ fn launch_with_diagnostics(
     #[cfg(target_os = "linux")]
     if initial.kind == io::ErrorKind::ExecutableFileBusy {
         let recovery = fixture.join("watcher-recovery");
-        if let Err(error) = before_copy().and_then(|()| copy_executable(peer, &recovery)) {
+        if let Err(error) = before_copy()
+            .map_err(watcher_copy::CopyFailure::from)
+            .and_then(|()| copy(peer, &recovery, report))
+        {
             return Err(launch_error(
                 &marker,
                 1,
-                vec![initial, failure(Stage::RecoveryPreparation, &error)],
-                true,
+                vec![initial, failure(Stage::RecoveryPreparation, &error.cause)],
+                !error.exit_unconfirmed,
                 report,
             ));
         }
@@ -128,11 +146,19 @@ fn launch_error(
     marker: &Path,
     attempts: usize,
     failures: Vec<Failure>,
-    no_child: bool,
+    can_rollback: bool,
     report: &mut dyn FnMut(String),
 ) -> LaunchError {
-    if !no_child {
+    if !can_rollback {
         if let Some(cause) = failures.last() {
+            #[cfg(target_os = "linux")]
+            if cause.stage == Stage::RecoveryPreparation {
+                report(format!(
+                    "watcher copier exit unconfirmed at RecoveryPreparation (spawn attempt {attempts}, OS kind {:?}, code {:?}); registration kept and fixture may be retained",
+                    cause.kind, cause.code,
+                ));
+                return LaunchError { attempts, failures };
+            }
             report(format!(
                 "watcher cleanup uncertain at {:?} (spawn attempt {attempts}, OS kind {:?}, code {:?}); registration kept and fixture may be retained if holder exit cannot be confirmed",
                 cause.stage, cause.kind, cause.code,
@@ -154,36 +180,6 @@ fn launch_error(
         ));
     }
     LaunchError { attempts, failures }
-}
-
-#[cfg(target_os = "linux")]
-fn copy_executable(peer: &Path, recovery: &Path) -> io::Result<()> {
-    use std::io::{BufRead, BufReader, Read, Write};
-
-    let source = fs::File::open(peer)?;
-    let metadata = source.metadata()?;
-    let mut source = BufReader::with_capacity(16 * 1024, source.take(metadata.len()));
-    // Even a partial copy belongs to the existing fixture cleanup path.
-    let mut destination = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(recovery)?;
-    loop {
-        let bytes = source.fill_buf()?;
-        if bytes.is_empty() {
-            break;
-        }
-        destination.write_all(bytes)?;
-        let count = bytes.len();
-        source.consume(count);
-    }
-    if source.get_ref().limit() != 0 {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    destination.set_permissions(metadata.permissions())?;
-    destination.sync_all()?;
-    // Returning closes the sole writer before the caller can execute the copy.
-    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -209,6 +205,8 @@ mod tests {
                     "synthetic private spawn details",
                 ))
             },
+            #[cfg(target_os = "linux")]
+            watcher_copy::copy_executable,
             &mut |message| diagnostics.push(message),
         ) else {
             panic!("uncertain spawn must fail");
@@ -222,6 +220,54 @@ mod tests {
             diagnostics,
             [
                 "watcher cleanup uncertain at InitialSpawn (spawn attempt 1, OS kind PermissionDenied, code None); registration kept and fixture may be retained if holder exit cannot be confirmed"
+            ]
+        );
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unconfirmed_copier_retains_registration_without_recovery_spawn() -> io::Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let peer = fixture.path().join("peer");
+        let watcher = fixture.path().join("watcher");
+        let marker = fixture.path().join("watcher-started");
+        let mut spawns = 0;
+        let mut diagnostics = Vec::new();
+        let Err(error) = launch_with_diagnostics(
+            &peer,
+            &watcher,
+            &mut || Ok(()),
+            &mut |path| {
+                assert_eq!(path, watcher);
+                spawns += 1;
+                Err(io::Error::from_raw_os_error(26))
+            },
+            |_, _, _| {
+                Err(watcher_copy::CopyFailure {
+                    cause: io::Error::from_raw_os_error(5),
+                    exit_unconfirmed: true,
+                })
+            },
+            &mut |message| diagnostics.push(message),
+        ) else {
+            panic!("unconfirmed copier exit must prevent recovery spawn");
+        };
+
+        assert_eq!(spawns, 1);
+        assert_eq!(error.attempts, 1);
+        assert_eq!(
+            error.failures,
+            [
+                failure(Stage::InitialSpawn, &io::Error::from_raw_os_error(26)),
+                failure(Stage::RecoveryPreparation, &io::Error::from_raw_os_error(5)),
+            ]
+        );
+        assert!(marker.is_file());
+        assert_eq!(
+            diagnostics,
+            [
+                "watcher copier exit unconfirmed at RecoveryPreparation (spawn attempt 1, OS kind InputOutputError, code Some(5)); registration kept and fixture may be retained"
             ]
         );
         Ok(())
