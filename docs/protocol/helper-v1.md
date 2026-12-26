@@ -170,11 +170,39 @@ from the generated `src-tauri/binaries/` directory in development. Application
 exit requests graceful shutdown and awaits child reaping; failed exchanges
 terminate and reap the child before returning a structured safe error.
 
-The helper has one pipe and one in-flight exchange, so a `get_helper_status`
-request issued while a Talos probe stream is active waits until that stream
-ends, bounded by the 256-event cap or the two-second cancellation deadline.
-No renderer feature polls helper status today; one that does must first resolve
-[TP11](../implementation-plan.md).
+One Rust task owns the helper process and both protocol pipes. The first status
+call can use the completed handshake. Later calls send a live status request
+on the same process, including during probe startup and streaming. Status
+reports helper readiness. Talos node health comes from the probe. Independent
+admission gates and single-slot inboxes allow one status exchange and one
+probe. Waiting probes stay outside the owner task until the probe slot is
+free. Admission registers session cancellation before the owner can receive
+the probe. The owner skips the credential write when it sees cancellation
+before dispatch.
+A dropped status caller's dispatched response is still drained.
+Dropping the probe caller requests cancellation and the slot stays occupied
+through probe cleanup.
+
+The owner serializes complete writes and retains partial headers and bodies
+across control requests. It validates response IDs, kinds, protocol major,
+build identity and required status capability. Status frames consume no probe
+sequence. Status write and response share one five-second deadline. Probe
+startup and the two cancel outcomes keep their own deadlines. A status already
+in flight can finish during cancellation. New status admissions wait for the
+cancel exchange to settle. Once the probe has its terminal and any required
+cancel reply, the owner releases probe admission before returning the outcome.
+A follow-up can register session cancellation and wait in the single probe
+slot during the earlier status drain. The owner drains pending status under its
+original deadline before dispatching more work, so a status failure cannot
+replace the completed probe outcome.
+
+Pipe, correlation and deadline faults retire the helper, fail affected
+pending exchanges, and allow a later explicit read to start a fresh process.
+The owner kills when needed, awaits child reaping, then cancels and joins its
+stderr drain even if an inherited handle keeps the pipe open. Application
+shutdown closes admission and signals the owner independently of either
+inbox. It cancels the active stream, gives graceful shutdown a five-second
+budget and awaits process cleanup. No request is replayed.
 
 ## Bounds and ownership
 

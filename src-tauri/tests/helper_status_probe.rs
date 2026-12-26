@@ -1,0 +1,1209 @@
+//! Contract for live helper status while a synthetic Talos stream is active.
+
+use bronzepilot::{
+    contracts::{HelperCapability, HelperState, TalosProbeEventDto, TalosProbeState},
+    helper::service::HelperService,
+    talos::TalosSessionStore,
+};
+use std::{
+    future::{Future, poll_fn},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    task::Poll,
+    time::Duration,
+};
+use tempfile::TempDir;
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+    time::timeout,
+};
+use zeroize::Zeroizing;
+
+#[path = "support/watcher_cleanup.rs"]
+mod watcher_cleanup;
+
+const OVERLAP: Duration = Duration::from_secs(3);
+
+struct Peer {
+    dir: TempDir,
+    executable: PathBuf,
+}
+impl Peer {
+    fn build() -> Self {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("temporary peer directory: {e}"));
+        let executable = dir
+            .path()
+            .join(format!("peer{}", std::env::consts::EXE_SUFFIX));
+        let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../helper");
+        let output = Command::new("go")
+            .args(["build", "-trimpath", "-ldflags"])
+            .arg(format!(
+                "-X main.buildIdentity={}",
+                env!("BRONZEPILOT_BUILD_ID")
+            ))
+            .arg("-o")
+            .arg(&executable)
+            .arg("./testdata/statusprobehelper")
+            .current_dir(helper)
+            .output()
+            .unwrap_or_else(|e| panic!("build synthetic peer: {e}"));
+        assert!(
+            output.status.success(),
+            "synthetic peer build failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        std::fs::copy(
+            &executable,
+            dir.path()
+                .join(format!("watcher{}", std::env::consts::EXE_SUFFIX)),
+        )
+        .unwrap_or_else(|e| panic!("copy owned descendant watcher: {e}"));
+        Self { dir, executable }
+    }
+    async fn marker(&self, name: &str) {
+        let path = self.dir.path().join(name);
+        timeout(OVERLAP, async {
+            while !path.exists() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("peer did not observe {name} while the probe was active"));
+    }
+    fn release(&self) {
+        std::fs::write(self.dir.path().join("release"), b"")
+            .unwrap_or_else(|e| panic!("release barrier: {e}"));
+    }
+    fn launches(&self) -> usize {
+        std::fs::read_dir(self.dir.path())
+            .unwrap_or_else(|e| panic!("list markers: {e}"))
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("launch-"))
+            .count()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn original_pid(&self) -> u32 {
+        let pids: Vec<u32> = std::fs::read_dir(self.dir.path())
+            .unwrap_or_else(|e| panic!("list launches: {e}"))
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                entry
+                    .file_name()
+                    .to_str()?
+                    .strip_prefix("launch-")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        assert_eq!(pids.len(), 1, "exactly one original helper must be running");
+        pids[0]
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn descendant_pid(&self) -> u32 {
+        let file = self.dir.path().join("descendant-ready");
+        timeout(OVERLAP, async {
+            loop {
+                if let Ok(value) = std::fs::read_to_string(&file)
+                    && let Ok(pid) = value.parse::<u32>()
+                {
+                    return pid;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("descendant PID must be observable"))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_running(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            stat.rsplit_once(") ")
+                .map(|(_, rest)| !rest.starts_with("Z "))
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_process_gone(pid: u32, allow_zombie: bool, bound: Duration) {
+    let path = format!("/proc/{pid}/stat");
+    timeout(bound, async {
+        loop {
+            match std::fs::read_to_string(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Ok(stat)
+                    if allow_zombie
+                        && stat
+                            .rsplit_once(") ")
+                            .is_some_and(|(_, rest)| rest.starts_with("Z ")) =>
+                {
+                    return;
+                }
+                _ => tokio::task::yield_now().await,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "owned process {pid} must {}",
+            if allow_zombie { "exit" } else { "be reaped" }
+        )
+    });
+}
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        if self.dir.path().join("watcher-started").exists() {
+            let _ = std::fs::write(self.dir.path().join("descendant-release"), b"");
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while !self.dir.path().join("descendant-exit").exists()
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::yield_now();
+            }
+            if !self.dir.path().join("descendant-exit").exists() {
+                self.dir.disable_cleanup(true);
+                if !std::thread::panicking() {
+                    panic!("descendant exit was not confirmed; fixture directory retained");
+                }
+                return;
+            }
+        }
+        self.dir.disable_cleanup(true);
+        if let Err(error) = watcher_cleanup::remove_fixture(self.dir.path()) {
+            let kind = error.kind();
+            let code = error.raw_os_error();
+            if std::thread::panicking() {
+                eprintln!("fixture cleanup exhausted; retained; OS kind {kind:?}, code {code:?}");
+            } else {
+                panic!("fixture cleanup exhausted; retained; OS kind {kind:?}, code {code:?}");
+            }
+        }
+    }
+}
+
+type Probe = JoinHandle<Result<(), bronzepilot::contracts::ApplicationErrorDto>>;
+fn probe(
+    service: Arc<HelperService>,
+    path: PathBuf,
+    scenario: &'static str,
+    session: &'static str,
+) -> (Probe, mpsc::UnboundedReceiver<TalosProbeEventDto>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        service
+            .talos_probe(
+                &path,
+                Zeroizing::new(scenario.as_bytes().to_vec()),
+                vec!["192.0.2.1".into()],
+                "192.0.2.1".into(),
+                session.into(),
+                move |event| tx.send(event).map_err(|_| ()),
+            )
+            .await
+    });
+    (task, rx)
+}
+async fn next(rx: &mut mpsc::UnboundedReceiver<TalosProbeEventDto>) -> TalosProbeEventDto {
+    timeout(OVERLAP, rx.recv())
+        .await
+        .unwrap_or_else(|_| panic!("expected a probe event"))
+        .unwrap_or_else(|| panic!("probe ended before expected event"))
+}
+async fn ready(service: &HelperService, peer: &Peer) {
+    let status = timeout(OVERLAP, service.status(&peer.executable))
+        .await
+        .unwrap_or_else(|_| panic!("live status must complete while the probe is active"))
+        .unwrap_or_else(|e| panic!("live status failed: {e:?}"));
+    assert_eq!(status.state, HelperState::Ready);
+    assert_eq!(
+        status.build_identity.as_deref(),
+        Some(env!("BRONZEPILOT_BUILD_ID"))
+    );
+    assert_eq!(status.protocol_major, Some(1));
+    assert_eq!(
+        status.capabilities,
+        [HelperCapability::Status, HelperCapability::TalosProbe]
+    );
+}
+async fn finished(task: Probe) {
+    timeout(OVERLAP, task)
+        .await
+        .unwrap_or_else(|_| panic!("probe must finish"))
+        .unwrap_or_else(|e| panic!("probe task failed: {e}"))
+        .unwrap_or_else(|e| panic!("probe failed: {e:?}"));
+}
+
+#[tokio::test]
+async fn live_status_during_ordered_probe_on_one_process() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), "normal", "owner");
+    let mut sequences = Vec::new();
+    for _ in 0..3 {
+        sequences.push(next(&mut rx).await.sequence);
+    }
+    assert!(!task.is_finished());
+    ready(&service, &peer).await;
+    assert!(!task.is_finished());
+    ready(&service, &peer).await;
+    sequences.push(next(&mut rx).await.sequence);
+    finished(task).await;
+    assert_eq!(sequences, ["0", "1", "2", "3"]);
+    assert!(
+        timeout(OVERLAP, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("event channel must close"))
+            .is_none(),
+        "the probe must close after its terminal"
+    );
+    ready(&service, &peer).await;
+    service.shutdown().await;
+    assert_eq!(peer.launches(), 1);
+}
+
+#[tokio::test]
+async fn status_during_probe_startup() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), "startup", "owner");
+    peer.marker("probe").await;
+    assert!(!task.is_finished());
+    ready(&service, &peer).await;
+    assert_eq!(next(&mut rx).await.sequence, "0");
+    finished(task).await;
+    service.shutdown().await;
+    assert_eq!(peer.launches(), 1);
+}
+
+async fn partial_case(scenario: &'static str) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
+    assert_eq!(next(&mut rx).await.sequence, "0");
+    ready(&service, &peer).await;
+    let update = next(&mut rx).await;
+    let stale = next(&mut rx).await;
+    let replacement = next(&mut rx).await;
+    assert_eq!(update.sequence, "1");
+    assert_eq!(stale.state, TalosProbeState::Stale);
+    assert_eq!(stale.sequence, "1");
+    assert_eq!(replacement.sequence, "2");
+    assert_eq!(replacement.generation, "2");
+    assert!(replacement.snapshot);
+    finished(task).await;
+    ready(&service, &peer).await;
+    service.shutdown().await;
+}
+#[tokio::test]
+async fn status_preserves_partial_header_and_replacement() {
+    partial_case("partial").await;
+}
+#[tokio::test]
+async fn status_preserves_partial_body_and_replacement() {
+    partial_case("partial-body").await;
+}
+
+#[tokio::test]
+async fn queued_second_probe_does_not_block_status() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (first, mut events) = probe(service.clone(), peer.executable.clone(), "normal", "owner");
+    for _ in 0..3 {
+        next(&mut events).await;
+    }
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let (started, waiting) = oneshot::channel();
+    let second = tokio::spawn(async move {
+        let _ = started.send(());
+        s.talos_probe(
+            &p,
+            Zeroizing::new(b"normal".to_vec()),
+            vec!["192.0.2.1".into()],
+            "192.0.2.1".into(),
+            "other".into(),
+            |_| Ok(()),
+        )
+        .await
+    });
+    waiting
+        .await
+        .unwrap_or_else(|_| panic!("second probe must reach admission"));
+    ready(&service, &peer).await;
+    assert!(!first.is_finished());
+    assert!(!second.is_finished());
+    second.abort();
+    ready(&service, &peer).await;
+    next(&mut events).await;
+    finished(first).await;
+    ready(&service, &peer).await;
+    service.shutdown().await;
+    assert_eq!(peer.launches(), 1);
+}
+
+#[tokio::test]
+async fn abandoned_status_is_drained_before_next_caller() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), "drop", "owner");
+    next(&mut rx).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let first = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    first.abort();
+    assert!(
+        first.await.is_err(),
+        "the first caller must be dropped before its reply"
+    );
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let second = tokio::spawn(async move { s.status(&p).await });
+    peer.release();
+    let result = timeout(OVERLAP, second)
+        .await
+        .unwrap_or_else(|_| panic!("second status must finish"))
+        .unwrap_or_else(|e| panic!("second caller failed: {e}"));
+    assert_eq!(
+        result
+            .unwrap_or_else(|e| panic!("second status failed: {e:?}"))
+            .state,
+        HelperState::Ready
+    );
+    finished(task).await;
+    ready(&service, &peer).await;
+    service.shutdown().await;
+    assert_eq!(peer.launches(), 1);
+}
+
+#[tokio::test]
+async fn overlapping_status_callers_receive_distinct_responses() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), "drop", "owner");
+    next(&mut rx).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let first = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let (started, waiting) = oneshot::channel();
+    let second = tokio::spawn(async move {
+        let _ = started.send(());
+        s.status(&p).await
+    });
+    waiting
+        .await
+        .unwrap_or_else(|_| panic!("second status must reach admission"));
+    peer.release();
+    for status in [first, second] {
+        let value = timeout(OVERLAP, status)
+            .await
+            .unwrap_or_else(|_| panic!("status caller must settle"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .unwrap_or_else(|e| panic!("status response: {e:?}"));
+        assert_eq!(value.state, HelperState::Ready);
+    }
+    finished(task).await;
+    ready(&service, &peer).await;
+    service.shutdown().await;
+    assert_eq!(peer.launches(), 1);
+}
+
+async fn cancel_case(scenario: &'static str) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
+    next(&mut rx).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(!service.stop_talos_probe("foreign"));
+    assert!(!task.is_finished());
+    assert!(service.stop_talos_probe("owner"));
+    let result = timeout(OVERLAP, status)
+        .await
+        .unwrap_or_else(|_| panic!("crossing status must settle"))
+        .unwrap_or_else(|e| panic!("status task: {e}"));
+    assert!(result.is_ok());
+    finished(task).await;
+    assert!(
+        timeout(OVERLAP, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("event channel must close"))
+            .is_none(),
+        "cancellation must end the probe exactly once"
+    );
+    ready(&service, &peer).await;
+    service.shutdown().await;
+}
+#[tokio::test]
+async fn cancel_reply_before_terminal() {
+    cancel_case("cancel-reply-first").await;
+}
+#[tokio::test]
+async fn cancel_terminal_before_reply() {
+    cancel_case("cancel-terminal-first").await;
+}
+#[tokio::test]
+async fn natural_end_crosses_unknown_subscription_reply() {
+    cancel_case("cancel-natural").await;
+}
+
+#[tokio::test]
+async fn closed_consumer_cancels_with_status_in_flight() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), "closed", "owner");
+    next(&mut rx).await;
+    drop(rx);
+    ready(&service, &peer).await;
+    finished(task).await;
+    ready(&service, &peer).await;
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn missing_cancel_outcome_terminates_waiters() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(
+        service.clone(),
+        peer.executable.clone(),
+        "cancel-missing",
+        "owner",
+    );
+    next(&mut rx).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(service.stop_talos_probe("owner"));
+    let result = timeout(Duration::from_millis(3000), task).await
+        .unwrap_or_else(|_| panic!("missing cancel outcome must retire the child within two seconds plus scheduling margin"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"));
+    assert!(result.is_err());
+    assert!(
+        timeout(OVERLAP, status)
+            .await
+            .unwrap_or_else(|_| panic!("status waiter must settle"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .is_err()
+    );
+    ready(&service, &peer).await;
+    assert_eq!(peer.launches(), 2);
+    service.shutdown().await;
+}
+
+async fn fault_case(scenario: &'static str) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
+    next(&mut rx).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    let error = timeout(Duration::from_secs(7), status)
+        .await
+        .unwrap_or_else(|_| panic!("live status fault must settle within its deadline"))
+        .unwrap_or_else(|e| panic!("status task: {e}"))
+        .err()
+        .unwrap_or_else(|| panic!("invalid live response must fail"));
+    assert_eq!(error.code, "HELPER_UNAVAILABLE");
+    assert_eq!(error.action, "get_helper_status");
+    assert_eq!(error.target, None);
+    assert_eq!(error.retryable, matches!(scenario, "exit" | "withhold"));
+    assert!(!format!("{error:?}").contains("synthetic-secret-marker"));
+    let probe_result = timeout(OVERLAP, task)
+        .await
+        .unwrap_or_else(|_| panic!("probe waiter must settle"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"));
+    let probe_error = probe_result
+        .err()
+        .unwrap_or_else(|| panic!("the active probe must fail with its retired child"));
+    assert_eq!(probe_error.action, "start_talos_probe");
+    assert!(!format!("{probe_error:?}").contains("synthetic-secret-marker"));
+    ready(&service, &peer).await;
+    assert_eq!(peer.launches(), 2);
+    service.shutdown().await;
+}
+#[tokio::test]
+async fn wrong_status_id_retires_child() {
+    fault_case("wrong-id").await;
+}
+#[tokio::test]
+async fn wrong_status_kind_retires_child() {
+    fault_case("wrong-kind").await;
+}
+#[tokio::test]
+async fn wrong_status_build_retires_child() {
+    fault_case("wrong-build").await;
+}
+#[tokio::test]
+async fn child_exit_retires_child() {
+    fault_case("exit").await;
+}
+#[tokio::test]
+async fn status_deadline_survives_event_traffic() {
+    fault_case("withhold").await;
+}
+
+#[tokio::test]
+async fn shutdown_interrupts_inflight_work_without_restart() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(
+        service.clone(),
+        peer.executable.clone(),
+        "shutdown",
+        "owner",
+    );
+    next(&mut rx).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    timeout(Duration::from_secs(8), service.shutdown())
+        .await
+        .unwrap_or_else(|_| panic!("shutdown must finish despite withheld replies"));
+    assert!(
+        peer.dir.path().join("cancel-received").exists(),
+        "shutdown must dispatch cancellation for the active probe"
+    );
+    assert!(
+        timeout(OVERLAP, task)
+            .await
+            .unwrap_or_else(|_| panic!("probe must settle"))
+            .unwrap_or_else(|e| panic!("probe task must not panic: {e}"))
+            .is_err()
+    );
+    assert!(
+        timeout(OVERLAP, status)
+            .await
+            .unwrap_or_else(|_| panic!("status must settle"))
+            .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+            .is_err()
+    );
+    assert!(
+        service.status(&peer.executable).await.is_err(),
+        "shutdown closes admission"
+    );
+    assert_eq!(peer.launches(), 1);
+}
+
+#[tokio::test]
+async fn dropping_probe_caller_then_shutdown_cleans_up() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (task, mut rx) = probe(
+        service.clone(),
+        peer.executable.clone(),
+        "cancel-reply-first",
+        "owner",
+    );
+    next(&mut rx).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    task.abort();
+    match task.await {
+        Err(error) if error.is_cancelled() => {}
+        Err(error) => panic!("probe task failed without cancellation: {error}"),
+        Ok(_) => panic!("probe caller must actually be dropped"),
+    }
+    let response = timeout(OVERLAP, status)
+        .await
+        .unwrap_or_else(|_| panic!("pending status must complete after caller drop"))
+        .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+        .unwrap_or_else(|e| panic!("status must remain valid: {e:?}"));
+    assert_eq!(response.state, HelperState::Ready);
+    assert!(
+        timeout(OVERLAP, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("probe event channel must close"))
+            .is_none()
+    );
+    ready(&service, &peer).await;
+    assert_eq!(
+        peer.launches(),
+        1,
+        "caller drop must not retire the healthy helper"
+    );
+    timeout(Duration::from_secs(8), service.shutdown())
+        .await
+        .unwrap_or_else(|_| panic!("shutdown must clean up after the probe caller is dropped"));
+    assert!(service.status(&peer.executable).await.is_err());
+    assert_eq!(peer.launches(), 1);
+}
+
+async fn retained_stderr_case(scenario: &'static str) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
+    next(&mut events).await;
+    peer.marker("descendant-ready").await;
+    #[cfg(target_os = "linux")]
+    let (original_pid, descendant_pid) = (peer.original_pid(), peer.descendant_pid().await);
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let (started, waiting) = oneshot::channel();
+    let next_status = tokio::spawn(async move {
+        let _ = started.send(());
+        s.status(&p).await
+    });
+    waiting
+        .await
+        .unwrap_or_else(|_| panic!("next status caller must start"));
+    if scenario == "desc-cancel" {
+        assert!(service.stop_talos_probe("owner"));
+        peer.marker("cancel-received").await;
+    }
+    #[cfg(target_os = "linux")]
+    let reaped = tokio::spawn(wait_process_gone(
+        original_pid,
+        false,
+        Duration::from_secs(7),
+    ));
+    let (status_result, probe_result, next_result) = tokio::join!(
+        timeout(Duration::from_secs(7), status),
+        timeout(Duration::from_secs(7), probe),
+        timeout(Duration::from_secs(7), next_status),
+    );
+    #[cfg(target_os = "linux")]
+    reaped
+        .await
+        .unwrap_or_else(|e| panic!("original helper reaping check: {e}"));
+    #[cfg(target_os = "linux")]
+    assert!(
+        process_running(descendant_pid),
+        "descendant must still be running after the helper was reaped"
+    );
+    #[cfg(target_os = "linux")]
+    println!("original helper was reaped while the descendant retained stderr");
+    let status_result = status_result
+        .unwrap_or_else(|_| panic!("status waiter must settle while descendant retains stderr"))
+        .unwrap_or_else(|e| panic!("status task: {e}"));
+    assert!(status_result.is_err());
+    let probe_result = probe_result
+        .unwrap_or_else(|_| panic!("probe waiter must settle while descendant retains stderr"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"));
+    assert!(probe_result.is_err());
+    let next_result = next_result
+        .unwrap_or_else(|_| panic!("next admission must settle while descendant retains stderr"))
+        .unwrap_or_else(|e| panic!("next status task: {e}"))
+        .unwrap_or_else(|e| panic!("next status must start a fresh helper: {e:?}"));
+    assert_eq!(next_result.state, HelperState::Ready);
+    assert_eq!(peer.launches(), 2);
+    assert!(
+        !peer.dir.path().join("descendant-exit").exists(),
+        "recovery must not depend on descendant exit"
+    );
+    std::fs::write(peer.dir.path().join("descendant-release"), b"")
+        .unwrap_or_else(|e| panic!("release descendant: {e}"));
+    peer.marker("descendant-exit").await;
+    #[cfg(target_os = "linux")]
+    wait_process_gone(descendant_pid, true, OVERLAP).await;
+    service.shutdown().await;
+    std::fs::remove_file(&peer.executable)
+        .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
+    assert!(!peer.executable.exists(), "peer executable must be removed");
+}
+
+#[tokio::test]
+async fn status_timeout_reaps_child_despite_inherited_stderr() {
+    retained_stderr_case("desc-status").await;
+}
+#[tokio::test]
+async fn cancel_timeout_reaps_child_despite_inherited_stderr() {
+    retained_stderr_case("desc-cancel").await;
+}
+
+#[tokio::test]
+async fn unauthorized_terminal_survives_pending_status_timeout() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(
+        service.clone(),
+        peer.executable.clone(),
+        "unauthorized-pending",
+        "owner",
+    );
+    next(&mut events).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    peer.marker("unauthorized-sent").await;
+    let result = timeout(Duration::from_secs(7), probe)
+        .await
+        .unwrap_or_else(|_| panic!("terminal probe must settle"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"))
+        .err()
+        .unwrap_or_else(|| panic!("unauthorized terminal must fail"));
+    assert_eq!(result.code, "TALOS_UNAUTHORIZED");
+    assert!(!result.retryable);
+    assert!(
+        timeout(Duration::from_secs(7), status)
+            .await
+            .unwrap_or_else(|_| panic!("status must settle"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .is_err()
+    );
+    ready(&service, &peer).await;
+    service.shutdown().await;
+}
+
+async fn cancel_without_status_case(scenario: &'static str) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(service.clone(), peer.executable.clone(), scenario, "owner");
+    next(&mut events).await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(service.stop_talos_probe("owner"));
+    peer.marker("cancel-outcomes-sent").await;
+    let result = timeout(OVERLAP, probe)
+        .await
+        .unwrap_or_else(|_| panic!("both cancel outcomes must settle without the status reply"))
+        .unwrap_or_else(|e| panic!("probe task: {e}"));
+    assert!(result.is_ok());
+    assert!(
+        timeout(Duration::from_secs(7), status)
+            .await
+            .unwrap_or_else(|_| panic!("status must settle"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .is_err()
+    );
+    ready(&service, &peer).await;
+    service.shutdown().await;
+}
+#[tokio::test]
+async fn cancel_reply_first_does_not_wait_for_status() {
+    cancel_without_status_case("cancel-hold-reply").await;
+}
+#[tokio::test]
+async fn cancel_terminal_first_does_not_wait_for_status() {
+    cancel_without_status_case("cancel-hold-terminal").await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cancel_deadline_reaps_helper_while_descendant_keeps_stderr_open() {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let (probe, mut events) = probe(
+        service.clone(),
+        peer.executable.clone(),
+        "desc-cancel-only",
+        "owner",
+    );
+    next(&mut events).await;
+    peer.marker("descendant-ready").await;
+    let original_pid = peer.original_pid();
+    let descendant_pid = peer.descendant_pid().await;
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(service.stop_talos_probe("owner"));
+    peer.marker("cancel-received").await;
+    let first_status = timeout(OVERLAP, status)
+        .await
+        .unwrap_or_else(|_| panic!("status reply must arrive before testing the cancel deadline"))
+        .unwrap_or_else(|e| panic!("status task: {e}"))
+        .unwrap_or_else(|e| panic!("status reply must be valid: {e:?}"));
+    assert_eq!(first_status.state, HelperState::Ready);
+    println!("the outstanding status completed before the cancellation deadline check");
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let next_status = tokio::spawn(async move { s.status(&p).await });
+    let bound = Duration::from_millis(3800);
+    let (reaping, probe_result, next_result) = tokio::join!(
+        tokio::spawn(wait_process_gone(original_pid, false, bound)),
+        timeout(bound, probe),
+        timeout(bound, next_status),
+    );
+    reaping.unwrap_or_else(|e| panic!("cancelled helper must be reaped: {e}"));
+    assert!(
+        process_running(descendant_pid),
+        "descendant must still be running after the helper was reaped"
+    );
+    println!("cancelled helper was reaped while the descendant retained stderr");
+    assert!(
+        probe_result
+            .unwrap_or_else(|_| panic!(
+                "probe must settle on the cancellation deadline, independently of status"
+            ))
+            .unwrap_or_else(|e| panic!("probe task: {e}"))
+            .is_err()
+    );
+    assert_eq!(
+        next_result
+            .unwrap_or_else(|_| panic!("next admission must settle on the cancellation deadline"))
+            .unwrap_or_else(|e| panic!("status task: {e}"))
+            .unwrap_or_else(|e| panic!("fresh helper status: {e:?}"))
+            .state,
+        HelperState::Ready
+    );
+    assert!(!peer.dir.path().join("descendant-exit").exists());
+    std::fs::write(peer.dir.path().join("descendant-release"), b"")
+        .unwrap_or_else(|e| panic!("release descendant: {e}"));
+    peer.marker("descendant-exit").await;
+    wait_process_gone(descendant_pid, true, OVERLAP).await;
+    service.shutdown().await;
+    std::fs::remove_file(&peer.executable)
+        .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
+    assert!(!peer.executable.exists());
+}
+
+#[tokio::test]
+async fn descendant_control_waits_for_real_exit_and_removes_executable() {
+    let peer = Peer::build();
+    std::fs::write(peer.dir.path().join("watcher-started"), b"")
+        .unwrap_or_else(|e| panic!("register owned watcher: {e}"));
+    let mut child = tokio::process::Command::new(
+        peer.dir
+            .path()
+            .join(format!("watcher{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .arg("watch-stderr")
+    .kill_on_drop(true)
+    .spawn()
+    .unwrap_or_else(|e| panic!("start owned synthetic descendant: {e}"));
+    peer.marker("descendant-ready").await;
+    assert!(
+        child
+            .try_wait()
+            .unwrap_or_else(|e| panic!("inspect descendant: {e}"))
+            .is_none()
+    );
+    std::fs::write(peer.dir.path().join("descendant-release"), b"")
+        .unwrap_or_else(|e| panic!("release descendant: {e}"));
+    let result = timeout(OVERLAP, child.wait())
+        .await
+        .unwrap_or_else(|_| panic!("descendant must actually exit after release"))
+        .unwrap_or_else(|e| panic!("wait for descendant: {e}"));
+    assert!(result.success());
+    peer.marker("descendant-exit").await;
+    std::fs::remove_file(&peer.executable)
+        .unwrap_or_else(|e| panic!("remove stopped peer executable: {e}"));
+    assert!(!peer.executable.exists());
+    let directory = peer.dir.path().to_owned();
+    drop(peer);
+    assert!(
+        !directory.exists(),
+        "watcher executable and fixture directory must be removed"
+    );
+}
+
+#[test]
+fn unconfirmed_descendant_exit_preserves_executable() {
+    let peer = Peer::build();
+    let directory = peer.dir.path().to_owned();
+    let executable = peer.executable.clone();
+    std::fs::write(directory.join("watcher-started"), b"")
+        .unwrap_or_else(|e| panic!("register synthetic watcher: {e}"));
+    let result = std::panic::catch_unwind(|| drop(peer));
+    assert!(
+        result.is_err(),
+        "missing wait confirmation must fail cleanup"
+    );
+    assert!(
+        executable.exists(),
+        "unconfirmed descendant must retain its executable"
+    );
+    // This case creates no process; removing the deliberately retained fixture is safe.
+    std::fs::remove_dir_all(directory).unwrap_or_else(|e| panic!("remove inert fixture: {e}"));
+}
+
+async fn close_during_admission(hold_idle_status: bool) {
+    let peer = Peer::build();
+    let service = HelperService::default();
+    let mut idle_status = if hold_idle_status {
+        ready(&service, &peer).await;
+        std::fs::write(peer.dir.path().join("hold-idle-status"), b"")
+            .unwrap_or_else(|e| panic!("hold idle status: {e}"));
+        Some(Box::pin(service.status(&peer.executable)))
+    } else {
+        None
+    };
+    if let Some(status) = idle_status.as_mut() {
+        poll_fn(|cx| {
+            assert!(status.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        peer.marker("idle-status-received").await;
+    }
+    let sessions = TalosSessionStore::default();
+    let config = b"context: synthetic\ncontexts:\n  synthetic:\n    endpoints: [192.0.2.1]\n    nodes: [192.0.2.1]\n    ca: YQ==\n    crt: Yg==\n    key: Yw==\n";
+    let id = sessions
+        .insert(Zeroizing::new(config.to_vec()))
+        .unwrap_or_else(|e| panic!("insert synthetic session: {e:?}"))
+        .session_id;
+    let input = sessions
+        .probe_input(&id, "192.0.2.1")
+        .unwrap_or_else(|e| panic!("select synthetic target: {e:?}"));
+    let (events, mut received) = mpsc::unbounded_channel();
+    let mut call = Box::pin(service.talos_probe(
+        &peer.executable,
+        input.config,
+        input.endpoints,
+        input.node,
+        input.session_id,
+        move |event| events.send(event).map_err(|_| ()),
+    ));
+    poll_fn(|cx| {
+        assert!(
+            call.as_mut().poll(cx).is_pending(),
+            "admitted probe must yield before owner handoff"
+        );
+        Poll::Ready(())
+    })
+    .await;
+    assert!(
+        !peer.dir.path().join("probe").exists(),
+        "session closes before the peer can receive the probe"
+    );
+    let foreign = service.stop_talos_probe("foreign-session");
+    let stopped = service.stop_talos_probe(&id);
+    let stopped_at_close = service.stop_talos_probe(&id);
+    let removed = sessions
+        .remove(&id)
+        .unwrap_or_else(|e| panic!("remove synthetic session: {e:?}"));
+    if let Some(status) = idle_status.as_mut() {
+        std::fs::write(peer.dir.path().join("release-idle-status"), b"")
+            .unwrap_or_else(|e| panic!("release idle status: {e}"));
+        let response = timeout(OVERLAP, status)
+            .await
+            .unwrap_or_else(|_| panic!("held status must settle after release"))
+            .unwrap_or_else(|e| panic!("held status failed: {e:?}"));
+        assert_eq!(response.state, HelperState::Ready);
+    }
+    let settled = timeout(OVERLAP, &mut call).await;
+    let survived = settled.is_err();
+    let callback_closed = timeout(OVERLAP, async {
+        let mut count = 0;
+        let mut valid = true;
+        while let Some(event) = received.recv().await {
+            count += 1;
+            valid &= count <= 1 && event.session_id == id;
+        }
+        valid
+    })
+    .await;
+    if survived {
+        assert!(
+            service.stop_talos_probe(&id),
+            "cleanup must cancel the leaked subscription"
+        );
+        timeout(OVERLAP, &mut call)
+            .await
+            .unwrap_or_else(|_| panic!("cleanup cancellation must finish"))
+            .unwrap_or_else(|e| panic!("cleanup cancellation failed: {e:?}"));
+    }
+    drop(call);
+    service.shutdown().await;
+    println!(
+        "session close: first_stop={stopped}, close_stop={stopped_at_close}, removed={removed}, probe_survived_bound={survived}, callback_closed_before_shutdown={}",
+        callback_closed.as_ref().is_ok_and(|valid| *valid)
+    );
+    assert!(!foreign, "a different session must not cancel the probe");
+    assert!(
+        stopped && stopped_at_close,
+        "the admitted owner must remain cancellable throughout handoff"
+    );
+    assert!(removed, "close removes the selected session");
+    assert!(
+        !survived,
+        "a closed session must not retain an admitted probe past the cancellation bound"
+    );
+    assert!(
+        callback_closed
+            .unwrap_or_else(|_| panic!("probe callback ownership must settle before shutdown")),
+        "the synthetic peer emits at most one snapshot, owned by the selected session"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_session_cancels_probe_admitted_before_owner_registration() {
+    close_during_admission(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_session_cancels_probe_while_owner_handles_idle_status() {
+    close_during_admission(true).await;
+}
+
+async fn close_followup_around_status_drain(wait_for_drain: bool) {
+    let peer = Peer::build();
+    let service = Arc::new(HelperService::default());
+    let sessions = TalosSessionStore::default();
+    let config = b"context: synthetic\ncontexts:\n  synthetic:\n    endpoints: [192.0.2.1]\n    nodes: [192.0.2.1]\n    ca: YQ==\n    crt: Yg==\n    key: Yw==\n";
+    let id = sessions
+        .insert(Zeroizing::new(config.to_vec()))
+        .unwrap_or_else(|e| panic!("insert synthetic session: {e:?}"))
+        .session_id;
+    let input = sessions
+        .probe_input(&id, "192.0.2.1")
+        .unwrap_or_else(|e| panic!("copy follow-up target: {e:?}"));
+    let (events, mut first_events) = mpsc::unbounded_channel();
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let first_id = id.clone();
+    let first = tokio::spawn(async move {
+        s.talos_probe(
+            &p,
+            Zeroizing::new(b"cancel-hold-terminal".to_vec()),
+            vec!["192.0.2.1".into()],
+            "192.0.2.1".into(),
+            first_id,
+            move |event| events.send(event).map_err(|_| ()),
+        )
+        .await
+    });
+    assert_eq!(next(&mut first_events).await.sequence, "0");
+    let s = service.clone();
+    let p = peer.executable.clone();
+    let mut status = tokio::spawn(async move { s.status(&p).await });
+    peer.marker("status-1").await;
+    assert!(
+        service.stop_talos_probe(&id),
+        "first session must own the first probe"
+    );
+    peer.marker("cancel-outcomes-sent").await;
+    finished(first).await;
+    assert!(
+        timeout(OVERLAP, first_events.recv())
+            .await
+            .unwrap_or_else(|_| panic!("first callback must close before status drain"))
+            .is_none()
+    );
+    assert!(
+        !status.is_finished(),
+        "the earlier status must still be draining when the first probe completes"
+    );
+    std::fs::remove_file(peer.dir.path().join("probe"))
+        .unwrap_or_else(|e| panic!("clear first probe marker: {e}"));
+    if wait_for_drain {
+        assert!(
+            timeout(Duration::from_secs(7), &mut status)
+                .await
+                .unwrap_or_else(|_| panic!("held status must time out within its bound"))
+                .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+                .is_err()
+        );
+    }
+    let (events, mut followup_events) = mpsc::unbounded_channel();
+    let mut followup = Box::pin(service.talos_probe(
+        &peer.executable,
+        input.config,
+        input.endpoints,
+        input.node,
+        input.session_id,
+        move |event| events.send(event).map_err(|_| ()),
+    ));
+    poll_fn(|cx| {
+        assert!(
+            followup.as_mut().poll(cx).is_pending(),
+            "follow-up must yield before owner handoff"
+        );
+        Poll::Ready(())
+    })
+    .await;
+    let foreign = service.stop_talos_probe("foreign-session");
+    let stopped = service.stop_talos_probe(&id);
+    let stopped_at_close = service.stop_talos_probe(&id);
+    let removed = sessions
+        .remove(&id)
+        .unwrap_or_else(|e| panic!("remove synthetic session: {e:?}"));
+    let result = timeout(Duration::from_secs(8), &mut followup).await;
+    let survived = result.is_err();
+    let mut snapshots = 0;
+    let callback_closed = timeout(OVERLAP, async {
+        while followup_events.recv().await.is_some() {
+            snapshots += 1;
+        }
+    })
+    .await
+    .is_ok();
+    let dispatched = peer.dir.path().join("probe").exists();
+    if survived {
+        assert!(
+            service.stop_talos_probe(&id),
+            "cleanup must cancel the leaked follow-up"
+        );
+        timeout(OVERLAP, &mut followup)
+            .await
+            .unwrap_or_else(|_| panic!("cleanup cancellation must finish"))
+            .unwrap_or_else(|e| panic!("cleanup cancellation failed: {e:?}"));
+    }
+    drop(followup);
+    if !wait_for_drain {
+        assert!(
+            timeout(Duration::from_secs(7), &mut status)
+                .await
+                .unwrap_or_else(|_| panic!("held status must time out within its bound"))
+                .unwrap_or_else(|e| panic!("status task must not panic: {e}"))
+                .is_err()
+        );
+    }
+    service.shutdown().await;
+    println!(
+        "follow-up close: drain_first={wait_for_drain}, first_stop={stopped}, close_stop={stopped_at_close}, removed={removed}, dispatched={dispatched}, snapshots={snapshots}, survived={survived}, callback_closed_before_shutdown={callback_closed}"
+    );
+    assert!(
+        !foreign,
+        "a different session must not cancel the follow-up"
+    );
+    assert!(
+        stopped && stopped_at_close,
+        "the waiting follow-up must remain cancellable during the earlier status drain"
+    );
+    assert!(removed, "close removes the selected session");
+    assert!(
+        !dispatched,
+        "a removed session's follow-up must not reach a helper"
+    );
+    assert_eq!(
+        snapshots, 0,
+        "a removed session's follow-up must not produce a snapshot"
+    );
+    assert!(
+        !survived,
+        "a removed session's follow-up must settle within the bound"
+    );
+    assert!(
+        callback_closed,
+        "the follow-up callback must close before global shutdown"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_followup_session_during_previous_status_drain() {
+    close_followup_around_status_drain(false).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closing_followup_session_after_previous_status_drain_control() {
+    close_followup_around_status_drain(true).await;
+}
