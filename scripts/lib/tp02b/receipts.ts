@@ -155,7 +155,11 @@ function manifestFault(
 }
 
 /** Check invented journal records and publication ordering without file access. */
-export function verifyReceipts(expected: ReceiptExpectation, trace: unknown): ReceiptDecision {
+export function verifyReceipts(
+  expected: ReceiptExpectation,
+  trace: unknown,
+  _writeEvidence?: unknown,
+): ReceiptDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.server } as const;
   const refuse = (phase: string, reason: string): ReceiptDecision => ({
     ...scope,
@@ -237,6 +241,14 @@ export interface ScenarioExpectation extends ReceiptExpectation {
 }
 /** Independently supplied synthetic consume, handoff and durable-commit bindings. */
 export interface ScenarioBindings {
+  recoveryEvidence: {
+    expectedProvider: string;
+    providerState: string;
+    expectedInterface: string;
+    observedInterface: string;
+    innerDestroy: string;
+  };
+  writeEvidence: { targetDirectory: string; tempDirectory: string; writeResult: string };
   closureReceipt: {
     run: string;
     target: string;
@@ -284,6 +296,11 @@ export type ScenarioDecision =
       reason: string;
       success: false;
       phase: string;
+      cleanupOutcomes?: {
+        inner: "orderly" | "failed" | "ambiguous";
+        outer: "complete" | "failed";
+        outerReaped: boolean;
+      };
     };
 const scenarioFields = [
   "receipt",

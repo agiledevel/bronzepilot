@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 import { verifyReceipts, verifyScenario } from "./receipts";
 import { verifyClosure } from "./oci";
 import { checkLaunch } from "./firmware";
-import { hashSyntheticJournal, syntheticDigest, syntheticScenario } from "./synthetic";
+import { advanceNode } from "./config";
+import { advanceSocket } from "./socket";
+import { advanceSupervisor } from "./supervisor";
+import {
+  hashSyntheticJournal,
+  syntheticDigest,
+  syntheticScenario,
+  syntheticSocketSet,
+} from "./synthetic";
 
 function updateEvidenceCounters(trace: ReturnType<typeof syntheticScenario>["trace"]): void {
   trace.recordBytes = trace.records.map(
@@ -959,6 +967,510 @@ describe("D8 durable journal commit binding", () => {
         phase,
         reason,
         success: false,
+      });
+    },
+  );
+});
+
+describe("Formal R1: forced containment cannot qualify", () => {
+  function insertKillOnly(fixture: ReturnType<typeof syntheticScenario>): void {
+    fixture.trace.supervisor.trace.events.splice(15, 0, {
+      type: "outer-kill",
+      at: 1108,
+      doneAt: 1109,
+    });
+  }
+  function insertBoundedEscalation(fixture: ReturnType<typeof syntheticScenario>): void {
+    const events = fixture.trace.supervisor.trace.events;
+    const powerdown = events[14];
+    const exit = events[15];
+    const reap = events[16];
+    const cleanup = events[17];
+    if (!powerdown || !exit || !reap || !cleanup)
+      throw new Error("synthetic containment invariant");
+    powerdown.doneAt = powerdown.at + 45000;
+    const term = { type: "outer-term", at: powerdown.doneAt, doneAt: powerdown.doneAt + 15000 };
+    const kill = { type: "outer-kill", at: term.doneAt, doneAt: term.doneAt + 15000 };
+    exit.at = kill.doneAt + 1;
+    reap.at = exit.at + 1;
+    cleanup.at = reap.at + 1;
+    cleanup.doneAt = cleanup.at + 1;
+    events.splice(15, 0, term, kill);
+  }
+  it("keeps orderly containment eligible", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "complete",
+      synthetic: true,
+      innerCleanup: "orderly",
+      outerCleanup: "complete",
+    });
+  });
+  it("rejects kill without preceding termination at the supervisor", () => {
+    const fixture = syntheticScenario();
+    insertKillOnly(fixture);
+    expect(
+      advanceSupervisor(fixture.expected.supervisor, fixture.trace.supervisor.trace),
+    ).toMatchObject({
+      kind: "refused",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.supervisor.process,
+      phase: "recovery",
+      reason: "escalation-order",
+      dispatch: false,
+    });
+  });
+  it("does not qualify kill without preceding termination", () => {
+    const fixture = syntheticScenario();
+    insertKillOnly(fixture);
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.server,
+      phase: "supervisor",
+      reason: "supervisor:escalation-order",
+      success: false,
+    });
+  });
+  it("retains successful containment but refuses qualification after bounded forced escalation", () => {
+    const fixture = syntheticScenario();
+    insertBoundedEscalation(fixture);
+    expect(fixture.trace.forcedDisposal).toBe(false);
+    expect(
+      advanceSupervisor(fixture.expected.supervisor, fixture.trace.supervisor.trace),
+    ).toMatchObject({
+      kind: "complete",
+      synthetic: true,
+      cleanup: "complete",
+      reservation: "released",
+    });
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.server,
+      phase: "cleanup",
+      reason: "forced-disposal",
+      success: false,
+    });
+  });
+});
+
+describe("Formal R1: independently approved firmware inventory", () => {
+  it("accepts the independently pinned secure CODE and VARS inventory", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const selectedCode = trace.launch.observed.code[0];
+    const selectedVars = trace.launch.observed.vars[0];
+    expect(selectedCode?.path).toBe(expected.launch.firmwareInventory.approvedCodePath);
+    expect(selectedVars?.path).toBe(expected.launch.firmwareInventory.approvedVarsPath);
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "complete",
+      synthetic: true,
+    });
+  });
+  it("accepts another present candidate only when it is independently inventoried", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const selected = trace.launch.observed.code[0];
+    const candidate = trace.launch.observed.code[1];
+    if (!selected?.member || !candidate) throw new Error("synthetic probe invariant");
+    candidate.member = {
+      ...selected.member,
+      canonicalPath: candidate.path,
+      sha256: "f".repeat(64),
+    };
+    expected.launch.firmwareInventory.code.push(structuredClone(candidate));
+    trace.launch.expected.firmwareInventory.code.push(structuredClone(candidate));
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "complete",
+      synthetic: true,
+    });
+  });
+  it.each([
+    "ordinary-code",
+    "code-size",
+    "unapproved-candidate",
+    "alternate-vars",
+    "vars-size",
+  ] as const)("refuses %s despite otherwise consistent observations", (fault) => {
+    const { expected, trace, bindings } = syntheticScenario();
+    const firmware = trace.launch.observed;
+    const code = firmware.code[0];
+    const alternateCode = firmware.code[36];
+    const laterCode = firmware.code[1];
+    const vars = firmware.vars[0];
+    const alternateVars = firmware.vars[1];
+    const codeStore = firmware.stores[0];
+    const varsStore = firmware.stores[1];
+    if (
+      !code?.member ||
+      !alternateCode ||
+      !laterCode ||
+      !vars?.member ||
+      !alternateVars ||
+      !codeStore ||
+      !varsStore
+    )
+      throw new Error("synthetic firmware invariant");
+    const codeMember = code.member;
+    const varsMember = vars.member;
+    if (fault === "ordinary-code") {
+      alternateCode.member = { ...codeMember, canonicalPath: alternateCode.path };
+      code.member = null;
+    }
+    if (fault === "code-size") {
+      codeMember.size = 1;
+      codeStore.size = 1;
+    }
+    if (fault === "unapproved-candidate")
+      laterCode.member = {
+        ...codeMember,
+        canonicalPath: laterCode.path,
+        size: 1,
+        sha256: "f".repeat(64),
+      };
+    if (fault === "alternate-vars") {
+      alternateVars.member = { ...varsMember, canonicalPath: alternateVars.path };
+      vars.member = null;
+    }
+    if (fault === "vars-size") {
+      varsMember.size = 1;
+      varsStore.size = 1;
+    }
+    const reason =
+      fault === "ordinary-code"
+        ? "approved-code"
+        : fault === "alternate-vars"
+          ? "approved-vars"
+          : fault === "unapproved-candidate"
+            ? "probe-inventory"
+            : "donor-size";
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "firmware",
+      reason: `firmware:${reason}`,
+      success: false,
+    });
+  });
+});
+
+describe("Formal R1: monotonic synthetic L1 clock", () => {
+  function backwards() {
+    const fixture = syntheticScenario();
+    const node = fixture.trace.nodes[0];
+    if (!node) throw new Error("synthetic node invariant");
+    const first = node.trace.events[3];
+    const later = node.trace.events[10];
+    if (
+      !first ||
+      !later ||
+      first.l1Ms === undefined ||
+      later.utcMs === undefined ||
+      later.rtcMs === undefined
+    )
+      throw new Error("synthetic clock invariant");
+    later.l1Ms = first.l1Ms - 1;
+    expect(Math.abs(later.l1Ms - later.utcMs)).toBeLessThanOrEqual(60000);
+    expect(Math.abs(later.rtcMs - later.l1Ms)).toBeLessThanOrEqual(5000);
+    return { fixture, node };
+  }
+  it("accepts forward-moving L1 observations", () => {
+    const fixture = syntheticScenario();
+    const node = fixture.trace.nodes[0];
+    if (!node) throw new Error("synthetic node invariant");
+    expect(advanceNode(node.expected, node.trace)).toMatchObject({
+      kind: "admit",
+      phase: "normal",
+    });
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+      kind: "complete",
+    });
+  });
+  it("closes both content lanes on a backwards L1 step", () => {
+    const { node } = backwards();
+    expect(advanceNode(node.expected, node.trace)).toMatchObject({
+      kind: "refused",
+      synthetic: true,
+      run: node.expected.run,
+      target: node.expected.node,
+      phase: "stopped",
+      failurePhase: "clock",
+      reason: "backwards-l1-clock",
+      normalContent: false,
+      installerContent: false,
+    });
+  });
+  it("does not qualify an integrated run with a backwards L1 step", () => {
+    const { fixture } = backwards();
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.server,
+      phase: "node",
+      reason: "node:backwards-l1-clock",
+      success: false,
+    });
+  });
+});
+
+describe("Formal R1: unique synthetic socket identities", () => {
+  function socketFixture(fault: "none" | "fd" | "cookie") {
+    const fixture = syntheticScenario();
+    const socket = syntheticSocketSet(2).trace;
+    if (fault !== "none") {
+      for (const identities of [
+        socket.inspected,
+        socket.receipt.identities,
+        socket.rechecked,
+        socket.acknowledgementDetails,
+      ]) {
+        const first = identities[0];
+        const second = identities[1];
+        if (!first || !second) throw new Error("synthetic socket invariant");
+        if (fault === "fd") second.fd = first.fd;
+        else second.cookie = [...first.cookie];
+      }
+    }
+    fixture.trace.socket.trace = socket;
+    expect(new Set(socket.inspected.map((item) => item.inode)).size).toBe(2);
+    expect(new Set(socket.inspected.map((item) => item.local)).size).toBe(2);
+    return fixture;
+  }
+  it("accepts two distinct owned socket identities", () => {
+    const fixture = socketFixture("none");
+    expect(advanceSocket(fixture.expected.socket, fixture.trace.socket.trace)).toEqual({
+      kind: "acknowledged",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.socket.harness,
+      phase: "acknowledged",
+      count: 2,
+    });
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+      kind: "complete",
+    });
+  });
+  it.each(["fd", "cookie"] as const)("refuses duplicate %s before acknowledgement", (fault) => {
+    const fixture = socketFixture(fault);
+    const reason = fault === "fd" ? "duplicate-process-fd" : "duplicate-cookie";
+    expect(advanceSocket(fixture.expected.socket, fixture.trace.socket.trace)).toEqual({
+      kind: "refused",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.socket.harness,
+      phase: "inspect",
+      reason,
+      laterDispatch: false,
+    });
+  });
+  it.each(["fd", "cookie"] as const)("does not qualify duplicate %s identities", (fault) => {
+    const fixture = socketFixture(fault);
+    const reason = fault === "fd" ? "duplicate-process-fd" : "duplicate-cookie";
+    expect(verifyScenario(fixture.expected, fixture.trace, fixture.bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: fixture.expected.run,
+      target: fixture.expected.server,
+      phase: "socket",
+      reason: `socket:${reason}`,
+      success: false,
+    });
+  });
+});
+
+describe("Formal R1: exact synthetic receipt envelopes", () => {
+  it("accepts the exact independently supplied receipt fields", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    expect(
+      verifyClosure(expected.closure, trace.closure.observed, bindings.closureReceipt),
+    ).toMatchObject({ kind: "verified" });
+    expect(
+      checkLaunch(expected.launch, trace.launch.observed, bindings.launchReceipt),
+    ).toMatchObject({ kind: "admit" });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({ kind: "complete" });
+  });
+  it.each(["consume", "handoff"] as const)(
+    "refuses an unknown field in the %s receipt directly",
+    (scope) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      const receipt =
+        scope === "consume"
+          ? { ...bindings.closureReceipt, unexpected: true }
+          : { ...bindings.launchReceipt, unexpected: true };
+      const decision =
+        scope === "consume"
+          ? verifyClosure(expected.closure, trace.closure.observed, receipt)
+          : checkLaunch(expected.launch, trace.launch.observed, receipt);
+      expect(decision).toMatchObject({
+        kind: "refused",
+        synthetic: true,
+        run: expected.run,
+        target: scope === "consume" ? expected.closure.target : expected.launch.node,
+        phase: scope === "consume" ? "content" : "handoff",
+        reason: "ownership-fields",
+      });
+    },
+  );
+  it.each(["envelope", "consume", "handoff"] as const)(
+    "does not qualify an unknown %s field",
+    (scope) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      if (scope === "envelope") Object.assign(bindings, { unexpected: true });
+      if (scope === "consume") Object.assign(bindings.closureReceipt, { unexpected: true });
+      if (scope === "handoff") Object.assign(bindings.launchReceipt, { unexpected: true });
+      const phase =
+        scope === "envelope" ? "evidence" : scope === "consume" ? "closure" : "firmware";
+      const reason =
+        scope === "envelope"
+          ? "bindings-fields"
+          : scope === "consume"
+            ? "closure:ownership-fields"
+            : "firmware:ownership-fields";
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase,
+        reason,
+        success: false,
+      });
+    },
+  );
+});
+
+describe("Formal R1: same-directory synthetic manifest write", () => {
+  it("accepts a successful write into the independently identified target directory", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    expect(bindings.writeEvidence.tempDirectory).toBe(bindings.writeEvidence.targetDirectory);
+    expect(bindings.writeEvidence.writeResult).toBe("ok");
+    expect(verifyReceipts(expected, trace.receipt, bindings.writeEvidence)).toMatchObject({
+      kind: "committed",
+      dispatch: true,
+    });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({ kind: "complete" });
+  });
+  it.each(["directory", "disk-full"] as const)(
+    "refuses %s before operator dispatch despite later receipt labels",
+    (fault) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      if (fault === "directory") bindings.writeEvidence.tempDirectory = "directory-other";
+      else bindings.writeEvidence.writeResult = "disk-full";
+      expect(trace.receipt.records.some((record) => record.type === "temp-sync")).toBe(true);
+      expect(trace.receipt.records.some((record) => record.type === "receipt")).toBe(true);
+      const reason = fault === "directory" ? "temporary-directory-mismatch" : "write-disk-full";
+      expect(verifyReceipts(expected, trace.receipt, bindings.writeEvidence)).toMatchObject({
+        kind: "refused",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: "journal",
+        reason,
+        dispatch: false,
+      });
+    },
+  );
+  it.each(["directory", "disk-full"] as const)("does not qualify an invalid %s write", (fault) => {
+    const { expected, trace, bindings } = syntheticScenario();
+    if (fault === "directory") bindings.writeEvidence.tempDirectory = "directory-other";
+    else bindings.writeEvidence.writeResult = "disk-full";
+    const reason = fault === "directory" ? "temporary-directory-mismatch" : "write-disk-full";
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+      kind: "incomplete",
+      synthetic: true,
+      run: expected.run,
+      target: expected.server,
+      phase: "receipt",
+      reason: `receipt:${reason}`,
+      success: false,
+    });
+  });
+});
+
+describe("Formal R1: recovery and independent cleanup outcomes", () => {
+  function ambiguous(fault: "provider" | "interface") {
+    const fixture = syntheticScenario();
+    const evidence = fixture.bindings.recoveryEvidence;
+    if (fault === "provider") evidence.providerState = "missing";
+    else evidence.observedInterface = "bridge:8:inc-2";
+    evidence.innerDestroy = "skipped";
+    const destroy = fixture.trace.supervisor.trace.events[11];
+    if (!destroy) throw new Error("synthetic recovery invariant");
+    destroy.type = "inner-destroy-skipped";
+    return fixture;
+  }
+  it("accepts proved provider and interface identity with owned cleanup", () => {
+    const { expected, trace, bindings } = syntheticScenario();
+    expect(
+      advanceSupervisor(expected.supervisor, trace.supervisor.trace, bindings.recoveryEvidence),
+    ).toMatchObject({ kind: "complete", cleanup: "complete", reservation: "released" });
+    expect(verifyScenario(expected, trace, bindings)).toMatchObject({ kind: "complete" });
+  });
+  it.each(["provider", "interface"] as const)(
+    "skips ambiguous destruction and evaluates outer cleanup for %s",
+    (fault) => {
+      const { expected, trace, bindings } = ambiguous(fault);
+      const reason = fault === "provider" ? "provider-state-missing" : "recycled-interface";
+      expect(
+        advanceSupervisor(expected.supervisor, trace.supervisor.trace, bindings.recoveryEvidence),
+      ).toMatchObject({
+        kind: "refused",
+        synthetic: true,
+        run: expected.run,
+        target: expected.supervisor.process,
+        phase: "recovery",
+        reason,
+        dispatch: false,
+        cleanup: "retained",
+        reservation: "retained",
+        recoveryOutcomes: { innerDestroy: "skipped", outerCleanup: "complete", outerReaped: true },
+      });
+    },
+  );
+  it.each(["provider", "interface"] as const)(
+    "reports ambiguous %s recovery without claiming inner destruction",
+    (fault) => {
+      const { expected, trace, bindings } = ambiguous(fault);
+      const reason = fault === "provider" ? "provider-state-missing" : "recycled-interface";
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: "supervisor",
+        reason: `supervisor:${reason}`,
+        success: false,
+        cleanupOutcomes: { inner: "ambiguous", outer: "complete", outerReaped: true },
+      });
+    },
+  );
+  it.each(["outer-complete", "outer-failed"] as const)(
+    "keeps the first inner failure while exposing %s",
+    (outcome) => {
+      const { expected, trace, bindings } = syntheticScenario();
+      trace.innerCleanup = "failed";
+      if (outcome === "outer-failed") {
+        trace.outerCleanup = "failed";
+        trace.outerReaped = false;
+      }
+      expect(verifyScenario(expected, trace, bindings)).toMatchObject({
+        kind: "incomplete",
+        synthetic: true,
+        run: expected.run,
+        target: expected.server,
+        phase: "cleanup",
+        reason: "inner-cleanup-failed",
+        success: false,
+        cleanupOutcomes: {
+          inner: "failed",
+          outer: outcome === "outer-failed" ? "failed" : "complete",
+          outerReaped: outcome !== "outer-failed",
+        },
       });
     },
   );

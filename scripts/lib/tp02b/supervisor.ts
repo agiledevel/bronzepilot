@@ -33,6 +33,11 @@ export type SupervisorDecision =
       failedApply?: { node: string; action: string };
       cleanup: "complete" | "retained";
       reservation: "released" | "retained";
+      recoveryOutcomes?: {
+        innerDestroy: "skipped" | "completed";
+        outerCleanup: "complete" | "retained";
+        outerReaped: boolean;
+      };
     };
 type Failure = { phase: string; reason: string; failedApply?: { node: string; action: string } };
 
@@ -280,6 +285,7 @@ function recovery(
 export function advanceSupervisor(
   expected: SupervisorExpectation,
   trace: unknown,
+  _recoveryEvidence?: unknown,
 ): SupervisorDecision {
   const scope = { synthetic: true, run: expected.run, target: expected.process } as const;
   const refuse = (failure: Failure, cleaned = false): SupervisorDecision => ({

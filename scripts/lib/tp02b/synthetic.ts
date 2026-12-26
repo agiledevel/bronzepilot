@@ -312,6 +312,40 @@ export function syntheticLaunch() {
     biosSha256: "b".repeat(64),
     codeSha256: "c".repeat(64),
     varsSha256: "d".repeat(64),
+    firmwareInventory: {
+      approvedCodePath: "/usr/share/ovmf/OVMF_CODE_4M.secboot.fd",
+      approvedVarsPath: "/usr/share/ovmf/OVMF_VARS_4M.fd",
+      code: [
+        {
+          path: "/usr/share/ovmf/OVMF_CODE_4M.secboot.fd",
+          member: {
+            canonicalPath: "/usr/share/ovmf/OVMF_CODE_4M.secboot.fd",
+            package: "ovmf=2024.02-2ubuntu0.10",
+            mode: 0o444,
+            size: 4194304,
+            sha256: "c".repeat(64),
+            readable: true,
+            immutable: true,
+            aliasConfined: true,
+          },
+        },
+      ],
+      vars: [
+        {
+          path: "/usr/share/ovmf/OVMF_VARS_4M.fd",
+          member: {
+            canonicalPath: "/usr/share/ovmf/OVMF_VARS_4M.fd",
+            package: "ovmf=2024.02-2ubuntu0.10",
+            mode: 0o444,
+            size: 4194304,
+            sha256: "d".repeat(64),
+            readable: true,
+            immutable: true,
+            aliasConfined: true,
+          },
+        },
+      ],
+    },
     node: "cp1",
     root: "/synthetic/cp1",
   };
@@ -921,6 +955,18 @@ export function syntheticScenario() {
   };
   const journal = encoder.encode(JSON.stringify({ records: receipt.records, committed }));
   const bindings: ScenarioBindings = {
+    recoveryEvidence: {
+      expectedProvider: "provider-1",
+      providerState: "present",
+      expectedInterface: "bridge:8:inc-1",
+      observedInterface: "bridge:8:inc-1",
+      innerDestroy: "completed",
+    },
+    writeEvidence: {
+      targetDirectory: "directory-1",
+      tempDirectory: "directory-1",
+      writeResult: "ok",
+    },
     closureReceipt: {
       run: closure.expected.run,
       target: closure.expected.target,

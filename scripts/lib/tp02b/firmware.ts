@@ -34,6 +34,13 @@ export interface LaunchExpectation {
   biosSha256: string;
   codeSha256: string;
   varsSha256: string;
+  /** Invented immutable inventory, independently supplied from probe observations. */
+  firmwareInventory: {
+    approvedCodePath: string;
+    approvedVarsPath: string;
+    code: FirmwareProbe[];
+    vars: FirmwareProbe[];
+  };
   node: string;
   root: string;
 }
