@@ -2,6 +2,18 @@ import { describe, expect, it } from "vitest";
 import { advanceNode } from "./config";
 import { syntheticNode, syntheticNodes } from "./synthetic";
 
+function failurePhaseFor(name: string): "clock" | "identity" | "configuration" | "transition" {
+  return /clock|rtc|L1|certificate|time exchange/.test(name)
+    ? "clock"
+    : /\b(?:address|identity|lease|route|MAC|media|interface)\b/.test(name)
+      ? "identity"
+      : /selector|installer|config|mirror|root|SAN|time source|prefetch|discovery|override/.test(
+            name,
+          )
+        ? "configuration"
+        : "transition";
+}
+
 describe("D3–D4 synthetic installation and clock", () => {
   it("admits normal content only after held proof, one release and new-boot proof", () => {
     const { expected, trace } = syntheticNode();
@@ -277,15 +289,7 @@ describe("D3–D4 synthetic installation and clock", () => {
       "L1 outside tolerance": "clock-l1",
     };
     const reason = overrides[_name] ?? _name.toLowerCase().replaceAll(" ", "-");
-    const failurePhase = /clock|rtc|L1|certificate|time exchange/.test(_name)
-      ? "clock"
-      : /address|identity|lease|route|MAC|media|interface/.test(_name)
-        ? "identity"
-        : /selector|installer|config|mirror|root|SAN|time source|prefetch|discovery|override/.test(
-              _name,
-            )
-          ? "configuration"
-          : "transition";
+    const failurePhase = failurePhaseFor(_name);
     expect(advanceNode(fixture.expected, fixture.trace)).toMatchObject({
       kind: "refused",
       synthetic: true,
@@ -435,4 +439,33 @@ describe("D3 interrupted selector release", () => {
       });
     },
   );
+});
+
+describe("D3 failure-phase classification controls", () => {
+  it("classifies a changed release selector as configuration with node identity intact", () => {
+    const { trace } = syntheticNode();
+    const identity = structuredClone(trace.identity);
+    trace.released.selector = "true";
+    expect(trace.identity).toEqual(identity);
+    expect(failurePhaseFor("wrong release selector")).toBe("configuration");
+  });
+
+  it("classifies a repeated release as transition with node identity intact", () => {
+    const { trace } = syntheticNode();
+    const identity = structuredClone(trace.identity);
+    const release = trace.events[7];
+    if (!release) throw new Error("synthetic release invariant");
+    trace.events.splice(8, 0, structuredClone(release));
+    expect(trace.identity).toEqual(identity);
+    expect(failurePhaseFor("repeat release")).toBe("transition");
+  });
+
+  it("keeps an actual lease drift classified as identity", () => {
+    const { expected, trace } = syntheticNode();
+    expect(trace.identity.lease).toBe(expected.address);
+    trace.identity.lease = "10.79.0.3";
+    expect(trace.identity.lease).not.toBe(expected.address);
+    expect(trace.identity.address).toBe(expected.address);
+    expect(failurePhaseFor("lease drift")).toBe("identity");
+  });
 });
