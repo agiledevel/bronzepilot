@@ -435,6 +435,56 @@ describe("terminal release authority", () => {
     expect(outcome.ownership).toBe("retain");
   });
 
+  it("retains when timely preparation replaces observations with a cleanup failure", async () => {
+    const p = ports();
+    const consumer = reservationConsumer();
+    const perform = p.perform.bind(p);
+    p.perform = async (operation, signal) => {
+      if (operation === "release-ownership") consumer.requestPreparation();
+      await perform(operation, signal);
+      if (operation === "release-ownership") {
+        p.observations = { ...p.observations, cleanupFailure: true };
+      }
+    };
+    const outcome = await run(p);
+    consumer.consume(outcome);
+    expect(consumer.state.requests).toBe(1);
+    expect(consumer.state.releases).toBe(0);
+    expect(consumer.state.authorizations).toBe(0);
+    expect(consumer.state.held).toBe(true);
+    expect(outcome.status).not.toBe(0);
+    expect(outcome.cleanupOk).toBe(false);
+    expect(outcome.ownership).toBe("retain");
+  });
+
+  it("does not remove assets when fulfilled reap reports failure and the child remains owned", async () => {
+    const p = ports();
+    const consumer = reservationConsumer();
+    const perform = p.perform.bind(p);
+    p.perform = async (operation, signal) => {
+      if (operation === "reap") {
+        p.events.push(operation);
+        p.observations.cleanupFailure = true;
+        return;
+      }
+      if (operation === "release-ownership") consumer.requestPreparation();
+      await perform(operation, signal);
+    };
+    const outcome = await run(p);
+    consumer.consume(outcome);
+    expect(p.events).toContain("reap");
+    expect(p.owned.has("child")).toBe(true);
+    expect(p.events).not.toContain("remove-assets");
+    expect(p.events).not.toContain("release-ownership");
+    expect(p.owned.has("overlay")).toBe(true);
+    expect(consumer.state.requests).toBe(0);
+    expect(consumer.state.releases).toBe(0);
+    expect(consumer.state.held).toBe(true);
+    expect(outcome.status).not.toBe(0);
+    expect(outcome.cleanupOk).toBe(false);
+    expect(outcome.ownership).toBe("retain");
+  });
+
   it("retains ownership for an unsettled acquisition after interruption", async () => {
     const p = ports();
     const controller = new AbortController();
