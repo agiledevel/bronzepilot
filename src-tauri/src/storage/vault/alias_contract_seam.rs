@@ -1,12 +1,21 @@
-//! Fillable bridge to the production default-alias collection classifier.
+//! Fillable bridge to the shared production default-alias boundary.
 //!
-//! The implementation must delegate to the same alias/path boundary used by
-//! the Linux native adapter. The synthetic resolver in the contract does not
-//! exercise native alias resolution: that adapter also needs an injectable
-//! resolution boundary. This placeholder never contacts a native store.
+//! The native Linux adapter and this seam must use the same production
+//! functions. The synthetic transport returns raw replies only; it must not
+//! interpret alias names, the root path, or collection membership.
 
 use super::VaultError;
 
+/// Resolve `default` once, rejecting the root path and transport errors.
+/// The implementation must delegate to the production alias resolver.
+pub(super) fn resolve_default_alias(
+    _read_alias: impl FnOnce(&str) -> Result<String, VaultError>,
+) -> Result<String, VaultError> {
+    Err(VaultError::Unavailable)
+}
+
+/// Compare the resolved alias with a candidate's exact collection path.
+/// The implementation must delegate to the production collection classifier.
 pub(super) fn is_default_collection(
     _resolved_alias: &str,
     _collection: &str,

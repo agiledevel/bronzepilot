@@ -1,6 +1,6 @@
 //! Synthetic Linux default-alias and direct-dependency contract.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::{
     ACCOUNT_NAME, SERVICE_NAME, VaultError,
@@ -27,15 +27,19 @@ struct Backend<'a> {
     reply: AliasReply,
     items: &'a [Item],
     alias_reads: Cell<usize>,
+    alias_name: RefCell<Option<String>>,
     specifiers: Cell<usize>,
 }
 
 impl Backend<'_> {
-    fn resolve_alias(&self) -> Result<&'static str, VaultError> {
+    fn read_alias(&self, alias: &str) -> Result<String, VaultError> {
         self.alias_reads.set(self.alias_reads.get() + 1);
+        *self.alias_name.borrow_mut() = Some(alias.to_owned());
         match self.reply {
-            AliasReply::Found(path) => Ok(path),
-            AliasReply::Missing | AliasReply::Unavailable => Err(VaultError::Unavailable),
+            AliasReply::Found(path) => Ok(path.to_owned()),
+            // D-Bus uses the root object path to represent an unset alias.
+            AliasReply::Missing => Ok("/".to_owned()),
+            AliasReply::Unavailable => Err(VaultError::Unavailable),
         }
     }
 }
@@ -57,12 +61,14 @@ impl Store for FixtureStore<'_> {
         mut visit: impl FnMut(LinuxCandidate<'_, Self::Handle>) -> Result<(), VaultError>,
     ) -> Result<(), VaultError> {
         let alias = if scope == LinuxScope::DefaultCollection {
-            Some(self.0.resolve_alias()?)
+            Some(seam::resolve_default_alias(|alias| {
+                self.0.read_alias(alias)
+            })?)
         } else {
             None
         };
         for (index, item) in self.0.items.iter().enumerate() {
-            let default_collection = match alias {
+            let default_collection = match alias.as_deref() {
                 Some(path) => seam::is_default_collection(path, item.collection)?,
                 None => false,
             };
@@ -84,77 +90,130 @@ fn lookup(backend: &Backend<'_>) -> Result<Option<usize>, VaultError> {
     })
 }
 
+fn cargo_metadata(manifest: &std::path::Path, locked: bool) -> serde_json::Value {
+    let mut command = std::process::Command::new(env!("CARGO"));
+    command.args([
+        "metadata",
+        "--offline",
+        "--no-deps",
+        "--format-version",
+        "1",
+        "--manifest-path",
+    ]);
+    command.arg(manifest);
+    if locked {
+        command.arg("--locked");
+    }
+    let output = command
+        .output()
+        .unwrap_or_else(|_| panic!("offline Cargo metadata must run"));
+    assert!(
+        output.status.success(),
+        "offline Cargo metadata must succeed"
+    );
+    serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("Cargo metadata must be valid JSON"))
+}
+
+fn has_approved_direct_linux_pin(metadata: &serde_json::Value, package_name: &str) -> bool {
+    let Some(packages) = metadata
+        .get("packages")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return false;
+    };
+    let Some(package) = packages.iter().find(|package| {
+        package.get("name").and_then(serde_json::Value::as_str) == Some(package_name)
+    }) else {
+        return false;
+    };
+    let Some(dependencies) = package
+        .get("dependencies")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return false;
+    };
+    let matching = dependencies
+        .iter()
+        .filter(|dependency| {
+            dependency.get("name").and_then(serde_json::Value::as_str)
+                == Some("dbus-secret-service")
+        })
+        .collect::<Vec<_>>();
+    matching.len() == 1
+        && matching[0].get("req").and_then(serde_json::Value::as_str) == Some("=4.2.1")
+        && matching[0]
+            .get("target")
+            .and_then(serde_json::Value::as_str)
+            == Some("cfg(target_os = \"linux\")")
+        && matching[0]
+            .get("kind")
+            .is_some_and(serde_json::Value::is_null)
+        && matching[0]
+            .get("optional")
+            .and_then(serde_json::Value::as_bool)
+            == Some(false)
+}
+
+fn synthetic_metadata(dependencies: &str) -> serde_json::Value {
+    let directory =
+        tempfile::tempdir().unwrap_or_else(|_| panic!("synthetic metadata directory must open"));
+    let manifest = directory.path().join("Cargo.toml");
+    let contents = format!(
+        "[package]\nname = \"alias_scope_fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[lib]\npath = \"fixture.rs\"\n{dependencies}\n"
+    );
+    std::fs::write(&manifest, contents)
+        .unwrap_or_else(|_| panic!("synthetic manifest must be written"));
+    std::fs::write(directory.path().join("fixture.rs"), "")
+        .unwrap_or_else(|_| panic!("synthetic source must be written"));
+    cargo_metadata(&manifest, false)
+}
+
 #[test]
 fn linux_direct_alias_dependency_is_exact_and_target_scoped() {
-    let manifest = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
-    let mut section = "";
-    let mut declarations = Vec::new();
-    let mut lines = manifest.lines();
-    while let Some(line) = lines.next() {
-        let line = line.trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line;
-            assert!(
-                !section.contains("dbus-secret-service"),
-                "unsupported dependency table syntax"
-            );
-        }
-        if let Some((key, value)) = line.split_once('=') {
-            let key = key.trim().trim_matches('"').trim_matches('\'');
-            if key == "dbus-secret-service" {
-                let mut value = value.trim().to_owned();
-                if value.starts_with('{') {
-                    while !value.contains('}') {
-                        let next = lines
-                            .next()
-                            .unwrap_or_else(|| panic!("dependency declaration must close"));
-                        value.push_str(next.trim());
-                    }
-                }
-                declarations.push((section, value));
-            }
-        }
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    assert!(has_approved_direct_linux_pin(
+        &cargo_metadata(&manifest, true),
+        "bronzepilot"
+    ));
+}
+
+#[test]
+fn cargo_metadata_rejects_macos_only_pin_after_commented_header() {
+    let metadata = synthetic_metadata(
+        "[target.'cfg(target_os = \"linux\")'.dependencies]\n[target.'cfg(target_os = \"macos\")'.dependencies] # macOS dependencies\ndbus-secret-service = \"=4.2.1\"",
+    );
+    assert!(!has_approved_direct_linux_pin(
+        &metadata,
+        "alias_scope_fixture"
+    ));
+}
+
+#[test]
+fn cargo_metadata_accepts_exact_linux_pin_with_trailing_comments() {
+    let metadata = synthetic_metadata(
+        "[target.'cfg(target_os = \"linux\")'.dependencies] # Linux dependencies\ndbus-secret-service = { version = \"=4.2.1\", default-features = false } # exact pin",
+    );
+    assert!(has_approved_direct_linux_pin(
+        &metadata,
+        "alias_scope_fixture"
+    ));
+}
+
+#[test]
+fn cargo_metadata_rejects_wrong_optional_global_and_renamed_other_target_pins() {
+    let cases = [
+        "[target.'cfg(target_os = \"linux\")'.dependencies]\ndbus-secret-service = \"4.2.1\"",
+        "[target.'cfg(target_os = \"linux\")'.dependencies]\ndbus-secret-service = { version = \"=4.2.1\", optional = true }",
+        "[dependencies]\ndbus-secret-service = \"=4.2.1\"",
+        "[target.'cfg(target_os = \"linux\")'.dependencies]\ndbus-secret-service = \"=4.2.1\"\n[target.'cfg(target_os = \"windows\")'.dependencies] # renamed duplicate\nother-name = { package = \"dbus-secret-service\", version = \"=4.2.1\" }",
+    ];
+    for case in cases {
+        assert!(!has_approved_direct_linux_pin(
+            &synthetic_metadata(case),
+            "alias_scope_fixture"
+        ));
     }
-    assert_eq!(
-        declarations.len(),
-        1,
-        "one direct Linux dependency is required"
-    );
-    assert_eq!(
-        declarations[0].0,
-        "[target.'cfg(target_os = \"linux\")'.dependencies]"
-    );
-    let value: String = declarations[0]
-        .1
-        .chars()
-        .filter(|ch| !ch.is_whitespace())
-        .collect();
-    let exact = |value: &str| value == "\"=4.2.1\"" || value == "'=4.2.1'";
-    let pinned = if value.starts_with('{') && value.ends_with('}') {
-        let fields = value[1..value.len() - 1].split(',').collect::<Vec<_>>();
-        for field in &fields {
-            if let Some((key, value)) = field.split_once('=') {
-                match key.trim_matches('"').trim_matches('\'') {
-                    "package" => assert!(
-                        value == "\"dbus-secret-service\"" || value == "'dbus-secret-service'"
-                    ),
-                    "optional" => assert_eq!(value, "false"),
-                    _ => {}
-                }
-            }
-        }
-        fields.iter().any(|field| {
-            field.split_once('=').is_some_and(|(key, value)| {
-                key.trim_matches('"').trim_matches('\'') == "version" && exact(value)
-            })
-        })
-    } else {
-        exact(&value)
-    };
-    assert!(
-        pinned,
-        "direct Linux dependency must be pinned exactly to 4.2.1"
-    );
 }
 
 #[test]
@@ -162,21 +221,23 @@ fn resolved_default_alias_selects_actual_collection_not_guessed_name() {
     let items = [
         Item {
             target: None,
-            collection: "/synthetic/guessed-default",
+            collection: "/synthetic/guessed_default",
         },
         Item {
             target: None,
-            collection: "/synthetic/actual-login",
+            collection: "/synthetic/actual_login",
         },
     ];
     let backend = Backend {
-        reply: AliasReply::Found("/synthetic/actual-login"),
+        reply: AliasReply::Found("/synthetic/actual_login"),
         items: &items,
         alias_reads: Cell::new(0),
+        alias_name: RefCell::new(None),
         specifiers: Cell::new(0),
     };
     assert_eq!(lookup(&backend), Ok(Some(1)));
     assert_eq!(backend.alias_reads.get(), 1);
+    assert_eq!(backend.alias_name.borrow().as_deref(), Some("default"));
     assert_eq!(backend.specifiers.get(), 0);
 }
 
@@ -184,16 +245,18 @@ fn resolved_default_alias_selects_actual_collection_not_guessed_name() {
 fn default_alias_does_not_match_another_collection_with_a_common_prefix() {
     let items = [Item {
         target: None,
-        collection: "/synthetic/login-other",
+        collection: "/synthetic/login_other",
     }];
     let backend = Backend {
         reply: AliasReply::Found("/synthetic/login"),
         items: &items,
         alias_reads: Cell::new(0),
+        alias_name: RefCell::new(None),
         specifiers: Cell::new(0),
     };
     assert_eq!(lookup(&backend), Ok(None));
     assert_eq!(backend.alias_reads.get(), 1);
+    assert_eq!(backend.alias_name.borrow().as_deref(), Some("default"));
     assert_eq!(backend.specifiers.get(), 1);
 }
 
@@ -207,10 +270,12 @@ fn absent_default_alias_fails_closed_without_a_specifier() {
         reply: AliasReply::Missing,
         items: &items,
         alias_reads: Cell::new(0),
+        alias_name: RefCell::new(None),
         specifiers: Cell::new(0),
     };
     assert_eq!(lookup(&backend), Err(VaultError::Unavailable));
     assert_eq!(backend.alias_reads.get(), 1);
+    assert_eq!(backend.alias_name.borrow().as_deref(), Some("default"));
     assert_eq!(backend.specifiers.get(), 0);
 }
 
@@ -224,10 +289,12 @@ fn failed_default_alias_lookup_fails_closed_without_a_specifier() {
         reply: AliasReply::Unavailable,
         items: &items,
         alias_reads: Cell::new(0),
+        alias_name: RefCell::new(None),
         specifiers: Cell::new(0),
     };
     assert_eq!(lookup(&backend), Err(VaultError::Unavailable));
     assert_eq!(backend.alias_reads.get(), 1);
+    assert_eq!(backend.alias_name.borrow().as_deref(), Some("default"));
     assert_eq!(backend.specifiers.get(), 0);
 }
 
@@ -241,9 +308,11 @@ fn exact_target_match_does_not_require_default_alias_resolution() {
         reply: AliasReply::Unavailable,
         items: &items,
         alias_reads: Cell::new(0),
+        alias_name: RefCell::new(None),
         specifiers: Cell::new(0),
     };
     assert_eq!(lookup(&backend), Ok(Some(0)));
     assert_eq!(backend.alias_reads.get(), 0);
+    assert!(backend.alias_name.borrow().is_none());
     assert_eq!(backend.specifiers.get(), 0);
 }
