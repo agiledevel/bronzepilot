@@ -7,7 +7,7 @@
     "rustc": "1.100.1",
     "go": "1.27.5",
     "lockfiles": {
-      "pnpmLock": "e29c80a4e7a861652e2f1fca2bae21453aee6ca75f4734c42a4353ec5e7bd3ed",
+      "pnpmLock": "3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12",
       "cargoLock": "5a75bbc378999d3c4562566db4b2f00ab53b905c65d1999306db330dba6f36c5",
       "goSum": "491ff5a447c75e1c1825d0d54cef3f6f44ba21790bc88335d301492a0c405602"
     }

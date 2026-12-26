@@ -30,7 +30,7 @@ description: Use before commits, local verification or pull request preparation 
 | `native` | WebDriver suite in the real Tauri application |
 | `package` | Production build and test-surface exclusion |
 
-Live fixtures, installed packages, other operating systems, Trivy and CodeQL are not part of it. Name them as unexecuted when they apply. After a dependency change run `pnpm inventory:generate` and `pnpm notices:generate` first.
+Live fixtures, installed packages, other operating systems, Trivy and CodeQL are not part of it. Name them as unexecuted when they apply. After a dependency change delete `node_modules`, run `pnpm install --frozen-lockfile`, then `pnpm inventory:generate` and `pnpm notices:generate` before the checks. A used `node_modules` can hide a failure that CI sees.
 
 ## 2. Never bypass a check
 

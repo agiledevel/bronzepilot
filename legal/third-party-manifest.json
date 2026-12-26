@@ -16068,7 +16068,7 @@
   "inputs": {
     "cargoLockSha256": "5a75bbc378999d3c4562566db4b2f00ab53b905c65d1999306db330dba6f36c5",
     "goSumSha256": "491ff5a447c75e1c1825d0d54cef3f6f44ba21790bc88335d301492a0c405602",
-    "pnpmLockSha256": "e29c80a4e7a861652e2f1fca2bae21453aee6ca75f4734c42a4353ec5e7bd3ed",
+    "pnpmLockSha256": "3506ac8b3f28c49c6f551e27ee58542977b061907cba88e6c6100b9767a5da12",
     "registrySha256": "5b7e3d02191e0236774cbc0163d986787ce43db54dba33ccc7eee75d5ba1905d",
     "cargoTargets": [
       "aarch64-apple-darwin",
@@ -16086,7 +16086,7 @@
   "notices": {
     "bytes": 5297122,
     "path": "legal/THIRD-PARTY-NOTICES.txt",
-    "sha256": "39072b9402aa5fd474b38dadfbe4fbe0527e957fd51c15cb990c1ebff9223f76"
+    "sha256": "d070b7a734177e65a31c4ed1b8be6f6dc0961844db3bc1f4709c0cdcad7c8c23"
   },
   "policy": "docs/decisions/0020-dependency-notice-generation.md",
   "schemaVersion": 1

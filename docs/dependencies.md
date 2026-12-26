@@ -6,7 +6,7 @@ The pins of record are the manifests and lockfiles, not this page: [package.json
 
 - Take versions from primary sources: npm and crates.io metadata, the Rust channel manifest, the Node and Go release indexes, and upstream release pages. Never from memory or a search snippet.
 - Pin direct dependencies exactly and commit lockfiles. Prefer a release that is at least a few days old unless it fixes an advisory.
-- Regenerate with `pnpm contracts:generate`, `pnpm inventory:generate` and `pnpm notices:generate`, then run `pnpm verify --all`.
+- Delete `node_modules` and reinstall from the lockfile before checking. Then regenerate with `pnpm contracts:generate`, `pnpm inventory:generate` and `pnpm notices:generate`, and run `pnpm verify --all`.
 - A pin that appears in several files moves in all of them together. The contract gate, the bootstrap and CI fail on a mismatch.
 - Record an advisory's applicability instead of silencing it. Exceptions follow [CI and release](ci-release.md#security-scans-codeql-and-trivy).
 
@@ -27,7 +27,7 @@ What the refresh changed beyond versions:
 
 - Tauri 2.13 moved its Linux stack to glib 0.22 and gtk 0.19. Both advisories of [decision 0006](decisions/0006-gtk3-advisory-applicability.md) left the graph, and their records and Trivy exception were removed.
 - `@sveltejs/vite-plugin-svelte` 7.4 no longer uses deepmerge, so decision 0021's scanner and build guard were removed.
-- TypeScript 7.1 reads `.svelte` imports through `@sveltejs/ts-content-mapper`, configured only for `svelte-check`. Oxlint cannot run mappers and uses the module declaration in `src/svelte-modules.d.ts`.
+- TypeScript 7.1 reads `.svelte` imports through `@sveltejs/ts-content-mapper`, configured only for `svelte-check`. Oxlint cannot run mappers and uses the module declaration in `src/svelte-modules.d.ts`. With TypeScript 7, `svelte-check` also deletes Svelte's own `*.svelte` declaration from `node_modules`, so lint gave different results before and after its first run. `patches/svelte@5.63.0.patch` removes that declaration at install time. Recreate it with `pnpm patch` for each Svelte update; it changes types only, not shipped code.
 - `serde-saphyr` 3 captures comments only behind a feature that stays off. The document size limit still covers comments.
 - WebdriverIO 10 needs `@wdio/spec-reporter` as a direct dependency.
 - `lefthook` was added for the Git hooks. Its install script stays blocked; the `prepare` script installs the hooks.
