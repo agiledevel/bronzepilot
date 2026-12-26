@@ -152,6 +152,16 @@ function installChecksumProbe(fail: boolean): void {
   chmodSync(path, 0o755);
 }
 
+/** Records a checker call without reading a manifest or invoking a real checksum tool. */
+function installOrderingProbe(fail: boolean): void {
+  const path = join(root, "bin", "sha256sum");
+  writeFileSync(
+    path,
+    `#!/bin/sh\nprintf '%s\\n' "$PWD" "$@" > "$RUNNER_TEMP/ordering-observation"\nexit ${fail ? "17" : "0"}\n`,
+  );
+  chmodSync(path, 0o755);
+}
+
 function calls(): string[][] {
   const path = join(root, "calls.jsonl");
   if (!existsSync(path)) return [];
@@ -434,6 +444,121 @@ describe("release workflow boundaries", () => {
       publishers: calls().length,
       failed: result.status !== 0,
     }).toEqual({ checker: true, publishers: 0, failed: true });
+  });
+
+  describe("validation before checksum consumption", () => {
+    it("allows a valid exact payload through the fake checker and fake publisher", () => {
+      let staging = "";
+      const result = runAtWriteBoundary((files) => {
+        staging = files.staging;
+        installOrderingProbe(false);
+      });
+      const observation = join(root, "ordering-observation");
+      expect(existsSync(observation)).toBe(true);
+      const args = readFileSync(observation, "utf8").trimEnd().split("\n");
+      expect(args[0]).toBe(staging);
+      expect(args).toContain("SHA256SUMS.txt");
+      expect(args.some((arg) => arg === "--check" || arg === "-c")).toBe(true);
+      expect(result.status).toBe(0);
+      const published = calls();
+      expect(published).toHaveLength(1);
+      const argv = published[0] ?? [];
+      const end = argv.findIndex((arg) => arg.startsWith("--"));
+      expect(
+        argv
+          .slice(3, end)
+          .map((arg) => basename(arg))
+          .sort(),
+      ).toEqual(
+        [
+          "CHANGELOG.md",
+          "SHA256SUMS.txt",
+          "x86_64-pc-windows-msvc-SHA256SUMS.txt",
+          "x86_64-pc-windows-msvc-provenance.json",
+          "x86_64-pc-windows-msvc-synthetic.exe",
+        ].sort(),
+      );
+      const notes = argv[argv.indexOf("--notes-file") + 1];
+      if (notes === undefined) throw new Error("Missing notes argument.");
+      expect(readFileSync(resolve(root, notes), "utf8")).toBe("Preview scope\nSynthetic notes\n");
+    });
+
+    it("stops the fake publisher if the checker fails on a valid payload", () => {
+      const result = runAtWriteBoundary(() => installOrderingProbe(true));
+      expect(existsSync(join(root, "ordering-observation"))).toBe(true);
+      expect(result.status).not.toBe(0);
+      expect(calls()).toEqual([]);
+    });
+
+    it.each([
+      "oversized manifest with unapproved trailing entry",
+      "unapproved manifest entry within the limit",
+      "missing changelog checksum",
+      "changed notes with coordinated manifest",
+      "changed source installer",
+      "symlinked manifest",
+    ])("rejects %s before the checker can consume it", (fault) => {
+      const result = runAtWriteBoundary(({ staging }) => {
+        installOrderingProbe(false);
+        const manifest = join(staging, "SHA256SUMS.txt");
+        if (fault === "oversized manifest with unapproved trailing entry") {
+          const original = readFileSync(manifest, "utf8");
+          const size = Buffer.byteLength(original);
+          if (size >= 65_536) throw new Error("Synthetic manifest must start below the bound.");
+          const boundedPrefix = original + "\n".repeat(65_536 - size);
+          if (Buffer.byteLength(boundedPrefix) !== 65_536)
+            throw new Error("Invalid synthetic boundary.");
+          writeFileSync(manifest, `${boundedPrefix}${"a".repeat(64)}  extra-synthetic.txt\n`);
+        }
+        if (fault === "unapproved manifest entry within the limit") {
+          writeFileSync(
+            manifest,
+            `${readFileSync(manifest, "utf8")}${"a".repeat(64)}  extra-synthetic.txt\n`,
+          );
+        }
+        if (fault === "missing changelog checksum") {
+          writeFileSync(
+            manifest,
+            readFileSync(manifest, "utf8")
+              .split("\n")
+              .filter((line) => !line.endsWith("  CHANGELOG.md"))
+              .join("\n"),
+          );
+        }
+        if (fault === "changed notes with coordinated manifest") {
+          writeFileSync(join(staging, "CHANGELOG.md"), "altered synthetic notes\n");
+          refreshManifest(staging);
+        }
+        if (fault === "changed source installer") {
+          writeFileSync(
+            join(
+              root,
+              "release-assets",
+              "release-x86_64-pc-windows-msvc",
+              "x86_64-pc-windows-msvc-synthetic.exe",
+            ),
+            "altered source bytes",
+          );
+        }
+        if (fault === "symlinked manifest") {
+          const target = join(root, "synthetic-manifest.txt");
+          copyFileSync(manifest, target);
+          rmSync(manifest);
+          symlinkSync(target, manifest);
+        }
+      });
+      expect({
+        checker: existsSync(join(root, "ordering-observation")),
+        publishers: calls().length,
+        failed: result.status !== 0,
+      }).toEqual({ checker: false, publishers: 0, failed: true });
+      if (
+        fault === "oversized manifest with unapproved trailing entry" &&
+        !/larger|size|limit|65536|64\s*ki?b/iu.test(result.output)
+      ) {
+        throw new Error("Expected a size-limit diagnostic for the oversized synthetic manifest.");
+      }
+    });
   });
 
   it("reports malformed downloaded provenance without disclosing its bytes or nested cause", () => {
