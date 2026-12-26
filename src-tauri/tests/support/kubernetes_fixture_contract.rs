@@ -33,7 +33,8 @@ const NAMESPACE: &str = "bronzepilot-list-probe";
 const LIVE_TEST: &str = "live_fixture_sets_up_restricted_reader_and_cleans_up_by_uid";
 const SERVER_TEXT: &str = "synthetic-server-message";
 const READER_TOKEN: &str = "synthetic-reader-token";
-/// Upper bound on stored objects; one more fails the test.
+/// The plan limit, for stored objects and for recorded requests alike; one more
+/// of either fails the test.
 const MAX_RECORDS: usize = 2048;
 
 const NAMESPACE_PATH: &str = "/api/v1/namespaces/bronzepilot-list-probe";
@@ -110,6 +111,14 @@ struct State {
     rules: Vec<(&'static str, String, Fault)>,
     next_uid: u64,
     version: Option<Value>,
+    /// The record bound was exceeded; sticky, so that every run can assert it.
+    overflowed: bool,
+    delayed: usize,
+    delayed_completed: usize,
+    /// Answer every Pod list that follows the last child's delete with a token.
+    continue_after_children: bool,
+    continued_after_children: usize,
+    namespace_delete_at: Option<std::time::Instant>,
 }
 
 impl State {
@@ -119,12 +128,22 @@ impl State {
         object["metadata"]["name"] = json!(name);
         object["metadata"]["uid"] = json!(format!("uid-{}", self.next_uid));
         object["metadata"]["resourceVersion"] = json!(self.next_uid.to_string());
-        self.objects.insert(path.to_owned(), object.clone());
-        assert!(
-            self.objects.len() <= MAX_RECORDS,
-            "in-memory record bound exceeded"
-        );
+        if self.objects.len() >= MAX_RECORDS && !self.objects.contains_key(path) {
+            self.overflowed = true;
+        } else {
+            self.objects.insert(path.to_owned(), object.clone());
+        }
         object
+    }
+
+    /// The only way a request is recorded. `false` means over the bound.
+    fn record(&mut self, request: Recorded) -> bool {
+        if self.requests.len() >= MAX_RECORDS {
+            self.overflowed = true;
+            return false;
+        }
+        self.requests.push(request);
+        true
     }
 
     fn replace(&mut self, path: &str) -> String {
@@ -204,6 +223,22 @@ impl Api {
             .count()
     }
 
+    /// Late answers started and completed, read under one lock.
+    fn late(&self) -> (usize, usize) {
+        let state = self.state();
+        (state.delayed, state.delayed_completed)
+    }
+
+    /// Bounds held and every late answer reached a caller that still waited.
+    fn assert_sound(&self) {
+        let state = self.state();
+        assert!(!state.overflowed, "in-memory record bound exceeded");
+        assert_eq!(
+            state.delayed_completed, state.delayed,
+            "a request in flight was dropped"
+        );
+    }
+
     /// Returns a client and a probe that dies with the last owner of the service.
     fn client(&self) -> (kube::Client, Weak<()>) {
         let alive = Arc::new(());
@@ -239,20 +274,22 @@ impl Api {
         let fault = state
             .rules
             .iter()
-            .position(|(rule_method, rule_path, _)| *rule_method == method && *rule_path == path)
+            .position(|(rule_method, rule_path, _)| {
+                *rule_method == method && (rule_path == "*" || *rule_path == path)
+            })
             .map(|index| state.rules.remove(index).2);
         let mut delay = Duration::ZERO;
         let mut lose = false;
         match &fault {
             Some(Fault::Refuse) => {
-                state.requests.push(Recorded {
+                let recorded = state.record(Recorded {
                     method: method.to_owned(),
                     path,
                     query,
                     delete_uid: None,
                     status: 403,
                 });
-                return (Some(status(403)), delay);
+                return (recorded.then(|| status(403)), delay);
             }
             Some(Fault::Lose) => lose = true,
             Some(Fault::Delay(duration)) => delay = *duration,
@@ -281,7 +318,17 @@ impl Api {
                 .collect();
             let mut list = json!({"apiVersion": "v1", "kind": "PodList",
                 "metadata": {"resourceVersion": "1"}, "items": items});
-            if matches!(fault, Some(Fault::Continued)) {
+            let child = format!("/namespaces/{NAMESPACE}/");
+            let after_children = state.continue_after_children
+                && state
+                    .requests
+                    .iter()
+                    .any(|r| r.method == "DELETE" && r.status == 200)
+                && !state.objects.keys().any(|key| key.contains(&child));
+            if after_children {
+                state.continued_after_children += 1;
+            }
+            if after_children || matches!(fault, Some(Fault::Continued)) {
                 list["metadata"]["continue"] = json!("next-page");
             }
             (200, list)
@@ -347,18 +394,20 @@ impl Api {
             }
             _ => {}
         }
-        state.requests.push(Recorded {
+        if method == "DELETE" && path == NAMESPACE_PATH {
+            state.namespace_delete_at = Some(std::time::Instant::now());
+        }
+        let recorded = state.record(Recorded {
             method: method.to_owned(),
             path,
             query,
             delete_uid,
             status: response.0,
         });
-        assert!(
-            state.requests.len() <= 4 * MAX_RECORDS,
-            "in-memory request bound exceeded"
-        );
-        ((!lose).then_some(response), delay)
+        if !delay.is_zero() {
+            state.delayed += 1;
+        }
+        ((!lose && recorded).then_some(response), delay)
     }
 }
 
@@ -387,6 +436,8 @@ impl tower::Service<http::Request<kube::client::Body>> for Service {
             let (response, delay) = api.handle(parts.method.as_str(), &parts.uri, &bytes);
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
+                // Reached only if the caller kept polling the request.
+                api.state().delayed_completed += 1;
             }
             let (code, value) =
                 response.ok_or_else(|| std::io::Error::other("synthetic lost response"))?;
@@ -689,9 +740,11 @@ where
 {
     let (fixture, _connector) = admitted(api).await;
     let control = RunControl { limits, cancel };
-    tokio::time::timeout(Duration::from_secs(60), run_owned(fixture, control, check))
+    let result = tokio::time::timeout(Duration::from_secs(60), run_owned(fixture, control, check))
         .await
-        .unwrap_or_else(|_| panic!("the run must end within the test bound"))
+        .unwrap_or_else(|_| panic!("the run must end within the test bound"));
+    api.assert_sound();
+    result
 }
 
 async fn run<C>(api: &Api, check: C) -> Result<(), RunFailure>
@@ -752,6 +805,64 @@ mod api_control {
     use kube::api::{DeleteParams, PostParams, Preconditions};
 
     use super::*;
+
+    #[test]
+    fn the_record_bound_covers_every_response_path() {
+        let uri = http::Uri::from_static("/version");
+        for fault in [None, Some(Fault::Refuse), Some(Fault::Lose)] {
+            let api = Api::new();
+            for _ in 0..MAX_RECORDS {
+                api.handle("GET", &uri, b"");
+            }
+            assert!(!api.state().overflowed);
+            if let Some(fault) = fault {
+                api.on("GET", "/version", fault);
+            }
+            assert!(api.handle("GET", &uri, b"").0.is_none());
+            assert!(api.state().overflowed);
+            assert_eq!(api.requests().len(), MAX_RECORDS);
+        }
+        let api = Api::new();
+        for index in 0..=MAX_RECORDS {
+            api.state()
+                .insert(&pod_path(&index.to_string()), json!({"metadata": {}}));
+        }
+        assert!(api.state().overflowed);
+        assert_eq!(api.object_count(), MAX_RECORDS);
+    }
+
+    #[tokio::test]
+    async fn the_late_continuation_appears_only_after_the_last_child() {
+        let api = Api::new();
+        let (client, _alive) = api.client();
+        let pods: kube::Api<Pod> = kube::Api::namespaced(client, NAMESPACE);
+        api.state().continue_after_children = true;
+        api.state().insert(&pod_path("a"), json!({"metadata": {}}));
+        api.state().insert(&pod_path("b"), json!({"metadata": {}}));
+        for (name, continued) in [("a", false), ("b", true)] {
+            assert!(pods.delete(name, &DeleteParams::default()).await.is_ok());
+            let page = pods.list(&Default::default()).await;
+            assert_eq!(
+                page.ok().map(|page| page.metadata.continue_.is_some()),
+                Some(continued),
+                "{name}"
+            );
+        }
+        assert_eq!(api.state().continued_after_children, 1);
+    }
+
+    #[tokio::test]
+    async fn only_an_awaited_late_answer_counts_as_completed() {
+        let api = Api::new();
+        let (client, _alive) = api.client();
+        api.on("GET", "*", Fault::Delay(Duration::from_millis(200)));
+        let dropped = tokio::time::timeout(Duration::from_millis(20), client.apiserver_version());
+        assert!(dropped.await.is_err());
+        assert_eq!(api.late(), (1, 0));
+        api.on("GET", "*", Fault::Delay(Duration::from_millis(20)));
+        let _ = client.apiserver_version().await;
+        assert_eq!(api.late(), (2, 1));
+    }
 
     #[tokio::test]
     async fn stores_uids_enforces_preconditions_cascades_and_loses_responses() {
@@ -960,6 +1071,54 @@ mod entry {
 }
 
 // ---------------------------------------------------------------------------
+// The live path uses the tested helpers
+// ---------------------------------------------------------------------------
+
+/// A source tripwire, not proof: the live test cannot run offline past the
+/// recorded CA fingerprint, so the reviewer still traces the call path.
+mod wiring {
+    const LIVE_SOURCE: &str = include_str!("../kubernetes_fixture.rs");
+
+    #[test]
+    fn the_live_harness_calls_admission_and_owned_cleanup() {
+        for call in [
+            "c4_profile(",
+            "admit(",
+            "run_owned(",
+            ".remove_list_pods(",
+            ".create_watch_pod(",
+            ".mark_watch_pod_running(",
+            ".delete_watch_pod(",
+        ] {
+            assert!(
+                LIVE_SOURCE.contains(call),
+                "the live harness must call {call}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_live_harness_changes_no_object_itself() {
+        for call in [
+            ".create(",
+            ".create_subresource(",
+            ".delete(",
+            ".delete_collection(",
+            ".replace(",
+            ".replace_status(",
+            ".patch(",
+            ".patch_status(",
+        ] {
+            // `str::replace` takes two arguments and is not used here either.
+            assert!(
+                !LIVE_SOURCE.contains(call),
+                "only ownership may call {call}"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Check 4: identity refusals open no connection
 // ---------------------------------------------------------------------------
 
@@ -1108,6 +1267,14 @@ mod identity {
             });
             change("token file", &|c| {
                 c["users"][0]["user"]["tokenFile"] = json!("/synthetic/token");
+            });
+            // Otherwise exact inline credentials; only the import boundary can
+            // refuse these two.
+            change("certificate authority file", &|c| {
+                c["clusters"][0]["cluster"]["certificate-authority"] = json!("/synthetic/ca");
+            });
+            change("insecure TLS", &|c| {
+                c["clusters"][0]["cluster"]["insecure-skip-tls-verify"] = json!(true);
             });
             change("certificate file", &|c| {
                 c["users"][0]["user"] =
@@ -1437,6 +1604,18 @@ mod ownership {
     }
 
     #[tokio::test]
+    async fn a_further_page_at_the_final_check_keeps_the_namespace() {
+        let api = Api::new();
+        api.state().continue_after_children = true;
+        let failure = failed(run(&api, pass).await);
+        assert!(api.state().continued_after_children > 0, "{failure}");
+        assert!(has_cause(&failure, Cause::OwnershipChanged), "{failure}");
+        assert_eq!(api.deletes_of(NAMESPACE_PATH), 0);
+        assert!(api.exists(NAMESPACE_PATH));
+        assert!(!failure.remaining.is_empty());
+    }
+
+    #[tokio::test]
     async fn list_removal_and_watch_deletion_check_ownership_first() {
         for target in [list_pod(7), ROLE_PATH.to_owned(), NAMESPACE_PATH.to_owned()] {
             let api = Api::new();
@@ -1743,6 +1922,7 @@ mod teardown {
             "{failure}"
         );
         assert!(api.requests().iter().all(|r| r.path != list_pod(6)));
+        assert_eq!(api.state().delayed_completed, 1);
         nothing_left(&api, &failure);
     }
 
@@ -1828,15 +2008,16 @@ mod teardown {
     #[tokio::test]
     async fn the_cleanup_limit_keeps_the_delete_in_flight_and_stops() {
         let api = Api::new();
-        api.on("DELETE", list_pod(0), Fault::Delay(Duration::from_secs(4)));
+        // Whichever delete comes first; the plan leaves the order open.
+        api.on("DELETE", "*", Fault::Delay(Duration::from_secs(4)));
         let (_sender, receiver) = watch::channel(false);
         let short = Limits {
             cleanup: Duration::from_secs(3),
             ..limits()
         };
-        let started = std::time::Instant::now();
         let failure = failed(run_with(&api, short, receiver, pass).await);
-        assert!(started.elapsed() >= Duration::from_secs(4), "{failure}");
+        // The late answer was awaited, not abandoned at the limit.
+        assert_eq!(api.state().delayed_completed, 1, "{failure}");
         assert_eq!(
             failure.cleanup.map(|f| f.cause),
             Some(Cause::DeadlineExpired),
@@ -1852,10 +2033,17 @@ mod teardown {
         api.on("DELETE", NAMESPACE_PATH, Fault::Terminating);
         let (_sender, receiver) = watch::channel(false);
         let short = Limits {
-            namespace_gone: Duration::from_millis(500),
+            namespace_gone: Duration::from_secs(1),
             ..limits()
         };
         let failure = failed(run_with(&api, short, receiver, pass).await);
+        // Ends at its own limit, well before the 20 second cleanup limit.
+        let deleted_at = api.state().namespace_delete_at;
+        let waited = deleted_at.map(|at| at.elapsed()).unwrap_or_default();
+        assert!(
+            waited >= Duration::from_secs(1) && waited < Duration::from_secs(6),
+            "waited {waited:?}"
+        );
         assert_eq!(
             failure.cleanup,
             Some(Failure {
@@ -1892,6 +2080,7 @@ mod teardown {
             .await;
             assert_eq!(result.is_err(), check_fails);
             released(&probe).await;
+            api.assert_sound();
         }
     }
 }
@@ -1908,6 +2097,25 @@ mod import {
     use secrecy::SecretBox;
 
     use super::*;
+
+    #[test]
+    fn control_import_refuses_only_the_added_tls_field() {
+        let pki = pki();
+        let profile = kind_profile(0, &pki.ca_sha256);
+        let exact = kubeconfig(&profile, &pki);
+        assert!(validate_kubeconfig(exact.to_string().as_bytes()).is_ok());
+        for (field, value) in [
+            ("certificate-authority", json!("/synthetic/ca")),
+            ("insecure-skip-tls-verify", json!(true)),
+        ] {
+            let mut changed = exact.clone();
+            changed["clusters"][0]["cluster"][field] = value;
+            assert!(
+                validate_kubeconfig(changed.to_string().as_bytes()).is_err(),
+                "{field}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn c4_and_kind_forms_import_and_open_without_a_request() {
