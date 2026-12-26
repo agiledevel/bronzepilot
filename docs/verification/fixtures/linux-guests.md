@@ -70,10 +70,12 @@ empty backing chain after acquisition and again after overlay creation. The
 for overlay creation and launch, 30 minutes for boot, and two minutes for proof.
 Cleanup and release preparation share one separate two-minute deadline.
 
-The policy returns the first failure status alongside a separate cleanup
-outcome. It allows asset removal after confirmed child exit and settlement of
-the boot handoff. Cleanup failures, unresolved mutations and uncertain baseline
-restoration retain ownership. The asynchronous release step prepares release.
+The policy preserves the first observed nonzero status, including interruption,
+child exit and output overflow found during teardown. It records cleanup failure
+separately so a later observation cannot clear it. It allows asset removal after
+confirmed child exit and settlement of the boot handoff. Cleanup failures,
+unresolved mutations and uncertain baseline restoration retain ownership.
+The asynchronous release step prepares release.
 The lifecycle alone returns `release-authorized` after timely preparation
 and verified restoration. Durable release belongs to the host adapter tracked
 in issue #16.

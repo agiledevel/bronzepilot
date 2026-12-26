@@ -326,18 +326,33 @@ export async function runGuest(
   const { nonce } = ports;
   let stage = "preflight";
   let status = 0;
+  let failureStage = stage;
   let cleanupStage: string | undefined;
   let ownership: GuestResult["ownership"] = "no-claim";
   let launched = false;
   let mutationPending = false;
   let pendingBoot: Promise<void> | undefined;
   const workSignal = AbortSignal.any([signal, AbortSignal.timeout(3_600_000)]);
-  const interrupted = () =>
-    signal.aborted
-      ? cancellationStatus(signal.reason) || 1
-      : cancellationStatus(ports.observations.signal);
-  const cancelled = () =>
-    workSignal.aborted ? cancellationStatus(workSignal.reason) || 1 : interrupted();
+  const interrupted = (observed: GuestObservations) =>
+    signal.aborted ? cancellationStatus(signal.reason) || 1 : cancellationStatus(observed.signal);
+
+  function recordStatus(code: number, at: string): void {
+    if (status === 0 && code !== 0) {
+      status = code;
+      failureStage = at;
+    }
+  }
+
+  function observe(at: GuestOperation, operationStatus = 0): GuestObservations {
+    const observed = ports.observations;
+    // The adapter may replace the whole record at the next operation boundary.
+    if (observed.cleanupFailure) cleanupStage ??= at;
+    const childStatus = launched ? observed.childStatus : 0;
+    const overflowStatus = observed.failure === "hung-child" ? 124 : 1;
+    const overflow = launched && observed.overflow ? overflowStatus : 0;
+    recordStatus(interrupted(observed) || operationStatus || childStatus || overflow, at);
+    return observed;
+  }
 
   async function work(operation: keyof typeof workDeadlines): Promise<void> {
     stage = operation;
@@ -360,15 +375,13 @@ export async function runGuest(
         else mutationPending = operation !== "probe";
       }
       operationSignal.throwIfAborted();
-      if (ports.observations.signal) throw new Error("Guest run interrupted");
     } catch (error) {
-      status =
-        cancelled() ||
-        cancellationStatus(operationSignal.reason) ||
-        (launched ? ports.observations.childStatus : 0) ||
-        1;
+      observe(operation, cancellationStatus(operationSignal.reason));
+      recordStatus(1, operation);
       throw error;
     }
+    observe(operation);
+    if (status !== 0) throw new Error("Guest work failed");
   }
   try {
     workSignal.throwIfAborted();
@@ -379,6 +392,7 @@ export async function runGuest(
     }
 
     ownership = "retain";
+    if (observed.cleanupFailure) cleanupStage = stage;
     await work("acquisition");
     verifyBase(ports.observations, image);
     await work("overlay");
@@ -386,65 +400,59 @@ export async function runGuest(
     await work("launch");
     await work("boot");
     await work("probe");
-    const proof = ports.observations;
-    status = proof.childStatus;
+    const proof = observe("probe");
     if (status === 0) {
-      if (proof.overflow || proof.failure !== null) {
-        status = proof.failure === "hung-child" ? 124 : 1;
+      if (proof.failure !== null) {
+        recordStatus(proof.failure === "hung-child" ? 124 : 1, "probe");
       } else {
         validateGuestReport(proof.report, nonce, id);
       }
     }
   } catch {
-    status ||= cancelled() || 1;
+    recordStatus(interrupted(ports.observations) || 1, stage);
   }
 
   if (mutationPending) {
-    cleanupStage = stage;
+    cleanupStage ??= stage;
   } else if (ownership !== "no-claim") {
     const cleanupDeadline = performance.now() + cleanupBudgetMs;
     const cleanupSignal = AbortSignal.timeout(cleanupBudgetMs);
     const withinCleanup = () => !cleanupSignal.aborted && performance.now() < cleanupDeadline;
 
     async function cleanup(operation: GuestOperation): Promise<boolean> {
+      observe(operation);
+      let completed = false;
       try {
-        if (
+        completed =
           withinCleanup() &&
-          (await settledBeforeDeadline(ports.perform(operation, cleanupSignal), cleanupSignal)) &&
-          withinCleanup() &&
-          !ports.observations.cleanupFailure
-        ) {
-          return true;
-        }
+          (await settledBeforeDeadline(ports.perform(operation, cleanupSignal), cleanupSignal));
       } catch {
         // Port errors may include private paths or diagnostics.
       }
+      const observed = observe(operation);
+      if (completed && withinCleanup() && !observed.cleanupFailure) return true;
       cleanupStage ??= operation;
       return false;
     }
 
     if (launched) await cleanup("shutdown");
     const reaped = !launched || (await cleanup("reap"));
-    const { childStatus } = ports.observations;
-    if (status === 0 && childStatus !== 0) {
-      status = childStatus;
-      stage = "reap";
-    }
     if (pendingBoot && !(await settledBeforeDeadline(pendingBoot, cleanupSignal))) {
       cleanupStage ??= "boot";
     } else {
       const removed =
-        reaped && !ports.observations.cleanupFailure && (await cleanup("remove-assets"));
+        reaped && !observe("remove-assets").cleanupFailure && (await cleanup("remove-assets"));
       const restored = await cleanup("verify-restoration");
       if (removed && restored && !cleanupStage && !ports.observations.cleanupFailure) {
         const prepared = await cleanup("release-ownership");
         // Commit the terminal disposition in this turn, even if the abort timer
         // has not yet fired. The port can only prepare and never commits release.
+        const observed = observe("release-ownership");
         if (
           ownership === "retain" &&
           prepared &&
           !cleanupStage &&
-          !ports.observations.cleanupFailure &&
+          !observed.cleanupFailure &&
           withinCleanup()
         ) {
           ownership = "release-authorized";
@@ -454,17 +462,11 @@ export async function runGuest(
       }
     }
     if (ownership === "retain") cleanupStage ??= "verify-restoration";
-    if (status === 0) {
-      status = interrupted();
-      if (status === 0 && cleanupStage) {
-        status = 1;
-        stage = cleanupStage;
-      }
-    }
+    if (cleanupStage) recordStatus(1, cleanupStage);
   }
   return {
     status,
-    stage: status === 0 ? "complete" : stage,
+    stage: status === 0 ? "complete" : failureStage,
     cleanupOk: cleanupStage === undefined,
     diagnostic: cleanupStage
       ? `Guest cleanup incomplete at ${cleanupStage}`
