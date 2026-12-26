@@ -8,14 +8,14 @@ Milestone 2 delivers context import and linking, a cluster overview, Talos nodes
 
 ## 2. Scope and boundaries
 
-| Deliver in milestone 2               | Acceptance boundary                                                                                                                                                           |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Saved profiles and context selection | Explicit Talos/kubeconfig context selection, rename/tags/favorites, explicit credential export, backend credential references, independent connection health and storage mode |
-| Connection linking                   | Kubeconfig-only and Talos-only profiles; explicit linking of imported or Talos-retrieved Kubernetes access without assuming both APIs identify the same cluster               |
-| Overview                             | Bounded health, version, node, and event summaries with timestamps, provenance, partial permission and stale states                                                           |
-| Talos read views                     | Node inventory/details, service status, service/kernel logs, and safe resource/event inspection using upstream clients and sensitivity metadata                               |
-| Kubernetes read browser              | Built-in and discovered resources, basic CRD discovery, namespaced/cluster scope, list/filter/sort, details, conditions, events, read-only YAML, basic owner links            |
-| Context-safe desktop UX              | Cluster switcher, namespace scope, hash routing, a separate workspace and tabs per cluster, accessible status and recovery actions                                            |
+| Deliver in milestone 2               | Acceptance boundary                                                                                                                                                                    |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Saved profiles and context selection | Explicit Talos/kubeconfig context selection, rename/tags/favorites, explicit credential export, backend credential references, independent connection health and storage mode          |
+| Connection linking                   | Kubeconfig-only and Talos-only profiles; explicit linking of imported or Talos-retrieved Kubernetes access without assuming both APIs identify the same cluster                        |
+| Overview                             | Bounded health, version, node, and event summaries with timestamps, provenance, partial permission and stale states                                                                    |
+| Talos read views                     | Node inventory/details, service status, service/kernel logs, and safe resource/event inspection using upstream clients and sensitivity metadata                                        |
+| Kubernetes read browser              | Built-in and discovered resources, basic CRD discovery, namespaced/cluster scope, list/filter/sort, details, conditions, events, read-only YAML, read-only Pod logs, basic owner links |
+| Context-safe desktop UX              | Cluster switcher, namespace scope, hash routing, a separate workspace and tabs per cluster, accessible status and recovery actions                                                     |
 
 The table condenses these [design](design.md) rows. Each is placed in a
 packet below so none is lost between milestones:
@@ -28,14 +28,14 @@ packet below so none is lost between milestones:
 | Contexts and namespaces: favorites, health, access inspection    | M2.1 favorites; M2.3 health; M2.2/M2.7 permission feedback                                                            |
 | Node inspection: CPU/memory/disks/volumes/network/extensions     | M2.4 projections, M2.5 views                                                                                          |
 | Node inspection: services and containers                         | M2.4 projections, M2.5 views; read-only, with no restart action                                                       |
-| Live diagnostics: logs, node events, process/resource inspection | M2.4/M2.5; process command lines and environment are not projected by default                                         |
+| Live diagnostics: logs, node events, process/resource inspection | M2.4/M2.5; the process list is deferred past v1 by [0024](decisions/0024-scope-from-user-needs.md)                    |
 | Kubernetes Nodes: links to matching Talos nodes                  | M2.6, using demonstrated identity evidence only                                                                       |
 | Navigation: Home (saved clusters, connection state)              | M2.2/M2.3; "recent operations" waits for the operation engine                                                         |
 | Navigation: Overview, Talos, Custom resources, Kubernetes groups | Entries arrive with their working views, per [0009](decisions/0009-desktop-shell-layout.md)                           |
 | Version matrix: legacy 1.33/1.34 browsing                        | Not a milestone 2 acceptance row; M2.7 records whether it ran and M2.9 tracks the remainder for release qualification |
 
-Creation/configuration mutation belongs to milestone 3. Kubernetes CRUD, pod
-logs/exec/forwarding and workload actions belong to milestone 4. Lifecycle
+Creation/configuration mutation belongs to milestone 3. Kubernetes CRUD, Pod
+exec/forwarding, workload logs and workload actions belong to milestone 4. Lifecycle
 operations, backup/recovery, Helm, metrics integration, rich topology/custom
 columns/bulk actions remain in their design milestones. Overview shows an
 unavailable optional metrics state until the metrics integration exists.
@@ -223,7 +223,10 @@ through an explicit reviewed action.
    source file. Cancel or a failed write leaves no partial file, and nothing
    records the destination path. Portable encrypted recovery bundles remain
    milestone 6 work.
-5. Cover persistent, session-only and mixed mode; vault unavailable/locked;
+5. Store an environment label and a read-only lock per profile. Imported
+   profiles start locked ([0024](decisions/0024-scope-from-user-needs.md)). Say
+   when an import ignores `proxy-url` instead of dropping it silently.
+6. Cover persistent, session-only and mixed mode; vault unavailable/locked;
    cancelled picker; missing/deleted context; malformed/oversized import;
    atomic failure, concurrent update and restart with encrypted credentials.
    For export, cover cancel, an unwritable or existing destination, an
@@ -255,7 +258,15 @@ retargets an open tab.
    and session-scoped keys. Keep presentation state in scoped rune modules; do
    not copy authoritative object caches into separate global stores. A replaced
    session invalidates its keys.
-4. Test two clusters with identical resource names, tab restore/close, removed
+4. A workspace holds a namespace scope of one, several or all namespaces.
+   Returning to a view restores its filter, sort, selection and scroll position.
+5. Deliver the command palette, the shortcuts and the menus from one command
+   list, zoom to 200%, a copy action on full names, and the cluster in the window
+   title. The `/` shortcut acts only in a list.
+6. Agree the shared list and detail pattern of the [UI and UX
+   review](ux-review.md#2-change-in-the-milestone-2-plan) here. M2.5 and M2.7
+   both build on it.
+7. Test two clusters with identical resource names, tab restore/close, removed
    profiles, unknown hash, changed namespace, slow old responses and keyboard
    focus. Do not require namespace enumeration permission to use an explicitly
    entered allowed namespace.
@@ -285,7 +296,11 @@ profiles connect explicitly; failure of one API leaves the other usable.
    renderer process access. Credentials cannot be passed in arguments or
    environment variables; providers requiring that remain unsupported.
    Unsupported providers remain actionable errors.
-4. Test admin and restricted identities, expired/wrong certificates, one API
+4. Warn before a Talos certificate expires and explain how to regain access after
+   it has. Replacing a credential keeps the profile and its workspace. An
+   unreachable cluster never blocks switching. From a saved cluster on Home, one
+   Connect action and one navigation lead to a live list.
+5. Test admin and restricted identities, expired/wrong certificates, one API
    offline, endpoint failover, helper failure, unlink/relink, restart and stale
    connection results. Test exec denial invokes nothing, changed binary/config
    invalidates trust, and a trusted synthetic provider's failures/cleanup.
@@ -310,11 +325,11 @@ indefinitely block helper control/status or another admitted read.
    Preserve cancel-safe framing, node-pinned COSI streams and sensitive-resource
    rejection using pinned upstream metadata.
 3. Use upstream discovery and typed resources for members, role, version, stage,
-   readiness, hardware/storage/network/extensions, services, containers,
-   processes, node events and safe diagnostics. Read the pinned upstream role
-   rules for each RPC before relying on `os:reader`. Project process names and
-   resource figures, not command lines or environment, which can carry secrets.
-   Permit explicit target selection when discovery is denied; never turn a
+   readiness, unmet conditions, clock state, schematic, hardware/storage/network/
+   extensions, services, containers, node events, safe diagnostics, and etcd
+   members, status and alarms. Read the pinned upstream role
+   rules for each RPC before relying on `os:reader`. Redact
+   addresses that embed credentials, such as extra manifest URLs. Permit explicit target selection when discovery is denied; never turn a
    partial member list into complete cluster health.
 4. Test concurrent control/stream work, unknown IDs, cancellation races, partial
    frames, slow consumers, overflow, denied resources, TLS failure, helper exit,
@@ -328,12 +343,14 @@ actual native channels and allowlisted live reads with restricted identities.
 **Prerequisite:** M2.4. **Result:** an operator selects a node, inspects its
 safe details/services/events, and follows service or kernel logs with clear scope.
 
-1. Add searchable nodes and detail/service/container/process/resource views
-   using M2.4 projections. Show per-node permission/unavailable/stale states and
+1. Add searchable nodes and detail/service/container/resource and etcd views
+   using M2.4 projections. State why a node is unhealthy in this order:
+   reachability, certificate, clock, unmet conditions, etcd, services, network,
+   disks. Show per-node permission/unavailable/stale states and
    explicit target identity. Fold the C4 probe view's read and stream into these
    views and remove the separate probe page once they cover it.
 2. Add log source selection, timestamps, follow/pause, search/filter, clear and
-   explicit export. Separate display pause from stopping capture; expose truncation
+   explicit export, with line wrap and JSON formatting. Separate display pause from stopping capture; expose truncation
    and reconnect gaps. Implement the section 4 retention/export contract.
 3. On node/source/tab change, stop the old source and reject its late events.
    Returning to a tab starts a new identified follow; no hidden background logs.
@@ -378,13 +395,17 @@ types are browsable in their correct namespace/cluster scope.
    permission, pagination and stale-response tests. A CRD appearing,
    changing served version, or disappearing refreshes relevant discovery/cache
    generations; inaccessible CRD definitions do not imply no custom APIs exist.
-3. Reuse paginated list/watch/relist and acknowledged delivery. Virtualize the
+3. Give built-in lists age, restarts, node, reason, a count per state that also
+   filters, and columns the user can hide. Restarts are a number, not a fault
+   color. Unhealthy rows sort first when a list loads; rows never move under the
+   pointer during live updates. Every list shows the age of its data.
+4. Reuse paginated list/watch/relist and acknowledged delivery. Virtualize the
    rendered list; document whether search/sort is server-supported or only within
    the loaded bounded snapshot. Avoid claiming global sort across partial pages.
-4. Validate selectors/scope/GVR and backend cursor ownership. No renderer URL,
+5. Validate selectors/scope/GVR and backend cursor ownership. No renderer URL,
    arbitrary API proxy or unbounded raw-object command. Respect list-only,
    watch-denied and namespace-only identities with usable bounded refresh paths.
-5. Test 410/relist, repeated expiration, RBAC/scope faults, absent optional APIs,
+6. Test 410/relist, repeated expiration, RBAC/scope faults, absent optional APIs,
    CRD install/remove, cluster-scoped resources, UID replacement, high volume,
    overflow and cancellation on scope change.
 
@@ -408,13 +429,32 @@ exact cluster/scope/GVR/UID, with bounded conditions/events and explicit YAML.
 3. Reuse the lazy offline Monaco wrapper for explicit read-only YAML with
    redaction, byte/time bounds and disposal. Exclude Secret values and clear
    temporary documents on close/session replacement. No apply/save mutation or
-   persistent raw-object cache is added in this packet.
+   persistent raw-object cache is added in this packet. Hide `managedFields` by
+   default, and show requests and limits on Pods and workloads.
 4. Test malicious markup, annotations/custom secret-bearing fields, oversize
    documents/events, missing related APIs, deletion/recreation, stale detail
    response, native offline workers and editor cleanup.
 
 **Gates:** backend projection/redaction tests, renderer/browser/axe, real native
 worker/CSP/detail flow, live restricted built-in/custom resource checks.
+
+### M2.10 — Add read-only Pod logs
+
+**Prerequisite:** M2.8; the log viewer from M2.5. **Result:** an operator follows
+the current or previous log of one container from the Pod they are looking at.
+
+1. Add an owned log follow in Rust with the section 4 buffer, retention and
+   cancellation rules. Bind it to the Pod's cluster, namespace, name and UID.
+2. Reuse the M2.5 viewer: follow, pause, search, line wrap, JSON formatting,
+   truncation notices and explicit export. Add container choice and timestamps.
+3. When the Pod is replaced or deleted, keep the captured lines, mark the gap and
+   say what happened. Following a whole workload is milestone 4 work.
+4. Test a denied `pods/log` permission, a container that has not started, a
+   missing previous log, a restart during follow, noisy output, split UTF-8 and
+   cancellation on scope change.
+
+**Gates:** Rust/IPC/renderer, native channels, disposable Kubernetes 1.36 and the
+affected cases on 1.35/1.37.
 
 ### M2.9 — Qualify the milestone and prepare the creation handoff
 
@@ -486,6 +526,8 @@ environments, results and unexecuted limits in `docs/verification/milestone-2.md
 ([0023](decisions/0023-cluster-workspaces.md)). Talos and Kubernetes views are
 built in parallel after M2.3, and the overview comes last. The first release
 stays on Talos 1.14 with its latest patch and on Kubernetes 1.35–1.37.
+[0024](decisions/0024-scope-from-user-needs.md) adds user needs, Pod logs and etcd
+health to this milestone, and a read-only preview after it.
 
 No other milestone 2 scope question is open. The following need an answer
 before the step that depends on them. A default applies unless the owner

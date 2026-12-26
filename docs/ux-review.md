@@ -1,6 +1,6 @@
 # UI and UX review
 
-Reviewed on 2026-12-26 against the [design](design.md), [decision 0009](decisions/0009-desktop-shell-layout.md) and [milestone 2](milestone-2.md), using the running renderer with synthetic data at 1280×800, 1024×700 and 720×480. These are recommendations. Section 1 corrects behavior the design already requires and is planned as [TP16](implementation-plan.md#tp11-to-tp16). Sections 2 and 3 change plans or the design. The owner accepted 2.6 and 3.1 on 2026-12-26; the others are open.
+Reviewed on 2026-12-26 against the [design](design.md), [decision 0009](decisions/0009-desktop-shell-layout.md) and [milestone 2](milestone-2.md), using the running renderer with synthetic data at 1280×800, 1024×700 and 720×480. These are recommendations. Section 1 corrects behavior the design already requires and is planned as [TP16](implementation-plan.md#tp11-to-tp16). Sections 2 and 3 change plans or the design. The owner accepted section 2 and 3.1 on 2026-12-26, with the [corrections](user-needs.md#6-corrections-to-the-ui-and-ux-review) of the user needs review; 3.2 to 3.4 are open.
 
 The base is sound: one fixed shell, a plain visual language, text beside every color, working light, dark and compact modes, and no axe violations. The problems are in the working area and in how the plan reaches a useful first screen.
 
@@ -36,7 +36,7 @@ The base is sound: one fixed shell, a plain visual language, text beside every c
 
 ## Order
 
-Do section 1 first: items 1 to 3 concern which cluster and namespace the user sees. Decide 2.2 before TP22 starts, because TP25 and TP27 now need the shared list at the same time. The rest can follow the packets.
+Do section 1 first: items 1 to 3 concern which cluster and namespace the user sees. TP22 agrees the shared list of 2.2, because TP25 and TP27 need it at the same time. The rest can follow the packets.
 
 ## Limits
 
