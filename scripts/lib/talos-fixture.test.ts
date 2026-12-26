@@ -172,6 +172,11 @@ describe("Talos baseline contract", () => {
       '"allowedNodes":["10.79.0.2","10.79.0.3","10.79.0.4","10.79.0.5"]',
       '"allowedNodes":["10.79.0.2","10.79.0.3","10.79.0.4","10.79.0.9"]',
     ],
+    [
+      "worker-first node order",
+      '"allowedNodes":["10.79.0.2","10.79.0.3","10.79.0.4","10.79.0.5"]',
+      '"allowedNodes":["10.79.0.5","10.79.0.2","10.79.0.3","10.79.0.4"]',
+    ],
     ["negative endpoint", '"negativeEndpoint":"10.79.0.250"', '"negativeEndpoint":"10.79.0.251"'],
     ["admin context", '"contextName":"bronzepilot-c4"', '"contextName":"other"'],
     [
