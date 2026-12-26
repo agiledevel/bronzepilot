@@ -158,6 +158,7 @@ function hookCase(
   direct = false,
   controlledTimeout = false,
   controlledLaunchFailure = false,
+  suppressReadiness = false,
 ): {
   before: string;
   after: string;
@@ -169,6 +170,9 @@ function hookCase(
   traceCreated: boolean;
   driverClosed: boolean;
   descendantClosed: boolean;
+  chainReady: boolean;
+  terminationSignal: string;
+  outerTimedOut: boolean;
   commandFailure: string;
   root: string;
 } {
@@ -195,8 +199,9 @@ function hookCase(
     const traces = traceNames.map((name) => join(c.root, name));
     const closed = join(c.root, "driver-closed");
     const descendantClosed = join(c.root, "descendant-closed");
+    const ready = join(c.root, "chain-ready");
     const moduleUrl = pathToFileURL(fixtureModule).href;
-    const childProgram = `const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e',"process.stdin.resume();process.stdin.on('end',()=>process.exit(0))"],{stdio:['pipe','ignore','ignore']}); let stopping=false; process.on('message',()=>{if(stopping)return; stopping=true; child.once('exit',()=>{process.send('descendant-closed'); process.disconnect();}); child.kill();});`;
+    const childProgram = `const {spawn}=require('node:child_process'); const child=spawn(process.execPath,['-e',"process.send('ready');process.on('disconnect',()=>process.exit(0))"],{stdio:['ignore','ignore','ignore','ipc']}); let stopping=false; child.on('message',message=>{if(message==='ready')process.send('chain-ready');}); process.on('message',()=>{if(stopping)return; stopping=true; child.once('exit',()=>{process.send('descendant-closed'); process.disconnect();}); child.kill();});`;
     writeFileSync(
       driver,
       `import { scope } from ${JSON.stringify(moduleUrl)};
@@ -206,7 +211,7 @@ import { once } from 'node:events';
 for (const [index, name] of ${JSON.stringify(traceNames)}.entries()) process.env[name] = ${JSON.stringify(traces)}[index];
 process.env.GIT_FIXTURE_CONTROL = 'synthetic-control';
 const controller = new AbortController();
-const deadline = setTimeout(() => controller.abort(new Error('CALLER_CANCELLED')), ${controlledTimeout ? 150 : 15000});
+let deadline = setTimeout(() => controller.abort(new Error(${JSON.stringify(controlledTimeout ? "READINESS_TIMEOUT" : "CALLER_CANCELLED")})), ${controlledTimeout ? 1500 : 15000});
 const signal = controller.signal;
 const runner = ${
         controlledTimeout
@@ -218,11 +223,19 @@ const runner = ${
     if (request.env.GIT_FIXTURE_CONTROL !== 'synthetic-control') throw new Error('Unrelated environment value was lost');
     const program = ${JSON.stringify(childProgram)};
     const child = spawn(process.execPath, ['-e', program], { cwd: request.cwd, env: request.env, stdio: ['ignore','ignore','ignore','ipc'] });
-    child.on('message', message => { if (message === 'descendant-closed') writeFileSync(${JSON.stringify(descendantClosed)}, 'closed'); });
+    child.on('message', message => {
+      if (message === 'descendant-closed') writeFileSync(${JSON.stringify(descendantClosed)}, 'closed');
+      if (message === 'chain-ready' && !${JSON.stringify(suppressReadiness)}) {
+        writeFileSync(${JSON.stringify(ready)}, 'ready');
+        clearTimeout(deadline);
+        deadline = setTimeout(() => controller.abort(new Error('CALLER_CANCELLED')), 150);
+      }
+    });
     const stop = () => { if (child.connected) child.send('stop'); };
     request.signal.addEventListener('abort', stop, { once: true });
     if (request.signal.aborted) stop();
     await once(child, 'exit');
+    if (request.signal.reason instanceof Error && request.signal.reason.message === 'READINESS_TIMEOUT') throw new Error('READINESS_TIMEOUT');
     if (!(request.signal.reason instanceof Error) || request.signal.reason.message !== 'CALLER_CANCELLED') throw new Error('Unexpected cancellation cause');
     throw new Error('CALLER_CANCELLED');
   }
@@ -250,6 +263,8 @@ try {
     const before = snapshot(c);
     let status = 0;
     let commandFailure = "";
+    let terminationSignal = "";
+    let outerTimedOut = false;
     let after = "";
     try {
       const command = controlledLaunchFailure
@@ -275,6 +290,10 @@ try {
           ? error.status
           : -1;
       commandFailure = String(error);
+      if (error instanceof Error && "signal" in error && typeof error.signal === "string")
+        terminationSignal = error.signal;
+      if (error instanceof Error && "code" in error && error.code === "ETIMEDOUT")
+        outerTimedOut = true;
     } finally {
       after = snapshot(c);
     }
@@ -289,12 +308,32 @@ try {
       traceCreated: traces.some((trace) => existsSync(trace)),
       driverClosed: existsSync(closed),
       descendantClosed: existsSync(descendantClosed),
+      chainReady: existsSync(ready),
+      terminationSignal,
+      outerTimedOut,
       commandFailure,
       root: c.root,
     };
   } finally {
     rmSync(c.root, { recursive: true, force: true });
   }
+}
+
+function isLinkedCallerCancellation(run: {
+  chainReady: boolean;
+  status: number;
+  terminationSignal: string;
+  outerTimedOut: boolean;
+  result: string;
+}): boolean {
+  return (
+    run.chainReady &&
+    run.status > 0 &&
+    run.terminationSignal === "" &&
+    !run.outerTimedOut &&
+    run.result.includes("CALLER_CANCELLED") &&
+    !run.result.includes("GIT_DEADLINE")
+  );
 }
 
 function parseResult(text: string): { output: string; log: string; requests: number } {
@@ -601,10 +640,45 @@ describe("CI scope fixture isolation", () => {
     expect(run.traceCreated).toBe(false);
     expect(run.driverClosed).toBe(true);
     expect(run.descendantClosed).toBe(true);
+    expect(run.chainReady).toBe(true);
     expect(existsSync(run.root)).toBe(false);
-    expect(run.status).not.toBe(0);
+    expect(run.status).toBeGreaterThan(0);
+    expect(run.terminationSignal).toBe("");
+    expect(run.outerTimedOut).toBe(false);
+    expect(isLinkedCallerCancellation(run)).toBe(true);
     expect(run.result).toContain("CALLER_CANCELLED");
     expect(run.result).not.toContain("GIT_DEADLINE");
+  }, 60_000);
+
+  it("rejects cancellation without readiness or through an outer timeout or signal", () => {
+    const run = hookCase({}, true, false, true, false, true);
+    expect(run.after).toBe(run.before);
+    expect(run.marker).toBe(run.expectedMarker);
+    expect(run.chainReady).toBe(false);
+    expect(run.driverClosed).toBe(true);
+    expect(run.descendantClosed).toBe(true);
+    expect(run.remaining).toEqual([]);
+    expect(existsSync(run.root)).toBe(false);
+    expect(run.status).toBeGreaterThan(0);
+    expect(run.result).toContain("READINESS_TIMEOUT");
+    expect(isLinkedCallerCancellation(run)).toBe(false);
+    const claimedCancellation = { ...run, chainReady: true, result: "CALLER_CANCELLED" };
+    expect(
+      isLinkedCallerCancellation({
+        ...claimedCancellation,
+        status: -1,
+        outerTimedOut: true,
+        terminationSignal: "SIGTERM",
+      }),
+    ).toBe(false);
+    expect(
+      isLinkedCallerCancellation({
+        ...claimedCancellation,
+        status: 1,
+        outerTimedOut: false,
+        terminationSignal: "SIGTERM",
+      }),
+    ).toBe(false);
   }, 60_000);
 
   it("snapshots and cleans up when the outer hook command cannot start", () => {
