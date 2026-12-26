@@ -1000,6 +1000,16 @@ async fn close_during_admission(hold_idle_status: bool) {
     }
     let settled = timeout(OVERLAP, &mut call).await;
     let survived = settled.is_err();
+    let callback_closed = timeout(OVERLAP, async {
+        let mut count = 0;
+        let mut valid = true;
+        while let Some(event) = received.recv().await {
+            count += 1;
+            valid &= count <= 1 && event.session_id == id;
+        }
+        valid
+    })
+    .await;
     if survived {
         assert!(
             service.stop_talos_probe(&id),
@@ -1013,7 +1023,8 @@ async fn close_during_admission(hold_idle_status: bool) {
     drop(call);
     service.shutdown().await;
     println!(
-        "session close: first_stop={stopped}, close_stop={stopped_at_close}, removed={removed}, probe_survived_bound={survived}"
+        "session close: first_stop={stopped}, close_stop={stopped_at_close}, removed={removed}, probe_survived_bound={survived}, callback_closed_before_shutdown={}",
+        callback_closed.as_ref().is_ok_and(|valid| *valid)
     );
     assert!(!foreign, "a different session must not cancel the probe");
     assert!(
@@ -1025,16 +1036,11 @@ async fn close_during_admission(hold_idle_status: bool) {
         !survived,
         "a closed session must not retain an admitted probe past the cancellation bound"
     );
-    timeout(OVERLAP, async {
-        let mut count = 0;
-        while let Some(event) = received.recv().await {
-            count += 1;
-            assert!(count <= 1, "the synthetic peer emits at most one snapshot");
-            assert_eq!(event.session_id, id);
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("probe callback ownership must settle"));
+    assert!(
+        callback_closed
+            .unwrap_or_else(|_| panic!("probe callback ownership must settle before shutdown")),
+        "the synthetic peer emits at most one snapshot, owned by the selected session"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
