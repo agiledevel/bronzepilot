@@ -133,4 +133,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node scripts/draft-assets.ts publish --downloads release-assets --preview docs/release-preview.md --notes release-notes.md --output "${RUNNER_TEMP}/bronzepilot-draft-assets"
+          staging="${RUNNER_TEMP}/bronzepilot-draft-assets"
+          # Independent checksum tool, run before the publisher can create anything.
+          (cd "$staging" && sha256sum --check --quiet SHA256SUMS.txt)
+          node scripts/draft-assets.ts publish --downloads release-assets --preview docs/release-preview.md --notes release-notes.md --output "$staging"

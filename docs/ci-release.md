@@ -109,13 +109,21 @@ trivy fs --scanners vuln,secret,misconfig --ignorefile .trivyignore.yaml --exit-
 
 The release workflow supports `push` of `v*` tags and manual selection of an existing tag. Tags must be `vMAJOR.MINOR.PATCH`, optionally with `-alpha.N`, `-beta.N`, or `-rc.N`. It validates the tag's resolved commit, requires main-branch ancestry, and checks the npm, Tauri, and Cargo versions against the tag. QA and security scans operate on that exact source revision, not a newer main build. Asset compilation starts in parallel with qualification after source validation. It may produce retained build artifacts if qualification fails, but only the draft job can publish and it still requires every QA/security/native/asset job to succeed. QA calls the deterministic foundation checks and the `Native tests` workflow for the exact revision; clean-target package, vault, and platform rows remain local or explicit qualification evidence.
 
-Version changes are reviewed source changes. Update `package.json`, `src-tauri/tauri.conf.json`, and the package version in `src-tauri/Cargo.toml`, then run Cargo to regenerate the application's entry in `Cargo.lock`. Dependency pins do not change with an application version bump. Rebuild, check, commit, and merge the version change before tagging.
+Version changes are reviewed source changes. Update `package.json`, `src-tauri/tauri.conf.json`, and the package version in `src-tauri/Cargo.toml`, then run Cargo to regenerate the application's entry in `Cargo.lock`. Dependency pins do not change with an application version bump. Rebuild, check, commit, and merge the version change before tagging. The same reviewed change must add the version's selection file, `.github/release-targets/<version>.txt`, which names the systems the draft may offer. The version and its systems are an owner decision recorded in that change; this runbook does not choose them. Without that file the source job fails before any build, and a tag cannot produce a draft.
 
-For the currently initialized version, once this workflow change is committed and merged and the required checks are green:
+Before any owner tag, run the same selection check the source job runs on the commit that will be tagged. It needs the version's reviewed selection file to exist there and must exit 0:
 
 ```sh
 git switch main
 git pull --ff-only
+RELEASE_VERSION=<version> node scripts/draft-assets.ts select
+```
+
+`pnpm release:check` validates tag and package metadata only; it does not check the selection, so it cannot replace this command.
+
+For the currently initialized version, do not tag until the version's selection file and the check above both pass on `main`. The tag commands below are the owner's action after that; this runbook does not authorize them:
+
+```sh
 git tag v0.1.0
 git push origin v0.1.0
 ```

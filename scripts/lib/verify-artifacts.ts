@@ -48,6 +48,22 @@ export function readSidecar(path: string, label: string): string {
 }
 
 /**
+ * Parses a JSON sidecar without disclosing its bytes.
+ *
+ * A downloaded sidecar is untrusted, and a JSON syntax error quotes the input it
+ * rejected. The error is replaced by a message that names only the file, and no
+ * cause is attached, so neither the raw input nor a nested copy of the parser
+ * message can reach workflow logs.
+ */
+export function parseJsonSidecar(text: string, label: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${label} is invalid JSON.`);
+  }
+}
+
+/**
  * Verifies a flat artifact directory against the provenance of each listed target.
  *
  * Every regular file must be claimed by exactly one target, every installer must
@@ -91,7 +107,10 @@ export async function verifyArtifactDirectory(input: {
       throw new Error(`Missing ${sumsFile}; the artifact set is incomplete.`);
     }
     const parsed = parseProvenance(
-      JSON.parse(readSidecar(join(directory, provenanceFile), provenanceFile)),
+      parseJsonSidecar(
+        readSidecar(join(directory, provenanceFile), provenanceFile),
+        provenanceFile,
+      ),
     );
     validateProvenanceFor(parsed, { mode, revision, version, target });
     requireInstallerFormats(target, parsed.installers);

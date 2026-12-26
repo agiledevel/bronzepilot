@@ -247,7 +247,8 @@ export function validateProvenanceFor(
     throw new Error("Provenance source version does not match the requested version.");
   }
   if (provenance.target !== expected.target) {
-    throw new Error(`Provenance target ${provenance.target} is not ${expected.target}.`);
+    // The recorded target is untrusted input; it is not echoed into the error.
+    throw new Error("Provenance target does not match the expected target.");
   }
 }
 
