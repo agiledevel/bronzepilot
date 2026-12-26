@@ -108,7 +108,7 @@ The harness exists; no live case has run. Run it after TP11, because TP11 change
 TP03 and TP12 change the same test file and share one fixture session, so they are one issue, `[TP03] [TP12]`, with one pull request. Three checks of the harness are too weak. The contract author corrects them before the session:
 
 - Its limits of 50 and 97 seconds include five seconds for scheduling. Record the measured times and explain any above 45 or 92 seconds.
-- The reboot case takes the expected outcome from the stream itself. Measure with a separate probe when the worker first delivers a new snapshot; an open port is not enough. The stream must recover if that was before the deadline of its last retry, and must end `TALOS_UNAVAILABLE` if it was later. Repeat a run that is too close to the deadline to decide.
+- The reboot case takes the expected outcome from the stream itself. Measure with a separate probe when the worker first delivers a new snapshot; an open port is not enough. The stream must recover if that was before the deadline of its last retry, and must end `TALOS_UNAVAILABLE` if it was later. Repeat a run that is too close to the deadline to decide. The issue plan fixes that margin and the most repetitions before the session.
 - The cancellation case waits for the reboot to finish, so it cancels a stream that has already recovered. The reboot must run independently.
 
 1. A suspended worker produces a stale marker within 45 seconds.
@@ -154,7 +154,7 @@ Every milestone 1 criterion links to a result on the final revision or is listed
 
 ### TP10 — macOS and Windows packages
 
-Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows 11. A newer system does not prove the minimum ([decision 0010](decisions/0010-macos-minimum-webview.md)). Repeat TP06 and TP07 with the DMG and NSIS installers, Keychain and Credential Manager. Add the notice for the NSIS stub. Review whether macOS should mirror the View menu, as a proposal only. The `Win11 Jump` virtual machine is not a test target.
+Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows 11. A newer system does not prove the minimum ([decision 0010](decisions/0010-macos-minimum-webview.md)). Repeat TP06 and TP07 with the DMG and NSIS installers, Keychain and Credential Manager. The approved Talos fixture does not cover this row, so agree with the owner on an endpoint for the active stream first. Add the notice for the NSIS stub. Review whether macOS should mirror the View menu, as a proposal only. The `Win11 Jump` virtual machine is not a test target.
 
 ### TP11 to TP18
 
@@ -162,7 +162,7 @@ Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows
 - **TP12.** Part of the issue of [TP03](#tp03--prove-stall-detection-live), which holds its acceptance.
 - **TP13.** `concurrent_initialization_serializes_the_first_migration` failed twice on hosted Ubuntu and passed 25 of 25 local runs. Find the cause; a retry in the test is not a fix.
 - **TP14.** keyring 4 restructures the credential backends. Accept with store, restart and failure evidence on each OS, and remove [decision 0017](decisions/0017-keyring-zbus-advisory-applicability.md)'s records if its unused crates leave the lockfile.
-- **TP15.** Must finish before the preview, TP31, which uses the same path. The parallel asset builds and the gated draft have only been linted. The workflow also attaches the installers of every platform. **TP15a** changes it: a draft can be limited to named systems, with checksums for exactly its files. It does not wait for the owner. **TP15b** publishes one draft with a version of its own, such as `0.1.0-alpha.1`, set in a reviewed pull request, because a tag is never reused. Do not push a tag to obtain test installers; use the qualification workflow.
+- **TP15.** TP15a comes before TP31a and TP15b before TP31b, because the preview uses the same path. The parallel asset builds and the gated draft have only been linted. The workflow also attaches the installers of every platform. **TP15a** changes it: a draft can be limited to named systems, with checksums for exactly its files. It does not wait for the owner. **TP15b** publishes one draft with a version of its own, such as `0.1.0-alpha.1`, set in a reviewed pull request, because a tag is never reused. Do not push a tag to obtain test installers; use the qualification workflow.
 - **TP16.** Section 1 of the [UI and UX review](ux-review.md#1-correct-now), with its row counts as acceptance. The first item needs a regression test that edits the namespace during a live watch.
 - **TP18.** Accept when the owner's trademark search is recorded in [0025](decisions/0025-rename-to-bronzepilot.md) with registers, date and result. The owner registered the domains on 2026-12-26. Agents do not judge the legal result.
 
