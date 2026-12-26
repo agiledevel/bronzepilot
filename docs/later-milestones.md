@@ -138,15 +138,15 @@ The rows are those of [section 5 of the design](design.md#5-supported-features).
 
 The rows are those of [section 5 of the user research](user-needs.md#5-safeguards-for-later-packets). The planner of each packet copies them into its acceptance criteria.
 
-| Safeguard                                                | Delivered by                                            |
-| -------------------------------------------------------- | ------------------------------------------------------- |
-| Notice when an import ignores `proxy-url`                | TP21                                                    |
-| Warning when a Talos endpoint is a virtual IP            | On connection TP23; before a change TP43, TP64          |
-| Try mode only on Talos 1.14.3 or later                   | TP43                                                    |
-| Control-plane networking changes one node at a time      | TP43, TP44                                              |
-| Control-plane address change explained and blocked       | TP43, TP44                                              |
-| Configuration diffs redacted in the backend              | TP42                                                    |
-| One exact install disk                                   | TP45                                                    |
-| Targets never preselected                                | TP44, TP85, and every other action with several targets |
-| Automatic rollback explained                             | TP64                                                    |
-| Typed identity only for reset, restore and bulk deletion | TP66, TP73, TP85                                        |
+| Safeguard                                                | Delivered by                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------- |
+| Notice when an import ignores `proxy-url`                | TP21                                                          |
+| Warning when a Talos endpoint is a virtual IP            | On connection TP24, shown in TP25; before a change TP43, TP64 |
+| Try mode only on Talos 1.14.3 or later                   | TP43                                                          |
+| Control-plane networking changes one node at a time      | TP43, TP44                                                    |
+| Control-plane address change explained and blocked       | TP43, TP44                                                    |
+| Configuration diffs redacted in the backend              | TP42                                                          |
+| One exact install disk                                   | TP45                                                          |
+| Targets never preselected                                | TP44, TP85, and every other action with several targets       |
+| Automatic rollback explained                             | TP64                                                          |
+| Typed identity only for reset, restore and bulk deletion | TP66, TP73, TP85                                              |

@@ -23,7 +23,7 @@ The project is called **Bronzepilot**, one word with one capital. In the Greek m
 
 A development build made before the rename keeps its settings and vault key under the old identifier. The new build does not read them; import the credentials again.
 
-The bundle identifier assumes that the owner controls `bronzepilot.dev`. A trademark search has not been done and must be finished before the first public package.
+The bundle identifier uses `bronzepilot.dev`. The owner reported on 2026-12-26 that the domains are registered. A trademark search has not been done and must be finished before the first public package.
 
 ## Verification
 

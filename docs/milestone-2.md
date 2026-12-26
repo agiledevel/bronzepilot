@@ -253,7 +253,7 @@ retargets an open tab.
    0008's deferral. SvelteKit is not adopted.
 2. Add the cluster switcher above navigation, profile management in Settings,
    Home's saved clusters with their connection state, namespace selection, and
-   visible context, including the environment label, in the status bar and each work view. Add navigation entries
+   visible context, including the environment label, in the switcher, the status bar and each work view. Add navigation entries
    only with their implemented view.
 3. Extend the TanStack Query setup that foundation F3 established to profile
    and session-scoped keys. Keep presentation state in scoped rune modules; do
@@ -283,8 +283,6 @@ profiles connect explicitly; failure of one API leaves the other usable.
 1. Build connection test/open/close on foundation sessions. Project version,
    certificate expiry where available, supported capabilities, and safe endpoint
    metadata; classify invalid credentials, TLS, permission and transport failure.
-   Warn when a Talos endpoint is a virtual IP as soon as the node addresses can be
-   read; an import cannot tell.
 2. Link an imported Kubernetes context explicitly. Also retrieve kubeconfig via
    an authorized Talos connection using the official client, keeping bytes in
    private pipes/Rust storage; review the observed API target before linking.
@@ -350,7 +348,8 @@ safe details/services/events, and follows service or kernel logs with clear scop
    using M2.4 projections. State why a node is unhealthy in this order:
    reachability, certificate, clock, unmet conditions, etcd, services, network,
    disks. Show per-node permission/unavailable/stale states and
-   explicit target identity. Fold the C4 probe view's read and stream into these
+   explicit target identity. Warn when a Talos endpoint is a virtual IP; an
+   import cannot tell, because it only lists endpoints. Fold the C4 probe view's read and stream into these
    views and remove the separate probe page once they cover it.
 2. Add log source selection, timestamps, follow/pause, search/filter, clear and
    explicit export, with line wrap and JSON formatting. Separate display pause from stopping capture; expose truncation

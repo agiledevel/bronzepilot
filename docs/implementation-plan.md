@@ -32,22 +32,21 @@ Milestones run in this order. TP31 waits for the owner's tag, so milestone 3 sta
 
 Only the owner can do these. Agents prepare them and then wait.
 
-| Action                                                                                                                    | Needed for                         | Until then                        |
-| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | --------------------------------- |
-| Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                        | TP01, and so every other row       | Nothing starts                    |
-| Register `bronzepilot.com` and `bronzepilot.dev`, and record it                                                           | TP18, then TP31                    | Risk that someone else takes them |
-| Choose a licence (Apache-2.0 is recommended)                                                                              | TP17, then TP06 and TP31           | Other rows continue               |
-| Search the trademark registers for the name                                                                               | TP18, then TP31                    | No public package                 |
-| Accept or reject the foundation, in writing                                                                               | TP09, then milestone 2             | Foundation fixes continue         |
-| Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                | TP22                               | The design stays as it is         |
-| Decide between Talos 1.14 and 1.15 after TP09                                                                             | Milestone 2 fixtures               | Talos 1.14                        |
-| Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos)) | TP64                               | Upstream only                     |
-| Review the trust rules for kubeconfig exec plugins                                                                        | That part of TP23                  | Exec plugins stay rejected        |
-| Find two or three operators for a short test                                                                              | TP29                               | Milestone 2 stays open            |
-| Provide a Mac and a Windows 11 machine                                                                                    | TP10, TP14, v1                     | The preview covers Linux only     |
-| Review the specification of each new milestone                                                                            | TP40, TP50, TP60, TP70, TP80, TP90 | The milestone does not start      |
-| Push the test tag and the preview tag                                                                                     | TP15, TP31                         | Drafts only                       |
-| Provide signing credentials                                                                                               | TP93                               | Unsigned development packages     |
+| Action                                                                                                                    | Needed for                         | Until then                    |
+| ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------- |
+| Merge the [revival pull request](https://github.com/agiledevel/bronzepilot/pull/1)                                        | TP01, and so every other row       | Nothing starts                |
+| Choose a licence (Apache-2.0 is recommended)                                                                              | TP17, then TP06 and TP31           | Other rows continue           |
+| Search the trademark registers for the name                                                                               | TP18, then TP31                    | No public package             |
+| Accept or reject the foundation, in writing                                                                               | TP09, then milestone 2             | Foundation fixes continue     |
+| Decide items 3.2 to 3.4 of the [UI and UX review](ux-review.md#3-reconsider-in-the-design)                                | TP22                               | The design stays as it is     |
+| Decide between Talos 1.14 and 1.15 after TP09                                                                             | Milestone 2 fixtures               | Talos 1.14                    |
+| Confirm that Bronzepilot follows upstream Talos and supports no fork ([background](user-needs.md#8-changes-around-talos)) | TP64                               | Upstream only                 |
+| Review the trust rules for kubeconfig exec plugins                                                                        | That part of TP23                  | Exec plugins stay rejected    |
+| Find two or three operators for a short test                                                                              | TP29                               | Milestone 2 stays open        |
+| Provide a Mac and a Windows 11 machine                                                                                    | TP10, TP14, v1                     | The preview covers Linux only |
+| Review the specification of each new milestone                                                                            | TP40, TP50, TP60, TP70, TP80, TP90 | The milestone does not start  |
+| Push the test tag and the preview tag                                                                                     | TP15, TP31                         | Drafts only                   |
+| Provide signing credentials                                                                                               | TP93                               | Unsigned development packages |
 
 ## Milestone 1: foundation
 
@@ -150,8 +149,8 @@ Needs macOS 13.3 and the current release on Apple Silicon and Intel, and Windows
 - **TP14.** keyring 4 restructures the credential backends. Accept with store, restart and failure evidence on each OS, and remove [decision 0017](decisions/0017-keyring-zbus-advisory-applicability.md)'s records if its unused crates leave the lockfile.
 - **TP15.** Must finish before the preview, TP31, which uses the same path. The parallel asset builds and the gated draft have only been linted. Do not push a tag to obtain test installers; use the qualification workflow.
 - **TP16.** Section 1 of the [UI and UX review](ux-review.md#1-correct-now), with its row counts as acceptance. The first item needs a regression test that edits the namespace during a live watch.
-- **TP17.** Accept when the owner's licence is in `LICENSE`, in every package manifest and in the installed packages, and the dependency notices still pass.
-- **TP18.** Accept when the owner's trademark search is recorded in [0025](decisions/0025-rename-to-bronzepilot.md) with registers, date and result, and the owner controls `bronzepilot.dev`, which the bundle identifier assumes. Agents do not judge the legal result.
+- **TP17.** Accept when the owner's licence is in `LICENSE`, in every package manifest and in the contents of the built packages, and the dependency notices still pass.
+- **TP18.** Accept when the owner's trademark search is recorded in [0025](decisions/0025-rename-to-bronzepilot.md) with registers, date and result. The owner registered the domains on 2026-12-26. Agents do not judge the legal result.
 
 ## Milestone 2 rows
 
@@ -179,7 +178,7 @@ Starts after TP09. [Milestone 2](milestone-2.md) holds the full specification of
 Starts after TP29 is accepted ([0024](decisions/0024-scope-from-user-needs.md)). Accept when:
 
 1. The preview is offered only on systems whose packages were installed and qualified on the released revision.
-2. A test proves that no command in the package can change a cluster.
+2. A test proves that no command in the package can change a cluster. Tag a revision from before the first row of milestone 3 that can, which is TP43.
 3. `docs/release-preview.md` describes what this preview does, that it changes nothing in a cluster, its known limits, that it is unsigned, how to remove it and where to report a problem. The present text describes the foundation and would be wrong.
 4. The draft's own files pass their checksums, and one installed from the draft starts and connects to a fixture.
 5. The owner pushes the tag and publishes the draft.
