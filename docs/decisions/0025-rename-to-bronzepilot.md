@@ -27,4 +27,4 @@ The bundle identifier assumes that the owner controls `bronzepilot.dev`. A trade
 
 ## Verification
 
-`pnpm verify --all`, the production exclusion check and the package payload tests run with the new names on every platform.
+`pnpm verify --all` passed on Linux with the new names: 28 of 28 checks, including the native suite, the production build and the production exclusion check. On GitHub the helper, Rust and package lanes run on Linux, macOS and Windows; the checks of [pull request 1](https://github.com/agiledevel/bronzepilot/pull/1) are the record for each system. The package payload tests run only on Linux. No installer with the new name has been installed yet; TP06 and TP10 do that.

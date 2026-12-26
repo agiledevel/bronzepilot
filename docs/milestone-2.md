@@ -160,7 +160,8 @@ the exact additions with producer/consumer tests.
 
 ## 5. Execution packets
 
-Sequence: **M2.0 → M2.1 → M2.2 → M2.3 → (M2.4 → M2.5 and M2.7 → M2.8 in parallel) → M2.6 → M2.9**.
+Sequence: **M2.0 → M2.1 → M2.2 → M2.3 → (M2.4 → M2.5 and M2.7 → M2.8 → M2.10 in parallel) → M2.6 → M2.9**.
+M2.10 also needs the log viewer from M2.5.
 The parallel packets use different adapters. Serialize their changes to shared
 contracts, the shell and shared list components.
 Each packet leaves a runnable app and updates its contracts and documentation.
@@ -252,7 +253,7 @@ retargets an open tab.
    0008's deferral. SvelteKit is not adopted.
 2. Add the cluster switcher above navigation, profile management in Settings,
    Home's saved clusters with their connection state, namespace selection, and
-   visible context in the status bar and each work view. Add navigation entries
+   visible context, including the environment label, in the status bar and each work view. Add navigation entries
    only with their implemented view.
 3. Extend the TanStack Query setup that foundation F3 established to profile
    and session-scoped keys. Keep presentation state in scoped rune modules; do
@@ -282,6 +283,8 @@ profiles connect explicitly; failure of one API leaves the other usable.
 1. Build connection test/open/close on foundation sessions. Project version,
    certificate expiry where available, supported capabilities, and safe endpoint
    metadata; classify invalid credentials, TLS, permission and transport failure.
+   Warn when a Talos endpoint is a virtual IP as soon as the node addresses can be
+   read; an import cannot tell.
 2. Link an imported Kubernetes context explicitly. Also retrieve kubeconfig via
    an authorized Talos connection using the official client, keeping bytes in
    private pipes/Rust storage; review the observed API target before linking.
@@ -316,7 +319,7 @@ have distinct identities and bounded lifetimes; a diagnostic stream cannot
 indefinitely block helper control/status or another admitted read.
 
 1. Resolve the tracked R3 serialization limitation
-   ([TP11](implementation-plan.md#tp11-to-tp17)). Use one child
+   ([TP11](implementation-plan.md#tp11-to-tp18)). Use one child
    owner to route admitted requests/events/cancellation and prioritize control
    outcomes. Document numeric concurrency/queue limits; do not add competing
    readers of the same pipe or start a helper per table row.
@@ -508,6 +511,7 @@ environments, results and unexecuted limits in `docs/verification/milestone-2.md
 | Talos read/diagnostic views               | M2.4–M2.5 | Upstream read semantics, sensitivity handling, node routing, bounded logs/export, permission/reconnect/helper/control/cleanup cases                       |
 | Honest overview                           | M2.6      | Partial coverage, API independence, stale/recovery, missing metrics and identity-safe node links                                                          |
 | Kubernetes discovery/browser              | M2.7–M2.8 | Built-in/custom scope, optional/denied APIs, pagination/watch/relist, UID identity, safe detail/YAML/events and version matrix                            |
+| Read-only Pod logs                        | M2.10     | Current/previous log of one container, denied `pods/log`, replaced or deleted Pod with a marked gap, bounded buffer, export, cancellation on scope change |
 | Native/platform/performance qualification | M2.9      | Real native/fixture evidence, affected target packages/vaults/offline CSP, measured budgets, no production test surfaces                                  |
 | Documentation and review                  | M2.9      | Current contracts/workflows/setup, final diff review, explicit limitations, owner milestone review and next handoff                                       |
 

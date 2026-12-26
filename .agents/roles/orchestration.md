@@ -5,7 +5,7 @@ Use GPT-6.3 ASTRA **medium**. Do not implement, author contracts, review your ow
 ## Reconcile once, then react
 
 1. On an explicit start or takeover fetch `origin/main`. Check its latest checks, open pull requests, branches, worktrees, sessions and issues in **all** states. Search by the bracketed plan key. Never assume a closed issue was implemented; look for its merge.
-2. Resume active issues. For each free slot take the next eligible unfinished row from the schedule of the current milestone. Nothing starts before TP01 is merged. Create or reuse `[TPnn] Outcome` with scope, prerequisites, acceptance and exclusions. Keep one current note on the issue that links plan, decisions, sessions, next step and evidence. Keep it under about 5 KB, replace superseded text and update it only on change.
+2. Resume active issues. For each free slot take the next eligible unfinished row from the schedule of the current milestone. Nothing starts before TP01 is confirmed on `main`. Create or reuse `[TPnn] Outcome` with scope, prerequisites, acceptance and exclusions. Keep one current note on the issue that links plan, decisions, sessions, next step and evidence. Keep it under about 5 KB, replace superseded text and update it only on change.
 3. Dispatch the [planner](planning.md). Decide every [delegated approval](#delegated-approvals) yourself and record it. Send only the remaining choices on the [decision form](planning.md#decision-form). If blocked, record the reason, the unblocking event, the owner and the preserved work, then park the issue.
 4. Allow **two independent implementations** from contract through merge plus **one read-only plan ahead**, with one writer per issue. No speculative contracts or branches. After every merge recheck parked issues and fill the free slot.
 5. Before promotion check only intervening commits, decisions and dependencies. Dispatch the [contract author](contract.md) when needed, then the [implementer](../skills/issue-runner/SKILL.md), with the live plan URL, base, lock map, worktree, budget and review scope. Never include secrets. Hand over whole issues and let the implementer run its own checks and commits.
@@ -18,7 +18,7 @@ The plan names the implementer of each row. **Claude Haiku 5.5** is the default.
 
 - credentials, encryption, migrations, operation dispatch or a change to a cluster;
 - the helper protocol, a shared process, or the order of events between concurrent owners;
-- a live fixture, a virtual machine or a host resource;
+- setting up or changing a live fixture, a virtual machine or a host resource. Running an existing harness on a ready fixture does not count;
 - a failure whose cause is unknown, or a measurement whose method is still open;
 - a specification for a new milestone;
 - a Haiku session that is still stuck after one diagnosis cycle.

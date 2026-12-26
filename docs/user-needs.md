@@ -71,7 +71,7 @@ These stay inside the planned scope. The planner of each packet adds them to its
 - **Try mode needs Talos 1.14.3 or later on the node.** Before 1.14.1 a [dry run made a pending try permanent](https://github.com/siderolabs/talos/issues/14343). Until 1.14.3 a second try could roll back to the wrong configuration. Block other applies while a try is pending.
 - **Change control-plane networking one node at a time**, with an etcd quorum check between nodes. A live change to all of them [lost quorum](https://github.com/siderolabs/talos/issues/15139).
 - **Choose one exact install disk** and show its model, serial and contents. A disk selector [wiped a data disk](https://github.com/siderolabs/talos/issues/12370).
-- **Warn when a virtual IP is the Talos endpoint**, at import and before a change. It [moves during an upgrade](https://github.com/siderolabs/talos/issues/14041).
+- **Warn when a virtual IP is the Talos endpoint**, on the first connection and before a change. An imported file only lists endpoints and cannot tell. It [moves during an upgrade](https://github.com/siderolabs/talos/issues/14041).
 - **Explain and block a control-plane address change** that etcd [cannot follow](https://github.com/siderolabs/talos/issues/12720).
 - **Redact every configuration diff in the backend.** Upstream's diff [prints secrets](https://github.com/siderolabs/talos/issues/15208).
 - **Never preselect targets.** The deleted namespaces above were all selected by default. A bulk action starts empty, and its review counts and names every target.
