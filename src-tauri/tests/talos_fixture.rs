@@ -176,6 +176,28 @@ fn worker_first_manifest_is_rejected_at_the_rust_boundary() {
     validate_identity(&manifest);
 }
 
+#[test]
+fn exact_state_path_is_required_at_the_rust_boundary() {
+    let mut manifest: FixtureManifest =
+        serde_json::from_str(include_str!("../../tests/fixtures/talos-c4.json"))
+            .unwrap_or_else(|_| panic!("checked fixture manifest must parse"));
+    manifest.state_dir = "/var/tmp/tpc4/state".into();
+    validate_identity(&manifest);
+    for path in [
+        "/tmp/tpc4/state",
+        "/var/tmp/other/state",
+        "var/tmp/tpc4/state",
+        "/var/tmp/tpc4/state/",
+        "/var/tmp/tpc4/../tpc4/state",
+    ] {
+        manifest.state_dir = path.into();
+        assert!(
+            std::panic::catch_unwind(|| validate_identity(&manifest)).is_err(),
+            "path must be refused: {path}"
+        );
+    }
+}
+
 /// Imports a credential through the production session path and proves it stays
 /// inside the recorded allowlist.
 ///

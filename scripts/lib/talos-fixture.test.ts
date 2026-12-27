@@ -28,7 +28,7 @@ function withFixture(run: (root: string, argv: string[]) => void): void {
       contextName: "bronzepilot-c4",
       readerContext: "reader@bronzepilot-c4",
       deniedContext: "etcd:backup@bronzepilot-c4",
-      stateDir: "/tmp/tpc4/state",
+      stateDir: "/var/tmp/tpc4/state",
       clusterCidr: "10.79.0.0/24",
       allowedEndpoints: ["10.79.0.2", "10.79.0.3", "10.79.0.4"],
       allowedNodes: ["10.79.0.2", "10.79.0.3", "10.79.0.4", "10.79.0.5"],
@@ -208,6 +208,33 @@ describe("Talos baseline contract", () => {
           return ok;
         }),
       ).toThrow(/manifest|identity|scope|context|version|endpoint|node/iu);
+      expect(calls).toBe(0);
+    }),
+  );
+  it.each([
+    ["old", "/tmp/tpc4/state"],
+    ["alternate", "/var/tmp/other/state"],
+    ["relative", "var/tmp/tpc4/state"],
+    ["trailing slash", "/var/tmp/tpc4/state/"],
+    ["traversal", "/var/tmp/tpc4/../tpc4/state"],
+    ["missing", undefined],
+    ["non-string", 42],
+  ])("rejects %s state path before dispatch", (_label, stateDir) =>
+    withFixture((root, argv) => {
+      const manifestPath = argv[6] ?? "";
+      const original = readFileSync(manifestPath, "utf8");
+      const field = '"stateDir":"/var/tmp/tpc4/state",';
+      expect(original).toContain(field);
+      const replacement = stateDir === undefined ? "" : `"stateDir":${JSON.stringify(stateDir)},`;
+      writeFileSync(manifestPath, original.replace(field, replacement));
+      const args = parseTalosFixtureArguments(argv, root);
+      let calls = 0;
+      expect(() =>
+        runTalosFixture(args, () => {
+          calls += 1;
+          return ok;
+        }),
+      ).toThrow();
       expect(calls).toBe(0);
     }),
   );

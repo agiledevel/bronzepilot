@@ -240,6 +240,19 @@ impl OwnedFixture {
         Ok(())
     }
 
+    /// Contract stub: report the decimal inspection count before a reset.
+    /// A reporting failure must stop the reset; command settlement remains owned here.
+    pub(super) async fn interrupt_sockets_recording(
+        &mut self,
+        _inspect: tokio::process::Command,
+        _reset: tokio::process::Command,
+        _limits: CommandLimits,
+        _reader: ReaderWatch<'_>,
+        _report: &mut dyn FnMut(&str) -> Result<(), ()>,
+    ) -> Result<(), Failure> {
+        Err(Failure::new(Step::SocketCommand, Cause::Failed))
+    }
+
     async fn socket_command(
         &mut self,
         command: tokio::process::Command,

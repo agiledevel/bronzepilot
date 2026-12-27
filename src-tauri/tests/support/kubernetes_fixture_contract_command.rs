@@ -360,6 +360,105 @@ fn scratch() -> tempfile::TempDir {
     tempfile::tempdir().unwrap_or_else(|_| panic!("a scratch directory is required"))
 }
 
+#[test]
+fn socket_count_contract_is_wired_into_the_existing_entry_point() {
+    let source = include_str!("kubernetes_fixture_ownership.rs");
+    let entry = source
+        .split("pub(super) async fn interrupt_sockets(")
+        .nth(1)
+        .and_then(|part| {
+            part.split("pub(super) async fn interrupt_sockets_recording(")
+                .next()
+        })
+        .unwrap_or_else(|| panic!("both socket entry points must exist"));
+    assert!(
+        entry.contains(".interrupt_sockets_recording("),
+        "the existing entry point must use the tested reporting boundary"
+    );
+}
+
+async fn check_socket_count(rows: usize, report_fails: bool, expected: &str, resets: bool) {
+    let directory = scratch();
+    let marker = directory.path().join("reset-ran");
+    let inspect = format!(
+        "printf 'Netid State\\n\\n'; i=0; while [ $i -lt {rows} ]; do printf 'tcp ESTAB synthetic\\n'; i=$((i+1)); done"
+    );
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let mut observed = Vec::new();
+    let result = owned(&api, limits(), async |fixture| {
+        let mut report = |count: &str| {
+            assert!(!marker.exists(), "report must precede reset");
+            observed.push(count.to_owned());
+            if report_fails { Err(()) } else { Ok(()) }
+        };
+        fixture
+            .interrupt_sockets_recording(
+                sh(&inspect),
+                sh(marker_script(&marker)),
+                quick(),
+                no_reader(&sessions),
+                &mut report,
+            )
+            .await
+    })
+    .await;
+    assert_eq!(observed, [expected]);
+    assert_eq!(marker.exists(), resets);
+    assert_eq!(result.is_ok(), resets);
+    assert_eq!(api.object_count(), 0);
+}
+
+#[tokio::test]
+async fn socket_count_zero_is_reported_without_reset() {
+    check_socket_count(0, false, "0", false).await;
+}
+
+#[tokio::test]
+async fn socket_count_one_is_reported_before_reset() {
+    check_socket_count(1, false, "1", true).await;
+}
+
+#[tokio::test]
+async fn socket_count_multiple_is_reported_as_exact_decimal_before_reset() {
+    check_socket_count(12, false, "12", true).await;
+}
+
+#[tokio::test]
+async fn socket_count_reporting_failure_prevents_reset() {
+    check_socket_count(1, true, "1", false).await;
+}
+
+#[tokio::test]
+async fn invalid_inspection_neither_reports_nor_resets() {
+    for inspect in ["exit 3", "printf '\\377'"] {
+        let directory = scratch();
+        let marker = directory.path().join("reset-ran");
+        let api = Api::new();
+        let sessions = KubernetesSessionStore::new();
+        let mut reports = 0;
+        let result = owned(&api, limits(), async |fixture| {
+            let mut report = |_: &str| {
+                reports += 1;
+                Ok(())
+            };
+            fixture
+                .interrupt_sockets_recording(
+                    sh(inspect),
+                    sh(marker_script(&marker)),
+                    quick(),
+                    no_reader(&sessions),
+                    &mut report,
+                )
+                .await
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(reports, 0);
+        assert!(!marker.exists());
+    }
+}
+
 #[tokio::test]
 async fn certain_ends_lead_to_normal_cleanup() {
     for (case, inspect, reset, succeeds, reset_runs) in [

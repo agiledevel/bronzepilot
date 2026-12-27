@@ -39,7 +39,7 @@ function manifest(): Record<string, unknown> {
     talosVersion: "v1.14.9",
     kubernetesVersion: "v1.36.8",
     contextName: "bronzepilot-c4",
-    stateDir: "/tmp/tpc4/state",
+    stateDir: "/var/tmp/tpc4/state",
     clusterCidr: "10.79.0.0/24",
     allowedNodes: ["10.79.0.2", "10.79.0.3", "10.79.0.4", "10.79.0.5"],
     kubernetes: {
@@ -66,6 +66,21 @@ describe("Kubernetes fixture manifest validation", () => {
     expect(parsed.fixtureId).toBe("bronzepilot-c4");
     expect(parsed.kubernetes.podCount).toBe(201);
     expect(parsed.kubernetes.setupScope).toEqual(setupScope);
+  });
+
+  it.each([
+    ["old", "/tmp/tpc4/state"],
+    ["alternate", "/var/tmp/other/state"],
+    ["relative", "var/tmp/tpc4/state"],
+    ["trailing slash", "/var/tmp/tpc4/state/"],
+    ["traversal", "/var/tmp/tpc4/../tpc4/state"],
+    ["missing", undefined],
+    ["non-string", 42],
+  ])("rejects %s state path", (_label, stateDir) => {
+    const value = manifest();
+    if (stateDir === undefined) delete value.stateDir;
+    else value.stateDir = stateDir;
+    expect(() => parseKubernetesFixtureManifest(value)).toThrow();
   });
 
   it.each([
