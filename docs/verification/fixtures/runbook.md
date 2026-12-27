@@ -230,6 +230,15 @@ manifest to that value. Keep the fixture files at mode 0600. The harness
 verifies the file against the manifest and alone requests `/version` before
 creating any resources.
 
+Confirm and record the [exclusive C4 conditions](talos-c4-disposable.md#f3-and-f4-ownership-checks-and-exclusive-use)
+before dispatch. Build the harness before timing the test. A test still
+running ten minutes after it starts counts as interrupted. The elapsed time
+alone does not establish process termination or cleanup. TP04a has scoped
+synthetic evidence for the local stop and the reader gate closure. F4 socket
+interruption remains on hold. The interval between those events remains
+unproved, and a live run needs separate clearance.
+[TP04a evidence boundaries](../../implementation-plan.md#tp04a--verify-fixture-guards-offline)
+
 ```sh
 pnpm kubernetes:fixture -- --manifest tests/fixtures/talos-c4.json \
   --admin-kubeconfig /tmp/tpc4/kubeconfig
@@ -237,7 +246,16 @@ pnpm kubernetes:fixture -- --manifest tests/fixtures/talos-c4.json \
 
 Record the 201-Pod list, watch recovery and resumed Pod UID, and namespace
 absence after UID-guarded cleanup. The watch uses the exact scoped socket
-count and reset in the allowlist. On any failure or interruption go to step 7.
+count and reset in the allowlist. A status conflict leaves the namespace
+for step 7.
+
+After an unresolved command or overdue reader join, record the process and
+the ledger's remaining object names with `cleanup unresolved`. Stop further
+fixture commands and escalate immediately if the wrapper or a descendant
+might still be active. A local reader join does not establish descendant exit
+or restoration. Step 7 remains mandatory after confirmed termination, within
+its existing authority. For any other failure or interruption, follow step 7
+once the harness has ended.
 
 ## Step 7: destroy and restore
 

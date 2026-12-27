@@ -39,6 +39,12 @@ The bootstrap enforces the published per-asset lengths of 119,439,522 bytes on L
 
 The [Talos advisories](https://github.com/siderolabs/talos/security/advisories) GHSA-3w6x-qqr2-7jqq and GHSA-p7p9-8vf7-3xmj require the planned Talos 1.15 review after TP09. The release stays on 1.14 under the approved scope.
 
+## TP04a candidate Kubernetes fixture pins
+
+The offline fixtures record kind v0.33.0 and three digest-pinned Kubernetes
+node image candidates. Acquisition, verification of downloaded bytes, and
+use require the later live qualification. [Candidate pins](verification/fixtures/kind-kubernetes.md#candidate-pins)
+
 ## Constraints
 
 - **Svelte build chain.** vite-plugin-svelte 7 needs Vite 8. Skeleton 5 needs Tailwind CSS 4, which needs WebKit 16.4, so the macOS minimum is 13.3 ([0010](decisions/0010-macos-minimum-webview.md)). Bits UI needs `@internationalized/date`.
