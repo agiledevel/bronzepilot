@@ -561,17 +561,55 @@ impl TransportHold {
 
 struct SyntheticPeer(Rc<RefCell<PeerState>>);
 
+// Move the connection's state out during an await; restore it even if the
+// operation is cancelled, without retaining a RefCell guard across an await.
+struct PeerLease {
+    shared: Rc<RefCell<PeerState>>,
+    gate: Option<Gate>,
+    world: Option<World>,
+}
+impl PeerLease {
+    fn take(shared: &Rc<RefCell<PeerState>>) -> Self {
+        let mut state = shared.borrow_mut();
+        let gate = std::mem::replace(&mut state.gate, Gate::new());
+        let world = std::mem::take(&mut state.world);
+        Self {
+            shared: shared.clone(),
+            gate: Some(gate),
+            world: Some(world),
+        }
+    }
+    fn parts(&mut self) -> (&mut Gate, &mut World) {
+        (
+            self.gate.as_mut().unwrap_or_else(|| panic!("owned gate")),
+            self.world.as_mut().unwrap_or_else(|| panic!("owned world")),
+        )
+    }
+}
+impl Drop for PeerLease {
+    fn drop(&mut self) {
+        if let (Some(gate), Some(world)) = (self.gate.take(), self.world.take()) {
+            let mut state = self.shared.borrow_mut();
+            state.gate = gate;
+            state.world = world;
+        }
+    }
+}
+
 impl Transport for SyntheticPeer {
     async fn exchange(&mut self, frame: &[u8]) -> Result<Vec<u8>, TransportError> {
-        let mut state = self.0.borrow_mut();
-        state.frames.push(frame.to_vec());
-        if matches!(state.fault, Some(PeerFault::EarlyTerminal)) {
-            return Ok(vec![1, 4, 1]);
+        {
+            let mut state = self.0.borrow_mut();
+            state.frames.push(frame.to_vec());
+            if matches!(state.fault, Some(PeerFault::EarlyTerminal)) {
+                return Ok(vec![1, 4, 1]);
+            }
+            if frame.get(1) == Some(&3) {
+                return Err(TransportError::Refused);
+            }
         }
-        if frame.get(1) == Some(&3) {
-            return Err(TransportError::Refused);
-        }
-        let PeerState { gate, world, .. } = &mut *state;
+        let mut lease = PeerLease::take(&self.0);
+        let (gate, world) = lease.parts();
         gate.frame(frame, world)
             .await
             .map_err(|_| TransportError::Refused)
@@ -589,13 +627,16 @@ impl Transport for SyntheticPeer {
         if let Some(hold) = hold {
             hold.wait().await;
         }
-        let mut state = self.0.borrow_mut();
-        state.frames.push(frame.to_vec());
-        if frame.get(1) != Some(&3) {
-            return Err(TransportError::Refused);
+        {
+            let mut state = self.0.borrow_mut();
+            state.frames.push(frame.to_vec());
+            if frame.get(1) != Some(&3) {
+                return Err(TransportError::Refused);
+            }
+            state.world.events.push("write-commit".into());
         }
-        state.world.events.push("write-commit".into());
-        let PeerState { gate, world, .. } = &mut *state;
+        let mut lease = PeerLease::take(&self.0);
+        let (gate, world) = lease.parts();
         gate.frame(frame, world)
             .await
             .map(|_| ())
@@ -607,35 +648,36 @@ impl Transport for SyntheticPeer {
         if matches!(fault, Some(PeerFault::MissingEof)) {
             return pending().await;
         }
-        let mut state = self.0.borrow_mut();
-        state.world.events.push("half-close".into());
-        let PeerState {
-            gate,
-            world,
-            cancel,
-            ..
-        } = &mut *state;
-        if matches!(
-            fault,
-            Some(
-                PeerFault::ProvedNonStart | PeerFault::TruncatedNonStart | PeerFault::ExtraNonStart
-            )
-        ) {
-            world.reset_started = false;
+        {
+            let mut state = self.0.borrow_mut();
+            state.world.events.push("half-close".into());
+            if matches!(
+                fault,
+                Some(
+                    PeerFault::ProvedNonStart
+                        | PeerFault::TruncatedNonStart
+                        | PeerFault::ExtraNonStart
+                )
+            ) {
+                state.world.reset_started = false;
+            }
+            if matches!(fault, Some(PeerFault::LostReapAfterDispatch)) {
+                state.world.reaped = false;
+            }
+            if matches!(fault, Some(PeerFault::FailedStartedReset)) {
+                state.world.success = false;
+            }
         }
-        if matches!(fault, Some(PeerFault::LostReapAfterDispatch)) {
-            world.reaped = false;
-        }
-        if matches!(fault, Some(PeerFault::FailedStartedReset)) {
-            world.success = false;
-        }
-        let result = gate.eof(world).await;
+        let result = {
+            let mut lease = PeerLease::take(&self.0);
+            let (gate, world) = lease.parts();
+            gate.eof(world).await
+        };
         if matches!(fault, Some(PeerFault::CancelAfterDispatch)) {
-            if let Some(cancel) = cancel {
+            if let Some(cancel) = &self.0.borrow().cancel {
                 let _ = cancel.send(true);
             }
         }
-        drop(state);
         if matches!(fault, Some(PeerFault::StalledTerminalEof)) {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let hold = self.0.borrow().hold.clone();
@@ -1814,6 +1856,10 @@ async fn owned_blocked_existing_reporter(block_at: BlockAt) {
         result = &mut run => panic!("reporter never entered cancellable I/O: {result:?}"),
     }
     tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(
+        futures_util::poll!(&mut run).is_pending(),
+        "reporting must remain active before expiry"
+    );
     assert_eq!(io_state.borrow().active, 1);
     assert_eq!(io_state.borrow().cancelled, 0);
     tokio::time::advance(Duration::from_millis(1)).await;
@@ -2048,10 +2094,14 @@ async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
     };
     let bound = stop_ms.min(5_000) - elapsed;
     tokio::time::advance(Duration::from_millis(bound - 1)).await;
+    assert!(
+        futures_util::poll!(&mut run).is_pending(),
+        "transport must remain active before expiry"
+    );
     assert_eq!(latches.get(), 0);
     assert!(hold.active.get());
     tokio::time::advance(Duration::from_millis(1)).await;
-    tokio::task::yield_now().await;
+    let at_deadline = futures_util::poll!(&mut run);
     assert_eq!(
         latches.get(),
         1,
@@ -2059,9 +2109,12 @@ async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
     );
     assert_eq!(cutoff.get(), Some(ReaderCutoff::Unproved));
     assert!(!hold.finished.get());
-    let result = tokio::time::timeout(Duration::from_millis(1), &mut run)
-        .await
-        .expect("pending transport must be cancelled and settled");
+    let result = match at_deadline {
+        std::task::Poll::Ready(result) => result,
+        std::task::Poll::Pending => tokio::time::timeout(Duration::from_millis(1), &mut run)
+            .await
+            .expect("pending transport must be cancelled and settled"),
+    };
     assert!(result.is_err());
     assert!(!hold.active.get());
     let frames = state.borrow().frames.len();
@@ -2123,10 +2176,17 @@ async fn held_helper_operation(operation: SocketOperation, stop_ms: u64) {
         stop_ms.min(10_000)
     };
     tokio::time::advance(Duration::from_millis(effective - 1)).await;
+    assert!(
+        futures_util::poll!(&mut task).is_pending(),
+        "runner must remain active before expiry"
+    );
     assert_eq!(probe.latched.get(), 0);
     assert!(probe.running.active.get());
     tokio::time::advance(Duration::from_millis(1)).await;
-    tokio::task::yield_now().await;
+    assert!(
+        futures_util::poll!(&mut task).is_pending(),
+        "the owned reap must remain pending"
+    );
     assert_eq!(
         probe.latched.get(),
         1,
@@ -2137,6 +2197,10 @@ async fn held_helper_operation(operation: SocketOperation, stop_ms: u64) {
     assert_eq!(probe.reap_limit.get(), Some(Duration::from_secs(5)));
     assert!(probe.reap.active.get(), "the owned reap must have started");
     tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(
+        futures_util::poll!(&mut task).is_pending(),
+        "reap must remain active before expiry"
+    );
     assert!(probe.reap.active.get());
     tokio::time::advance(Duration::from_millis(1)).await;
     tokio::time::timeout(Duration::from_millis(1), &mut task)
