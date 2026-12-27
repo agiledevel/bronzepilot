@@ -76,6 +76,8 @@ pub(super) struct Observation {
     pub(super) stdout: Vec<u8>,
     /// Complete standard error.
     pub(super) stderr: Vec<u8>,
+    /// Whether the process was started; false proves non-start.
+    pub(super) started: bool,
     /// Whether the process exited successfully.
     pub(super) success: bool,
     /// Whether both streams reached a complete end.
@@ -93,7 +95,12 @@ pub(super) trait GateEnvironment {
     /// Independently observe one authority condition immediately before dispatch.
     fn authorized(&mut self, check: Authority) -> bool;
     /// Run one gate-selected operation under its bounds.
-    fn run(&mut self, operation: SocketOperation, vector: &CommandVector) -> Observation;
+    fn run(
+        &mut self,
+        operation: SocketOperation,
+        vector: &CommandVector,
+        limits: super::command::CommandLimits,
+    ) -> Observation;
     /// Record and flush the helper's exact decimal count.
     fn record_count(&mut self, count: &str) -> bool;
     /// Independently capture the complete flushed harness report line, bounded
@@ -106,6 +113,10 @@ pub(super) trait GateEnvironment {
 /// Result of a rejected frame, refusal or unavailable authority.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Refused;
+
+/// Gate outcome when a reset may have started but did not settle.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct Unresolved;
 
 /// One connection-scoped single-use authority gate.
 pub(super) struct Gate;
@@ -126,7 +137,8 @@ impl Gate {
     ///
     /// The contract uses version 1 frames: inspect `[1, 1]`, counted and
     /// commit contain their opcode followed by an eight-byte big-endian count
-    /// and a 16-byte opaque receipt, and settled is `[1, 4]`. A receipt is
+    /// and a 16-byte opaque receipt, and terminal frames are `[1, 4, 1]` for settlement or `[1, 4, 0]`
+    /// for proven non-start. The response stream must then reach EOF. A receipt is
     /// fresh and bound to this connection and invocation.
     /// A valid commit is only buffered here: no receipt may be consumed and
     /// no reset may be journaled or dispatched until request EOF is proven.
@@ -143,7 +155,7 @@ impl Gate {
     pub(super) fn eof<E: GateEnvironment>(
         &mut self,
         _environment: &mut E,
-    ) -> Result<Vec<u8>, Refused> {
-        Err(Refused)
+    ) -> Result<Vec<u8>, Unresolved> {
+        Err(Unresolved)
     }
 }

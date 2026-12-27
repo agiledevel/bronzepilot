@@ -92,14 +92,22 @@ struct World {
     denied: Option<Authority>,
     checked: Vec<Authority>,
     calls: Vec<(SocketOperation, String, Vec<String>)>,
+    runner_limits: Vec<(Duration, Duration, usize)>,
     output: Vec<u8>,
     stderr: Vec<u8>,
     success: bool,
+    reset_started: bool,
     capture_complete: bool,
     reaped: bool,
     helper_record: bool,
     harness_report: Option<Vec<u8>>,
     journal: bool,
+    deny_during_journal: bool,
+    advance_during_journal: u64,
+    advance_inspection: u64,
+    advance_reset: u64,
+    advance_count_report: u64,
+    advance_harness_report: u64,
     events: Vec<String>,
 }
 
@@ -111,14 +119,22 @@ impl Default for World {
             denied: None,
             checked: Vec::new(),
             calls: Vec::new(),
+            runner_limits: Vec::new(),
             output: b"ESTAB 0 0 synthetic\n".to_vec(),
             stderr: Vec::new(),
             success: true,
+            reset_started: true,
             capture_complete: true,
             reaped: true,
             helper_record: true,
             harness_report: Some(report_line("1")),
             journal: true,
+            deny_during_journal: false,
+            advance_during_journal: 0,
+            advance_inspection: 0,
+            advance_reset: 0,
+            advance_count_report: 0,
+            advance_harness_report: 0,
             events: Vec::new(),
         }
     }
@@ -135,31 +151,59 @@ impl GateEnvironment for World {
         self.checked.push(check);
         self.denied != Some(check)
     }
-    fn run(&mut self, operation: SocketOperation, vector: &CommandVector) -> Observation {
+    fn run(
+        &mut self,
+        operation: SocketOperation,
+        vector: &CommandVector,
+        limits: CommandLimits,
+    ) -> Observation {
+        self.runner_limits
+            .push((limits.run, limits.reap, limits.output));
         self.events.push(format!("run:{operation:?}"));
+        self.now += if operation == SocketOperation::Inspect {
+            self.advance_inspection
+        } else {
+            self.advance_reset
+        };
         self.calls.push((
             operation,
             vector.executable.into(),
             vector.arguments.iter().map(|s| (*s).into()).collect(),
         ));
+        let started = operation != SocketOperation::Reset || self.reset_started;
         Observation {
-            stdout: self.output.clone(),
-            stderr: self.stderr.clone(),
-            success: self.success,
+            started,
+            stdout: if started {
+                self.output.clone()
+            } else {
+                Vec::new()
+            },
+            stderr: if started {
+                self.stderr.clone()
+            } else {
+                Vec::new()
+            },
+            success: started && self.success,
             capture_complete: self.capture_complete,
-            reaped: self.reaped,
+            reaped: started && self.reaped,
         }
     }
     fn record_count(&mut self, count: &str) -> bool {
         self.events.push(format!("record:{count}"));
+        self.now += self.advance_count_report;
         self.helper_record
     }
     fn harness_report(&mut self) -> Option<Vec<u8>> {
         self.events.push("harness-report".into());
+        self.now += self.advance_harness_report;
         self.harness_report.clone()
     }
     fn journal_reset(&mut self) -> bool {
         self.events.push("journal".into());
+        if self.deny_during_journal {
+            self.denied = Some(Authority::Active);
+        }
+        self.now += self.advance_during_journal;
         self.journal
     }
 }
@@ -184,8 +228,12 @@ fn authorized_exchange() {
     assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
     assert_eq!(world.calls.len(), 1, "commit alone must not dispatch");
     assert!(!world.events.contains(&"journal".into()));
-    assert_eq!(gate.eof(&mut world), Ok(vec![1, 4]));
+    assert_eq!(gate.eof(&mut world), Ok(vec![1, 4, 1]));
     assert_eq!(world.calls.len(), 2);
+    assert_eq!(
+        world.runner_limits,
+        [(Duration::from_secs(10), Duration::from_secs(5), 64 * 1024); 2]
+    );
     assert_eq!(world.calls[0].0, SocketOperation::Inspect);
     assert_eq!(world.calls[1].0, SocketOperation::Reset);
     assert_eq!(world.calls[0].1, world.calls[1].1);
@@ -414,7 +462,7 @@ fn helper_requires_flushed_intent_before_reset() {
 // and records every frame independently of the client under test.
 use super::super::{
     command::{CommandLimits, ReaderWatch},
-    f4::{Client, CountReporter, Transport, TransportError},
+    f4::{Client, CountReporter, Terminal, Transport, TransportError},
 };
 use super::{Api, limits, run_with};
 use bronzepilot::kubernetes::KubernetesSessionStore;
@@ -441,6 +489,12 @@ enum PeerFault {
     LostReapAfterDispatch,
     LateSettlement,
     ProvedNonStart,
+    TruncatedNonStart,
+    TruncatedSuccess,
+    ExtraSuccess,
+    ExtraNonStart,
+    NoResponseEof,
+    EarlyTerminal,
 }
 
 struct SyntheticPeer(Rc<RefCell<PeerState>>);
@@ -449,19 +503,34 @@ impl Transport for SyntheticPeer {
     async fn exchange(&mut self, frame: &[u8]) -> Result<Vec<u8>, TransportError> {
         let mut state = self.0.borrow_mut();
         state.frames.push(frame.to_vec());
+        if matches!(state.fault, Some(PeerFault::EarlyTerminal)) {
+            return Ok(vec![1, 4, 1]);
+        }
+        if frame.get(1) == Some(&3) {
+            return Err(TransportError::Refused);
+        }
         let PeerState { gate, world, .. } = &mut *state;
         gate.frame(frame, world)
             .map_err(|_| TransportError::Refused)
     }
 
-    async fn finish(&mut self) -> Result<Vec<u8>, TransportError> {
+    async fn send_commit(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+        let mut state = self.0.borrow_mut();
+        state.frames.push(frame.to_vec());
+        if frame.get(1) != Some(&3) {
+            return Err(TransportError::Refused);
+        }
+        state.world.events.push("write-commit".into());
+        let PeerState { gate, world, .. } = &mut *state;
+        gate.frame(frame, world)
+            .map(|_| ())
+            .map_err(|_| TransportError::Refused)
+    }
+
+    async fn finish(&mut self) -> Result<Terminal, TransportError> {
         let fault = self.0.borrow().fault;
         if matches!(fault, Some(PeerFault::MissingEof)) {
             return pending().await;
-        }
-        if matches!(fault, Some(PeerFault::ProvedNonStart)) {
-            self.0.borrow_mut().world.events.push("half-close".into());
-            return Ok(vec![1, 4, 0]);
         }
         let mut state = self.0.borrow_mut();
         state.world.events.push("half-close".into());
@@ -471,6 +540,14 @@ impl Transport for SyntheticPeer {
             cancel,
             ..
         } = &mut *state;
+        if matches!(
+            fault,
+            Some(
+                PeerFault::ProvedNonStart | PeerFault::TruncatedNonStart | PeerFault::ExtraNonStart
+            )
+        ) {
+            world.reset_started = false;
+        }
         if matches!(fault, Some(PeerFault::LostReapAfterDispatch)) {
             world.reaped = false;
         }
@@ -486,19 +563,41 @@ impl Transport for SyntheticPeer {
         drop(state);
         if matches!(fault, Some(PeerFault::LateSettlement)) {
             tokio::time::sleep(Duration::from_secs(6)).await;
-            return result.map_err(|_| TransportError::Unresolved);
+            return result
+                .map(|bytes| Terminal { bytes, eof: true })
+                .map_err(|_| TransportError::Unresolved);
         }
         match fault {
-            Some(
-                PeerFault::LostAfterDispatch
-                | PeerFault::FailedStartedReset
-                | PeerFault::CancelAfterDispatch
-                | PeerFault::LostReapAfterDispatch,
-            ) => Err(TransportError::Unresolved),
-            Some(PeerFault::MalformedAfterDispatch) => Ok(vec![1, 99]),
-            Some(PeerFault::PartialAfterDispatch) => Ok(vec![1]),
+            Some(PeerFault::TruncatedNonStart | PeerFault::TruncatedSuccess) => result
+                .map(|bytes| Terminal {
+                    bytes: bytes[..2].to_vec(),
+                    eof: true,
+                })
+                .map_err(|_| TransportError::Unresolved),
+            Some(PeerFault::ExtraSuccess | PeerFault::ExtraNonStart) => result
+                .map(|mut bytes| {
+                    bytes.push(0);
+                    Terminal { bytes, eof: true }
+                })
+                .map_err(|_| TransportError::Unresolved),
+            Some(PeerFault::NoResponseEof) => result
+                .map(|bytes| Terminal { bytes, eof: false })
+                .map_err(|_| TransportError::Unresolved),
+            Some(PeerFault::LostAfterDispatch | PeerFault::CancelAfterDispatch) => {
+                Err(TransportError::Unresolved)
+            }
+            Some(PeerFault::MalformedAfterDispatch) => Ok(Terminal {
+                bytes: vec![1, 99, 1],
+                eof: true,
+            }),
+            Some(PeerFault::PartialAfterDispatch) => Ok(Terminal {
+                bytes: vec![1, 4],
+                eof: true,
+            }),
             Some(PeerFault::PanicAfterDispatch) => panic!("synthetic peer panic after dispatch"),
-            _ => result.map_err(|_| TransportError::Refused),
+            _ => result
+                .map(|bytes| Terminal { bytes, eof: true })
+                .map_err(|_| TransportError::Unresolved),
         }
     }
 }
@@ -581,6 +680,7 @@ async fn harness_exchange(rows: usize, mode: ReportMode) {
         mode,
         cancel: sender,
     };
+    let mut lifecycle = ready_lifecycle();
     let operation_limits = CommandLimits {
         run: Duration::from_secs(10),
         reap: Duration::from_secs(5),
@@ -594,6 +694,7 @@ async fn harness_exchange(rows: usize, mode: ReportMode) {
                 operation_limits,
                 reader(&sessions),
                 &mut reporter,
+                &mut lifecycle,
             )
             .await
     })
@@ -752,6 +853,7 @@ async fn harness_uncertain(fault: PeerFault) {
         mode: ReportMode::Flush,
         cancel: sender,
     };
+    let mut lifecycle = ready_lifecycle();
     let latch_count = Cell::new(0);
     let cutoff = Cell::new(None);
     let latch = |value| {
@@ -767,7 +869,13 @@ async fn harness_uncertain(fault: PeerFault) {
             overdue: &|_| {},
         };
         let outcome = futures_util::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(
-            owned.interrupt_sockets_f4(&mut client, CommandLimits::LIVE, watch, &mut reporter),
+            owned.interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                watch,
+                &mut reporter,
+                &mut lifecycle,
+            ),
         ))
         .await;
         if matches!(fault, PeerFault::PanicAfterDispatch) {
@@ -796,7 +904,13 @@ async fn harness_uncertain(fault: PeerFault) {
             overdue: &|_| {},
         };
         let retry = owned
-            .interrupt_sockets_f4(&mut client, CommandLimits::LIVE, retry_watch, &mut reporter)
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                retry_watch,
+                &mut reporter,
+                &mut lifecycle,
+            )
             .await;
         assert_eq!(
             retry.err().map(|failure| failure.cause),
@@ -871,21 +985,38 @@ async fn harness_failed_started_reset_latches_unresolved_without_replay() {
 
 struct HeldJoin {
     events: Rc<RefCell<Vec<&'static str>>>,
+    names: Rc<RefCell<Vec<String>>>,
+    cutoff: ReaderCutoff,
     release: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 impl UnresolvedLifecycle for HeldJoin {
-    fn stop_and_cutoff(&mut self) {
+    fn stop_and_cutoff(&mut self, session: &str, subscription: &str) -> ReaderCutoff {
+        self.names
+            .borrow_mut()
+            .push(format!("{session}/{subscription}"));
         self.events.borrow_mut().push("stop-cutoff");
+        self.cutoff
     }
-    fn escalate(&mut self) {
+    fn escalate(&mut self, cutoff: ReaderCutoff) {
+        assert_eq!(cutoff, self.cutoff);
         self.events.borrow_mut().push("escalate");
     }
-    async fn join(&mut self) {
+    async fn join(&mut self, session: &str) {
+        self.names.borrow_mut().push(session.to_owned());
         self.events.borrow_mut().push("join-start");
         if let Some(release) = self.release.take() {
             let _ = release.await;
         }
         self.events.borrow_mut().push("join-end");
+    }
+}
+
+fn ready_lifecycle() -> HeldJoin {
+    HeldJoin {
+        events: Rc::new(RefCell::new(Vec::new())),
+        names: Rc::new(RefCell::new(Vec::new())),
+        cutoff: ReaderCutoff::Unproved,
+        release: None,
     }
 }
 
@@ -895,9 +1026,11 @@ async fn unresolved_cutoff_precedes_retained_join_and_escalation() {
     let (release, held) = tokio::sync::oneshot::channel();
     let mut lifecycle = HeldJoin {
         events: events.clone(),
+        names: Rc::new(RefCell::new(Vec::new())),
+        cutoff: ReaderCutoff::Unproved,
         release: Some(held),
     };
-    let settling = settle_unresolved(&mut lifecycle);
+    let settling = settle_unresolved(&mut lifecycle, "reader", "watch");
     let control = async {
         tokio::time::sleep(Duration::from_secs(6)).await;
         assert_eq!(*events.borrow(), ["stop-cutoff", "join-start", "escalate"]);
@@ -978,6 +1111,7 @@ async fn harness_accepts_authenticated_nonstart_as_certain_refusal() {
         cancel: sender,
     };
     let latches = Cell::new(0);
+    let mut lifecycle = ready_lifecycle();
     let result = run_with(&api, limits(), receiver, async |owned| {
         let watch = ReaderWatch {
             sessions: &sessions,
@@ -987,7 +1121,13 @@ async fn harness_accepts_authenticated_nonstart_as_certain_refusal() {
             overdue: &|_| {},
         };
         owned
-            .interrupt_sockets_f4(&mut client, CommandLimits::LIVE, watch, &mut reporter)
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                watch,
+                &mut reporter,
+                &mut lifecycle,
+            )
             .await
     })
     .await;
@@ -1006,7 +1146,11 @@ async fn harness_accepts_authenticated_nonstart_as_certain_refusal() {
             .iter()
             .filter(|call| call.0 == SocketOperation::Reset)
             .count(),
-        0
+        1
+    );
+    assert!(
+        !state.borrow().world.reset_started,
+        "the gate must prove the runner did not start"
     );
 }
 
@@ -1020,8 +1164,8 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
     assert_eq!(world.now_ms(), 0);
     assert_eq!(world.deadlines_ms(), [1_000_000; 5]);
     assert!(world.authorized(Authority::Active));
-    let output = world.run(SocketOperation::Inspect, &vector);
-    assert!(output.success && output.capture_complete && output.reaped);
+    let output = world.run(SocketOperation::Inspect, &vector, CommandLimits::LIVE);
+    assert!(output.started && output.success && output.capture_complete && output.reaped);
     assert!(!output.stdout.is_empty());
     assert!(output.stderr.is_empty());
     assert!(world.record_count("1"));
@@ -1041,10 +1185,14 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
         client.transport.exchange(&[0]).await,
         Err(TransportError::Refused)
     );
-    assert_eq!(
-        client.transport.finish().await,
+    assert!(matches!(
+        client.transport.send_commit(&[0]).await,
         Err(TransportError::Refused)
-    );
+    ));
+    assert!(matches!(
+        client.transport.finish().await,
+        Err(TransportError::Unresolved)
+    ));
     let mut reporter = SyntheticReporter {
         state: state.clone(),
         mode: ReportMode::Flush,
@@ -1058,11 +1206,13 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
     assert!(release.send(()).is_ok());
     let mut lifecycle = HeldJoin {
         events: events.clone(),
+        names: Rc::new(RefCell::new(Vec::new())),
+        cutoff: ReaderCutoff::Unproved,
         release: Some(held),
     };
-    lifecycle.stop_and_cutoff();
-    lifecycle.escalate();
-    lifecycle.join().await;
+    let cutoff = lifecycle.stop_and_cutoff("reader", "watch");
+    lifecycle.escalate(cutoff);
+    lifecycle.join("reader").await;
     assert_eq!(
         *events.borrow(),
         ["stop-cutoff", "escalate", "join-start", "join-end"]
@@ -1151,4 +1301,518 @@ fn helper_rejects_unrelated_or_oversized_harness_report_lines() {
         assert!(sent.is_err() || gate.eof(&mut world).is_err());
         assert_eq!(world.calls.len(), 1);
     }
+}
+
+#[test]
+fn gate_distinguishes_nonstart_from_failed_started_or_unreaped_reset() {
+    authorized_exchange();
+    for case in 0..3 {
+        let mut gate = Gate::new();
+        let mut world = World::default();
+        let commit = inspect(&mut gate, &mut world, 1);
+        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+        match case {
+            0 => world.reset_started = false,
+            1 => world.success = false,
+            _ => world.reaped = false,
+        }
+        let terminal = gate.eof(&mut world);
+        if case == 0 {
+            assert_eq!(terminal, Ok(vec![1, 4, 0]));
+        } else {
+            assert!(
+                terminal.is_err(),
+                "started ambiguous reset cannot be reported as non-start"
+            );
+        }
+        assert_eq!(world.calls.len(), 2);
+    }
+}
+
+#[test]
+fn gate_rechecks_authority_and_deadline_after_successful_intent_flush() {
+    authorized_exchange();
+    for expire in [false, true] {
+        let mut gate = Gate::new();
+        let mut world = World::default();
+        let commit = inspect(&mut gate, &mut world, 1);
+        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+        if expire {
+            world.deadlines[0] = 100;
+            world.advance_during_journal = 100;
+        } else {
+            world.deny_during_journal = true;
+        }
+        let terminal = gate.eof(&mut world);
+        assert!(terminal.is_err() || terminal == Ok(vec![1, 4, 0]));
+        assert!(world.events.contains(&"journal".into()));
+        assert_eq!(world.calls.len(), 1);
+        assert!(gate.frame(&commit, &mut world).is_err());
+        assert!(gate.eof(&mut world).is_err());
+        assert_eq!(world.calls.len(), 1);
+    }
+}
+
+#[test]
+fn gate_disconnect_before_complete_commit_never_dispatches_or_rearms() {
+    authorized_exchange();
+    let mut gate = Gate::new();
+    let mut world = World::default();
+    let commit = inspect(&mut gate, &mut world, 1);
+    let partial = gate.frame(&commit[..commit.len() - 1], &mut world);
+    assert!(partial.is_err() || gate.eof(&mut world).is_err());
+    assert_eq!(world.calls.len(), 1);
+    assert!(gate.frame(&commit, &mut world).is_err());
+    assert_eq!(world.calls.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn harness_truncated_success_is_unresolved() {
+    harness_uncertain(PeerFault::TruncatedSuccess).await;
+}
+#[tokio::test(start_paused = true)]
+async fn harness_truncated_nonstart_is_unresolved() {
+    harness_uncertain(PeerFault::TruncatedNonStart).await;
+}
+#[tokio::test(start_paused = true)]
+async fn harness_extra_success_bytes_are_unresolved() {
+    harness_uncertain(PeerFault::ExtraSuccess).await;
+}
+#[tokio::test(start_paused = true)]
+async fn harness_extra_nonstart_bytes_are_unresolved() {
+    harness_uncertain(PeerFault::ExtraNonStart).await;
+}
+#[tokio::test(start_paused = true)]
+async fn harness_missing_response_eof_is_unresolved() {
+    harness_uncertain(PeerFault::NoResponseEof).await;
+}
+
+#[test]
+fn client_requires_one_complete_equal_length_terminal_and_response_eof() {
+    use super::super::f4::{TerminalOutcome, terminal_outcome};
+    for (bytes, outcome) in [
+        (vec![1, 4, 1], TerminalOutcome::Settled),
+        (vec![1, 4, 0], TerminalOutcome::ProvedNonStart),
+    ] {
+        assert_eq!(terminal_outcome(Terminal { bytes, eof: true }), Ok(outcome));
+    }
+    for terminal in [
+        Terminal {
+            bytes: vec![1, 4],
+            eof: true,
+        },
+        Terminal {
+            bytes: vec![1, 4, 1, 0],
+            eof: true,
+        },
+        Terminal {
+            bytes: vec![1, 4, 0, 0],
+            eof: true,
+        },
+        Terminal {
+            bytes: vec![1, 4, 1],
+            eof: false,
+        },
+        Terminal {
+            bytes: vec![1, 4, 0],
+            eof: false,
+        },
+        Terminal {
+            bytes: vec![1, 4, 2],
+            eof: true,
+        },
+    ] {
+        assert_eq!(terminal_outcome(terminal), Err(TransportError::Unresolved));
+    }
+}
+
+#[test]
+fn receipt_deadline_starts_at_inspection_completion_and_includes_both_reports() {
+    authorized_exchange();
+    for (report_delay, succeeds) in [(2_999, true), (3_000, false)] {
+        let mut gate = Gate::new();
+        let mut world = World {
+            advance_inspection: 4_000,
+            advance_count_report: 2_000,
+            advance_harness_report: report_delay,
+            ..World::default()
+        };
+        let commit = inspect(&mut gate, &mut world, 1);
+        assert_eq!(world.now, 6_000);
+        let sent = gate.frame(&commit, &mut world);
+        let result = if sent.is_ok() {
+            gate.eof(&mut world)
+        } else {
+            Err(super::super::f4_gate::Unresolved)
+        };
+        if succeeds {
+            assert_eq!(result, Ok(vec![1, 4, 1]));
+            assert_eq!(world.calls.len(), 2);
+        } else {
+            assert!(result.is_err() || result == Ok(vec![1, 4, 0]));
+            assert_eq!(world.calls.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn settlement_deadline_starts_at_receipt_consumption() {
+    authorized_exchange();
+    for (reset_delay, succeeds) in [(4_999, true), (5_000, false)] {
+        let mut gate = Gate::new();
+        let mut world = World {
+            advance_inspection: 2_000,
+            advance_reset: reset_delay,
+            ..World::default()
+        };
+        let commit = inspect(&mut gate, &mut world, 1);
+        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+        let result = gate.eof(&mut world);
+        if succeeds {
+            assert_eq!(result, Ok(vec![1, 4, 1]));
+        } else {
+            assert!(result.is_err());
+        }
+        assert_eq!(world.calls.len(), 2);
+    }
+}
+
+#[test]
+fn operation_and_earliest_stop_expire_during_inspection_or_reset() {
+    authorized_exchange();
+    for stop in [100, 10_000] {
+        let mut gate = Gate::new();
+        let mut world = World {
+            advance_inspection: stop,
+            ..World::default()
+        };
+        if stop == 100 {
+            world.deadlines[2] = stop;
+        }
+        assert!(gate.frame(&[1, 1], &mut world).is_err());
+        assert_eq!(world.calls.len(), 1);
+        let mut gate = Gate::new();
+        let mut world = World {
+            advance_reset: stop,
+            ..World::default()
+        };
+        if stop == 100 {
+            world.deadlines[2] = stop;
+        }
+        let commit = inspect(&mut gate, &mut world, 1);
+        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+        assert!(gate.eof(&mut world).is_err());
+        assert_eq!(world.calls.len(), 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn owned_uncertainty_holds_the_named_reader_join_past_escalation() {
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (sender, receiver) = watch::channel(false);
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World {
+            harness_report: None,
+            ..World::default()
+        },
+        frames: Vec::new(),
+        fault: Some(PeerFault::LostAfterDispatch),
+        cancel: None,
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let mut reporter = SyntheticReporter {
+        state: state.clone(),
+        mode: ReportMode::Flush,
+        cancel: sender,
+    };
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let names = Rc::new(RefCell::new(Vec::new()));
+    let (release, held) = tokio::sync::oneshot::channel();
+    let mut lifecycle = HeldJoin {
+        events: events.clone(),
+        names: names.clone(),
+        cutoff: ReaderCutoff::Closed,
+        release: Some(held),
+    };
+    let latch_count = Cell::new(0);
+    let cutoff = Cell::new(None);
+    let overdue = Cell::new(0);
+    let requests_at_latch = Cell::new(None);
+    let latched = |value| {
+        latch_count.set(latch_count.get() + 1);
+        cutoff.set(Some(value));
+        requests_at_latch.set(Some(api.requests().len()));
+    };
+    let report_overdue = |failure: &super::super::ownership::Failure| {
+        assert_eq!(failure.cause, Cause::Unresolved);
+        overdue.set(overdue.get() + 1);
+    };
+    let run = run_with(&api, limits(), receiver, async |owned| {
+        let watch = ReaderWatch {
+            sessions: &sessions,
+            session_id: "reader-a",
+            subscription_id: "watch-a",
+            latched: &latched,
+            overdue: &report_overdue,
+        };
+        let result = owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                watch,
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await;
+        assert_eq!(
+            result.as_ref().err().map(|failure| failure.cause),
+            Some(Cause::Unresolved)
+        );
+        assert_eq!(
+            *events.borrow(),
+            ["stop-cutoff", "join-start", "escalate", "join-end"]
+        );
+        assert_eq!(*names.borrow(), ["reader-a/watch-a", "reader-a"]);
+        let before = api.requests().len();
+        assert!(owned.create_watch_pod(WatchPod::Resumed).await.is_err());
+        assert_eq!(api.requests().len(), before);
+        result
+    });
+    let control = async {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_eq!(latch_count.get(), 1);
+        assert_eq!(cutoff.get(), Some(ReaderCutoff::Closed));
+        assert_eq!(overdue.get(), 1);
+        assert_eq!(*events.borrow(), ["stop-cutoff", "join-start", "escalate"]);
+        assert_eq!(
+            api.requests().len(),
+            requests_at_latch.get().expect("cutoff must precede join")
+        );
+        assert!(
+            release.send(()).is_ok(),
+            "the original join must remain owned"
+        );
+    };
+    let (result, ()) = tokio::join!(run, control);
+    let failure = result.expect_err("uncertainty must survive late join success");
+    assert_eq!(
+        failure.cleanup.map(|failure| failure.cause),
+        Some(Cause::Unresolved)
+    );
+    assert_eq!(latch_count.get(), 1);
+    assert_eq!(cutoff.get(), Some(ReaderCutoff::Closed));
+}
+
+#[derive(Clone, Copy)]
+enum BlockAt {
+    Write,
+    Flush,
+}
+
+struct BlockedWriter {
+    block_at: BlockAt,
+    entered: std::sync::Arc<tokio::sync::Notify>,
+    finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    release: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl BlockedWriter {
+    fn block(&self) -> std::io::Result<()> {
+        self.entered.notify_one();
+        let (lock, wake) = &*self.release;
+        let guard = lock
+            .lock()
+            .map_err(|_| std::io::Error::other("synthetic lock poisoned"))?;
+        let (guard, _) = wake
+            .wait_timeout_while(guard, Duration::from_secs(8), |released| !*released)
+            .map_err(|_| std::io::Error::other("synthetic lock poisoned"))?;
+        self.finished
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if *guard {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("synthetic writer safety timeout"))
+        }
+    }
+}
+
+impl std::io::Write for BlockedWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if matches!(self.block_at, BlockAt::Write) {
+            self.block()?;
+        }
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        if matches!(self.block_at, BlockAt::Flush) {
+            self.block()?;
+        }
+        Ok(())
+    }
+}
+
+struct ReleaseWriter(std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+impl Drop for ReleaseWriter {
+    fn drop(&mut self) {
+        let (lock, wake) = &*self.0;
+        if let Ok(mut released) = lock.lock() {
+            *released = true;
+            wake.notify_all();
+        }
+    }
+}
+
+async fn owned_blocked_existing_reporter(block_at: BlockAt) {
+    use super::super::f4::ExistingReporter;
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (_sender, receiver) = watch::channel(false);
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World {
+            harness_report: None,
+            ..World::default()
+        },
+        frames: Vec::new(),
+        fault: None,
+        cancel: None,
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let entered = std::sync::Arc::new(tokio::sync::Notify::new());
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let started_wall = std::time::Instant::now();
+    let release = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+    let _release_on_exit = ReleaseWriter(release.clone());
+    let mut reporter = ExistingReporter {
+        output: BlockedWriter {
+            block_at,
+            entered: entered.clone(),
+            finished: finished.clone(),
+            release,
+        },
+    };
+    let mut lifecycle = ready_lifecycle();
+    let run = run_with(&api, limits(), receiver, async |owned| {
+        owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                reader(&sessions),
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await
+    });
+    tokio::pin!(run);
+    tokio::select! {
+        _ = entered.notified() => {},
+        result = &mut run => panic!("reporter never entered the blocking writer: {result:?}"),
+    }
+    tokio::time::advance(Duration::from_millis(5_001)).await;
+    let result = tokio::time::timeout(Duration::from_millis(1), &mut run)
+        .await
+        .expect("owned F4 must return while the actual writer remains blocked");
+    assert!(result.is_err());
+    assert!(
+        !finished.load(std::sync::atomic::Ordering::SeqCst),
+        "the writer must still be blocked when the owned operation returns"
+    );
+    assert!(
+        started_wall.elapsed() < Duration::from_secs(6),
+        "a synchronous writer must not stall the runtime"
+    );
+    let state = state.borrow();
+    assert_eq!(
+        state
+            .world
+            .calls
+            .iter()
+            .filter(|call| call.0 == SocketOperation::Inspect)
+            .count(),
+        1
+    );
+    assert_eq!(
+        state
+            .frames
+            .iter()
+            .filter(|frame| frame.get(1) == Some(&3))
+            .count(),
+        0
+    );
+    assert_eq!(
+        state
+            .world
+            .calls
+            .iter()
+            .filter(|call| call.0 == SocketOperation::Reset)
+            .count(),
+        0
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn owned_existing_reporter_blocked_write_cannot_outlive_receipt() {
+    owned_blocked_existing_reporter(BlockAt::Write).await;
+}
+#[tokio::test(start_paused = true)]
+async fn owned_existing_reporter_blocked_flush_cannot_outlive_receipt() {
+    owned_blocked_existing_reporter(BlockAt::Flush).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn owned_client_rejects_an_early_terminal_without_writing_commit() {
+    harness_exchange(1, ReportMode::Flush).await;
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (sender, receiver) = watch::channel(false);
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World {
+            harness_report: None,
+            ..World::default()
+        },
+        frames: Vec::new(),
+        fault: Some(PeerFault::EarlyTerminal),
+        cancel: None,
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let mut reporter = SyntheticReporter {
+        state: state.clone(),
+        mode: ReportMode::Flush,
+        cancel: sender,
+    };
+    let mut lifecycle = ready_lifecycle();
+    let result = run_with(&api, limits(), receiver, async |owned| {
+        owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                reader(&sessions),
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(state.borrow().frames.len(), 1);
+    assert!(!state.borrow().world.events.contains(&"write-commit".into()));
+    assert!(state.borrow().world.calls.is_empty());
+}
+
+#[test]
+fn helper_accepts_the_exact_aggregate_capture_limit() {
+    authorized_exchange();
+    let mut gate = Gate::new();
+    let mut world = World::default();
+    world.output = vec![b'\n'; 32_767];
+    world.output.push(b'x');
+    world.stderr = vec![b'x'; 32_768];
+    let commit = inspect(&mut gate, &mut world, 1);
+    assert_eq!(world.output.len() + world.stderr.len(), 64 * 1024);
+    assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+    assert_eq!(gate.eof(&mut world), Ok(vec![1, 4, 1]));
+    assert_eq!(world.calls.len(), 2);
 }
