@@ -4703,3 +4703,93 @@ fn the_live_adapter_waits_through_the_watched_path() {
         "the wait is not watched"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Probe spacing across repeated runs
+// ---------------------------------------------------------------------------
+
+/// Requires three runs of one case, probes on both sides of each new run and at
+/// least one second between any two probe starts.
+#[track_caller]
+fn assert_spaced_over_runs(world: &World, reports: &[RunReport], third: Verdict) {
+    let verdicts = reports
+        .iter()
+        .map(|report| (report.run, report.verdict, report.cleanup.state))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        verdicts,
+        [
+            (1, Verdict::Unclear, CleanupState::Resolved),
+            (2, Verdict::Unclear, CleanupState::Resolved),
+            (3, third, CleanupState::Resolved),
+        ]
+    );
+    assert_eq!(world.count(Call::Reboot), 3);
+    let streams = world.times(Call::Stream);
+    let probes = world.times(Call::Probe);
+    for &run in &streams[1..] {
+        assert!(
+            probes.iter().any(|&at| at < run) && probes.iter().any(|&at| at >= run),
+            "probes on both sides of the new run"
+        );
+    }
+    for pair in probes.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= secs(1),
+            "probes {:?} apart; new runs at {:?} after the first probe, the later probe at {:?}",
+            pair[1] - pair[0],
+            streams[1..]
+                .iter()
+                .map(|&run| run - probes[0])
+                .collect::<Vec<_>>(),
+            pair[1] - probes[0]
+        );
+    }
+}
+
+/// Two `unclear` runs and then each kind of third run, with a child that exits
+/// this many seconds after its reboot.
+async fn repeats_stay_spaced(exit: u64) {
+    for (last, verdict) in [
+        (unclear_reboot(), Verdict::Failed),
+        (exhausting_reboot(), Verdict::Pass),
+    ] {
+        let runs = [unclear_reboot(), unclear_reboot(), last]
+            .map(|script| Script {
+                child_exit: Some(secs(exit)),
+                ..script
+            })
+            .to_vec();
+        let world = World::new(runs);
+        let (reports, _) = run(&world, Case::Reboot).await;
+        assert_spaced_over_runs(&world, &reports, verdict);
+    }
+}
+
+/// The child exits after the work ends.
+#[tokio::test(start_paused = true)]
+async fn probe_starts_stay_one_second_apart_across_repeated_runs() {
+    repeats_stay_spaced(60).await;
+}
+
+/// The child exits long before the work ends.
+#[tokio::test(start_paused = true)]
+async fn an_early_exit_keeps_probe_starts_apart_across_repeated_runs() {
+    repeats_stay_spaced(10).await;
+}
+
+/// Passing control: a cleanup that takes a second or more after its last probe
+/// already separates the runs.
+#[tokio::test(start_paused = true)]
+async fn a_slow_cleanup_already_separates_repeated_runs() {
+    for confirmed in [secs(1), ms(1_500)] {
+        // The first shutdown requested after the cutoff is the cleanup probe's.
+        let teardown = Teardown {
+            receipt: Some((secs(58), Receipt::After(confirmed))),
+            ..Teardown::default()
+        };
+        let world = World::new(vec![torn(teardown, unclear_reboot())]);
+        let (reports, _) = run(&world, Case::Reboot).await;
+        assert_spaced_over_runs(&world, &reports, Verdict::Failed);
+    }
+}
