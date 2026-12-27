@@ -3,7 +3,9 @@
 //! The live harness must not execute either command. The private adapter will
 //! use this gate; deployment and its provenance remain separately reviewed.
 
-use std::{mem, time::Duration};
+use std::{mem, panic::AssertUnwindSafe, time::Duration};
+
+use futures_util::FutureExt;
 
 use super::{
     command::CommandLimits,
@@ -288,25 +290,25 @@ impl Gate {
     }
 }
 
-async fn inspect<E: GateEnvironment>(env: &mut E) -> Result<(Frame, Receipt), Refused> {
+async fn inspect<E: GateEnvironment>(env: &mut E) -> Result<(Frame, Receipt), FrameError> {
     let deadline = stop(env, env.now_ms().saturating_add(10_000));
     if !allowed(env, deadline) {
-        return Err(Refused);
+        return Err(FrameError::Refused);
     }
     let observation = observe(env, SocketOperation::Inspect, deadline)
         .await
-        .map_err(|_| Refused)?;
+        .map_err(|_| FrameError::Unresolved)?;
     if !observation.started
         || !observation.success
         || std::str::from_utf8(&observation.stderr).is_err()
     {
-        return Err(Refused);
+        return Err(FrameError::Refused);
     }
     let receipt_deadline = stop(env, env.now_ms().saturating_add(RECEIPT_MS));
     let count = u64::try_from(count_rows(&observation.stdout).map_err(|_| Refused)?)
         .map_err(|_| Refused)?;
     if !env.record_count(&count.to_string()) || env.now_ms() >= stop(env, receipt_deadline) {
-        return Err(Refused);
+        return Err(FrameError::Refused);
     }
     let mut frame = [0; super::f4::FRAME_SIZE];
     frame[..2].copy_from_slice(&COUNTED);
@@ -359,8 +361,13 @@ async fn observe<E: GateEnvironment>(
     }
     let vector = command_vector(operation).ok_or(Unresolved)?;
     let timer = tokio::time::Instant::now() + remaining;
-    let result = tokio::time::timeout_at(timer, env.run(operation, &vector, limits)).await;
-    if let Ok(observation) = result {
+    let result = AssertUnwindSafe(tokio::time::timeout_at(
+        timer,
+        env.run(operation, &vector, limits),
+    ))
+    .catch_unwind()
+    .await;
+    if let Ok(Ok(observation)) = result {
         let bounded = observation
             .stdout
             .len()

@@ -361,14 +361,15 @@ async fn interrupt_fixture_watch(
     subscription_id: &str,
 ) -> Result<(), Failure> {
     let remaining = owned.remaining_names();
-    use f4::{Client, ExistingReporter, LiveReport, LiveTransport};
+    use f4::{Client, ExistingReporter, LiveEvidence, LiveReport, LiveTransport};
     let output = LiveReport::open().map_err(|_| socket_failure())?;
     let mut reporter = ExistingReporter { output: &output };
     let mut client = Client::new(LiveTransport::default());
+    let mut evidence = LiveEvidence::default();
     let mut lifecycle = LiveCutoff {
         sessions,
         output: Some(&output),
-        evidence: None,
+        evidence: Some(&mut evidence),
     };
     owned.interrupt_sockets_f4(&mut client, CommandLimits::LIVE, ReaderWatch {
         sessions,
@@ -420,8 +421,21 @@ impl<'a> f4::UnresolvedLifecycle for LiveCutoff<'a> {
 
     fn escalate(&mut self, _cutoff: command::ReaderCutoff) {}
 
+    fn reserve_evidence(&mut self, records: usize, max_bytes: usize) -> Result<(), ()> {
+        self.evidence
+            .as_mut()
+            .ok_or(())?
+            .reserve(records, max_bytes)
+    }
+
+    fn emit_evidence(&mut self, record: f4::EvidenceRecord) -> Result<(), ()> {
+        self.evidence.as_mut().ok_or(())?.emit(record)
+    }
+
     fn evidence_lost(&mut self) {
-        let _ = &self.evidence;
+        if let Some(evidence) = &mut self.evidence {
+            evidence.evidence_lost();
+        }
     }
 
     fn begin_join(&mut self, session: &str) -> Self::Join {

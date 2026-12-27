@@ -221,7 +221,6 @@ impl<L: UnresolvedLifecycle, T: Transport> UnresolvedLifecycle for F4Cutoff<'_, 
     fn stop_and_cutoff(&mut self, session: &str, subscription: &str) -> ReaderCutoff {
         let cutoff = self.lifecycle.stop_and_cutoff(session, subscription);
         self.panic = catch_unwind(AssertUnwindSafe(|| (self.reader.latched)(cutoff))).err();
-        self.transport.close();
         cutoff
     }
 
@@ -230,7 +229,18 @@ impl<L: UnresolvedLifecycle, T: Transport> UnresolvedLifecycle for F4Cutoff<'_, 
         (self.reader.overdue)(&Failure::new(Step::SocketCommand, Cause::Unresolved));
     }
 
+    fn emit_evidence(&mut self, record: f4::EvidenceRecord) -> Result<(), ()> {
+        self.lifecycle.emit_evidence(record)
+    }
+
+    fn evidence_lost(&mut self) {
+        self.lifecycle.evidence_lost();
+    }
+
     fn begin_join(&mut self, session: &str) -> Self::Join {
+        // Closure may itself supply request EOF. Publish cutoff first so the
+        // private supervisor can observe it before any dispatch on that EOF.
+        self.transport.close();
         self.lifecycle.begin_join(session)
     }
 }
@@ -309,17 +319,31 @@ impl OwnedFixture {
         let step = Step::SocketCommand;
         self.checkpoint(step)?;
         let failed = || Failure::new(step, Cause::Failed);
-        let inspected = self
-            .wait_step_until(step, Instant::now() + limits.run, client.inspect())
-            .await;
+        lifecycle.reserve_evidence(2, 96).map_err(|()| failed())?;
+        self.checkpoint(step)?;
+        let inspection_start = Instant::now();
+        // The helper measures from confirmed inspection completion. Without a
+        // timestamp in COUNTED, the harness uses the earlier send-side bound.
+        let receipt_deadline = self.deadline.min(inspection_start + f4::RECEIPT_LIMIT);
+        let inspected = AssertUnwindSafe(self.wait_step_until(
+            step,
+            inspection_start + limits.run,
+            client.inspect(),
+        ))
+        .catch_unwind()
+        .await;
         let (count, commit) = match inspected {
-            Ok(Ok(value)) => value,
-            other => {
+            Ok(Ok(Ok(value))) => value,
+            Ok(Ok(Err(TransportError::Refused))) => {
                 client.transport.close();
-                return Err(other.err().unwrap_or_else(failed));
+                return Err(failed());
+            }
+            _ => {
+                return Err(self
+                    .settle_f4_failure(client, &reader, lifecycle, None)
+                    .await);
             }
         };
-        let receipt_deadline = Instant::now() + f4::RECEIPT_LIMIT;
         let counted = count.to_string();
         let reporting = AssertUnwindSafe(self.wait_step_until(
             step,
@@ -362,7 +386,7 @@ impl OwnedFixture {
             let terminal = self
                 .wait_step_until(
                     step,
-                    Instant::now() + f4::RECEIPT_LIMIT.min(limits.run),
+                    (Instant::now() + f4::RECEIPT_LIMIT.min(limits.run)).min(guard.deadline),
                     client.transport.finish(&guard),
                 )
                 .await
@@ -382,19 +406,31 @@ impl OwnedFixture {
             }
             _ => {}
         }
-        let unresolved = Failure::new(step, Cause::Unresolved);
+        Err(self
+            .settle_f4_failure(client, &reader, lifecycle, exchange.err())
+            .await)
+    }
+
+    async fn settle_f4_failure<T: Transport, L: UnresolvedLifecycle>(
+        &mut self,
+        client: &mut F4Client<T>,
+        reader: &ReaderWatch<'_>,
+        lifecycle: &mut L,
+        panic: Option<Box<dyn std::any::Any + Send>>,
+    ) -> Failure {
+        let unresolved = Failure::new(Step::SocketCommand, Cause::Unresolved);
         self.stopped = Some(unresolved);
         let mut cutoff = F4Cutoff {
-            reader: &reader,
+            reader,
             lifecycle,
             transport: &mut client.transport,
             panic: None,
         };
         let _ = f4::settle_unresolved(&mut cutoff, reader.session_id, reader.subscription_id).await;
-        if let Some(payload) = exchange.err().or(cutoff.panic) {
+        if let Some(payload) = panic.or(cutoff.panic) {
             resume_unwind(payload);
         }
-        Err(unresolved)
+        unresolved
     }
 
     async fn socket_command(

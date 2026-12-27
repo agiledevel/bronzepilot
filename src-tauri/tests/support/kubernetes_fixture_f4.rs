@@ -101,14 +101,14 @@ impl<T: Transport> Client<T> {
             .exchange(&INSPECT)
             .await?
             .try_into()
-            .map_err(|_| TransportError::Refused)?;
+            .map_err(|_| TransportError::Unresolved)?;
         if !frame.starts_with(&COUNTED) {
-            return Err(TransportError::Refused);
+            return Err(TransportError::Unresolved);
         }
         let count = u64::from_be_bytes(
             frame[2..10]
                 .try_into()
-                .map_err(|_| TransportError::Refused)?,
+                .map_err(|_| TransportError::Unresolved)?,
         );
         frame[1] = COMMIT;
         Ok((count, frame))
@@ -118,6 +118,13 @@ impl<T: Transport> Client<T> {
 /// Injectable one-way supervisor escalation for the live cutoff adapter.
 #[cfg(target_os = "linux")]
 pub(super) trait SupervisorEvidence {
+    fn reserve(&mut self, _records: usize, _max_bytes: usize) -> Result<(), ()> {
+        Err(())
+    }
+    fn emit(&mut self, _record: EvidenceRecord) -> Result<(), ()> {
+        Err(())
+    }
+
     /// Notify the supervisor that evidence was lost.
     fn evidence_lost(&mut self);
 }
@@ -137,12 +144,13 @@ pub(super) trait UnresolvedLifecycle {
     type Join: std::future::Future<Output = ()>;
 
     /// Reserve bounded one-way evidence before the authority is armed.
+    /// The defaults are for in-memory lifecycles with their own event log.
     fn reserve_evidence(&mut self, _records: usize, _max_bytes: usize) -> Result<(), ()> {
-        Err(())
+        Ok(())
     }
     /// Emit one fixed record to the independently drained supervisor sink.
     fn emit_evidence(&mut self, _record: EvidenceRecord) -> Result<(), ()> {
-        Err(())
+        Ok(())
     }
     /// Escalate supervisor attention if evidence cannot be delivered.
     fn evidence_lost(&mut self) {}
@@ -167,10 +175,26 @@ pub(super) async fn settle_unresolved<L: UnresolvedLifecycle>(
     subscription: &str,
 ) -> Result<(), TransportError> {
     let cutoff = lifecycle.stop_and_cutoff(session, subscription);
+    let cutoff_lost = lifecycle
+        .emit_evidence(EvidenceRecord::Cutoff(cutoff))
+        .is_err();
+    if cutoff_lost {
+        lifecycle.evidence_lost();
+    }
     let join = lifecycle.begin_join(session);
     let mut escalation_panic = None;
     retain_join(RECEIPT_LIMIT, join, || {
-        escalation_panic = catch_unwind(AssertUnwindSafe(|| lifecycle.escalate(cutoff))).err();
+        escalation_panic = catch_unwind(AssertUnwindSafe(|| {
+            if lifecycle
+                .emit_evidence(EvidenceRecord::JoinOverdue)
+                .is_err()
+                && !cutoff_lost
+            {
+                lifecycle.evidence_lost();
+            }
+            lifecycle.escalate(cutoff);
+        }))
+        .err();
     })
     .await;
     if let Some(payload) = escalation_panic {
@@ -246,19 +270,25 @@ pub(super) fn terminal_outcome(terminal: Terminal) -> Result<TerminalOutcome, Tr
 mod linux {
     use std::{
         fs::{self, File, Metadata, OpenOptions},
-        io::{self, Read},
+        io::{self, Read, Write},
         os::{
             fd::AsRawFd,
             unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
         },
         path::{Path, PathBuf},
+        pin::Pin,
+        task::{Context, Poll, Waker},
     };
     use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
         net::{UnixStream, unix::pipe::Sender},
     };
 
-    use super::{DispatchGuard, FRAME_SIZE, ReportIo, Terminal, Transport, TransportError};
+    use super::{
+        COUNTED, DeadlineIo, DispatchGuard, EvidenceRecord, FRAME_SIZE, INSPECT, InspectionIo,
+        NON_START, ReportIo, SupervisorEvidence, Terminal, Transport, TransportError,
+        evidence_bytes, guarded_shutdown, guarded_write,
+    };
 
     const ROOT: &str = "/var/tmp/tpc4";
     const GUARD: &str = "/var/tmp/tpc4/guard";
@@ -266,6 +296,7 @@ mod linux {
     const SOCKET: &str = "/var/tmp/tpc4/guard/f4/authority.sock";
     const SUPERVISOR: &str = "/var/tmp/tpc4/guard/f4/supervisor";
     const NAMESPACES: [&str; 3] = ["pid", "mnt", "net"];
+    const EVIDENCE: &str = "/var/tmp/tpc4/guard/f4/evidence";
     const PEER_RECORD: &str = "/var/tmp/tpc4/guard/f4/authority.peer";
     // Linux x86_64/aarch64 ABI. The fixture deployment is Linux x86_64.
     const NONBLOCK: i32 = 0o4000;
@@ -421,19 +452,114 @@ mod linux {
     pub(crate) struct LiveTransport(Option<(UnixStream, Peer)>);
 
     impl LiveTransport {
-        /// Injectable boundary for inspection outcome classification.
-        pub(crate) async fn exchange_with<I: super::InspectionIo>(
+        /// Validates the peer before sending and preserves uncertainty after the first attempted write.
+        pub(crate) async fn exchange_with<I: InspectionIo>(
             &mut self,
-            _io: &mut I,
-            _frame: &[u8],
+            io: &mut I,
+            frame: &[u8],
         ) -> Result<Vec<u8>, TransportError> {
-            Err(TransportError::Refused)
+            if frame != INSPECT {
+                return Err(TransportError::Refused);
+            }
+            io.validate().map_err(|()| TransportError::Refused)?;
+            let unresolved = TransportError::Unresolved;
+            io.send(frame).await.map_err(|()| unresolved)?;
+            let reply = io.receive().await.map_err(|()| unresolved)?;
+            if reply == NON_START {
+                return Err(TransportError::Refused);
+            }
+            if reply.len() != FRAME_SIZE || !reply.starts_with(&COUNTED) {
+                return Err(unresolved);
+            }
+            Ok(reply)
         }
 
-        fn ready(&mut self, error: TransportError) -> Result<&mut UnixStream, TransportError> {
-            let (stream, peer) = self.0.as_mut().ok_or(error)?;
-            peer.check(stream).map_err(|_| error)?;
-            Ok(stream)
+        fn stream(&mut self) -> Result<&mut UnixStream, TransportError> {
+            self.0
+                .as_mut()
+                .map(|(stream, _)| stream)
+                .ok_or(TransportError::Unresolved)
+        }
+    }
+
+    struct Inspection<'a> {
+        stream: &'a mut UnixStream,
+        peer: &'a Peer,
+    }
+
+    impl InspectionIo for Inspection<'_> {
+        fn validate(&mut self) -> Result<(), ()> {
+            self.peer.check(self.stream).map_err(|_| ())
+        }
+
+        async fn send(&mut self, frame: &[u8]) -> Result<(), ()> {
+            self.stream.write_all(frame).await.map_err(|_| ())
+        }
+
+        async fn receive(&mut self) -> Result<Vec<u8>, ()> {
+            let mut reply = [0; FRAME_SIZE];
+            self.stream
+                .read_exact(&mut reply[..2])
+                .await
+                .map_err(|_| ())?;
+            if reply.starts_with(&COUNTED) {
+                self.stream
+                    .read_exact(&mut reply[2..])
+                    .await
+                    .map_err(|_| ())?;
+                self.validate()?;
+                return Ok(reply.into());
+            }
+            if reply[..2] == NON_START[..2] {
+                self.stream
+                    .read_exact(&mut reply[2..3])
+                    .await
+                    .map_err(|_| ())?;
+                if reply[..3] == NON_START && self.stream.read(&mut [0]).await.map_err(|_| ())? == 0
+                {
+                    self.validate()?;
+                    return Ok(NON_START.into());
+                }
+            }
+            Err(())
+        }
+    }
+
+    impl DeadlineIo for LiveTransport {
+        fn now(&self) -> tokio::time::Instant {
+            tokio::time::Instant::now()
+        }
+
+        fn validate(&mut self) -> Result<(), ()> {
+            let (stream, peer) = self.0.as_ref().ok_or(())?;
+            peer.check(stream).map_err(|_| ())
+        }
+
+        async fn ready(&mut self) -> Result<(), ()> {
+            self.stream()
+                .map_err(|_| ())?
+                .writable()
+                .await
+                .map_err(|_| ())
+        }
+
+        fn try_write(&mut self, frame: &[u8]) -> io::Result<usize> {
+            self.stream().map_err(|_| refused())?.try_write(frame)
+        }
+
+        fn try_shutdown(&mut self) -> io::Result<()> {
+            // Pinned Tokio delegates poll_shutdown directly to shutdown(Write).
+            // A pending poll remains subject to a fresh guard on every wake.
+            let stream = self.stream().map_err(|_| refused())?;
+            let mut context = Context::from_waker(Waker::noop());
+            match Pin::new(stream).poll_shutdown(&mut context) {
+                Poll::Ready(result) => result,
+                Poll::Pending => Err(io::ErrorKind::WouldBlock.into()),
+            }
+        }
+
+        async fn close(&mut self) {
+            Transport::close(self);
         }
     }
 
@@ -441,54 +567,110 @@ mod linux {
         async fn exchange(&mut self, frame: &[u8]) -> Result<Vec<u8>, TransportError> {
             let error = TransportError::Refused;
             let peer = Peer::open(protected_runtime().map_err(|_| error)?).map_err(|_| error)?;
-            let stream = UnixStream::connect(SOCKET).await.map_err(|_| error)?;
+            let mut stream = UnixStream::connect(SOCKET).await.map_err(|_| error)?;
+            let reply = self
+                .exchange_with(
+                    &mut Inspection {
+                        stream: &mut stream,
+                        peer: &peer,
+                    },
+                    frame,
+                )
+                .await?;
             self.0 = Some((stream, peer));
-            let stream = self.ready(error)?;
-            stream.write_all(frame).await.map_err(|_| error)?;
-            let mut reply = [0; FRAME_SIZE];
-            stream.read_exact(&mut reply).await.map_err(|_| error)?;
-            self.ready(error)?;
-            Ok(reply.into())
+            Ok(reply)
         }
 
         async fn send_commit(
             &mut self,
             frame: &[u8],
-            _guard: &DispatchGuard,
+            guard: &DispatchGuard,
         ) -> Result<(), TransportError> {
-            let stream = self.ready(TransportError::Refused)?;
-            // There can be no early data after a complete COUNTED frame.
+            let stream = self.stream()?;
+            // No reply can precede commit after a complete COUNTED frame.
             match stream.try_read(&mut [0]) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                _ => return Err(TransportError::Refused),
+                _ => return Err(TransportError::Unresolved),
             }
-            stream
-                .write_all(frame)
-                .await
-                .map_err(|_| TransportError::Unresolved)
+            guarded_write(self, frame, guard).await
         }
 
-        async fn finish(&mut self, _guard: &DispatchGuard) -> Result<Terminal, TransportError> {
-            let error = TransportError::Unresolved;
-            let stream = self.ready(error)?;
-            stream.shutdown().await.map_err(|_| error)?;
-            // Read at most one excess byte and refuse it. A complete frame
-            // without response EOF still requires a bounded wait.
+        async fn finish(&mut self, guard: &DispatchGuard) -> Result<Terminal, TransportError> {
+            guarded_shutdown(self, guard).await?;
+            let stream = self.stream()?;
+            // Read at most one excess byte; complete terminal needs response EOF.
             let mut bytes = Vec::with_capacity(4);
             let received = stream
                 .take(4)
                 .read_to_end(&mut bytes)
                 .await
-                .map_err(|_| error)?;
+                .map_err(|_| TransportError::Unresolved)?;
             if received > 3 {
-                return Err(error);
+                return Err(TransportError::Unresolved);
             }
-            self.ready(error)?;
+            self.validate().map_err(|()| TransportError::Unresolved)?;
             Ok(Terminal { bytes, eof: true })
         }
 
         fn close(&mut self) {
             self.0 = None;
+        }
+    }
+
+    /// Separate one-way FIFO. The private deployment proves an empty pipe,
+    /// sole writer custody, and continuous supervisor drainage before arming.
+    #[derive(Default)]
+    pub(crate) struct LiveEvidence {
+        writer: Option<File>,
+        remaining: usize,
+    }
+
+    impl SupervisorEvidence for LiveEvidence {
+        fn reserve(&mut self, records: usize, max_bytes: usize) -> Result<(), ()> {
+            if records != 2 || max_bytes != 96 || self.writer.is_some() {
+                return Err(());
+            }
+            let _ = protected_runtime().map_err(|_| ())?;
+            let writer = OpenOptions::new()
+                .write(true)
+                .custom_flags(NOFOLLOW | NONBLOCK)
+                .open(EVIDENCE)
+                .map_err(|_| ())?;
+            let metadata = writer.metadata().map_err(|_| ())?;
+            let stderr = fs::metadata("/proc/self/fd/2").map_err(|_| ())?;
+            if metadata.uid() != 0
+                || !metadata.file_type().is_fifo()
+                || metadata.mode() & 0o007 != 0
+                || Identity::from(metadata) == stderr.into()
+            {
+                return Err(());
+            }
+            self.writer = Some(writer);
+            self.remaining = records;
+            Ok(())
+        }
+
+        fn emit(&mut self, record: EvidenceRecord) -> Result<(), ()> {
+            let bytes = evidence_bytes(record).ok_or(())?;
+            self.remaining = self.remaining.checked_sub(1).ok_or(())?;
+            let written = self
+                .writer
+                .as_ref()
+                .ok_or(())?
+                .write(bytes)
+                .map_err(|_| ())?;
+            // Each fixed record is an atomic nonblocking PIPE_BUF write.
+            if written != bytes.len() {
+                return Err(());
+            }
+            Ok(())
+        }
+
+        fn evidence_lost(&mut self) {
+            // A missing expected record followed by EOF requires escalation.
+            // The supervisor also treats unclassified early EOF as unresolved.
+            self.writer = None;
+            self.remaining = 0;
         }
     }
 
@@ -542,7 +724,7 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) use linux::{LiveReport, LiveTransport};
+pub(super) use linux::{LiveEvidence, LiveReport, LiveTransport};
 
 /// The unrenewable absolute transport deadline and cancellation state.
 pub(super) struct DispatchGuard {
@@ -568,24 +750,83 @@ pub(super) trait DeadlineIo {
     async fn close(&mut self);
 }
 
+impl DispatchGuard {
+    fn check(&self, now: tokio::time::Instant) -> Result<(), TransportError> {
+        if now >= self.deadline || self.cancel.as_ref().is_some_and(|cancel| *cancel.borrow()) {
+            return Err(TransportError::Unresolved);
+        }
+        Ok(())
+    }
+
+    async fn ready(&self, io: &mut impl DeadlineIo) -> Result<(), TransportError> {
+        use std::future::pending;
+        self.check(io.now())?;
+        let cancelled = async {
+            if let Some(mut cancel) = self.cancel.clone()
+                && cancel.wait_for(|requested| *requested).await.is_ok()
+            {
+                return;
+            }
+            pending::<()>().await;
+        };
+        tokio::select! {
+            biased;
+            () = cancelled => return Err(TransportError::Unresolved),
+            () = tokio::time::sleep_until(self.deadline) => return Err(TransportError::Unresolved),
+            ready = io.ready() => ready.map_err(|()| TransportError::Unresolved)?,
+        }
+        self.check(io.now())?;
+        io.validate().map_err(|()| TransportError::Unresolved)?;
+        self.check(io.now())
+    }
+}
+
 /// Writes only while the original absolute guard remains valid.
 pub(super) async fn guarded_write<I: DeadlineIo>(
-    _io: &mut I,
-    _frame: &[u8],
-    _guard: &DispatchGuard,
+    io: &mut I,
+    mut frame: &[u8],
+    guard: &DispatchGuard,
 ) -> Result<(), TransportError> {
-    Err(TransportError::Refused)
+    while !frame.is_empty() {
+        guard.ready(io).await?;
+        match io.try_write(frame) {
+            Ok(count) if (1..=frame.len()).contains(&count) => frame = &frame[count..],
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) => {}
+            _ => return Err(TransportError::Unresolved),
+        }
+    }
+    Ok(())
 }
 
 /// Half-closes only while the same original guard remains valid.
 pub(super) async fn guarded_shutdown<I: DeadlineIo>(
-    _io: &mut I,
-    _guard: &DispatchGuard,
+    io: &mut I,
+    guard: &DispatchGuard,
 ) -> Result<(), TransportError> {
-    Err(TransportError::Unresolved)
+    loop {
+        guard.ready(io).await?;
+        match io.try_shutdown() {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) => {}
+            _ => return Err(TransportError::Unresolved),
+        }
+    }
 }
 
 /// Returns the fixed, bounded supervisor record for an evidence event.
-pub(super) fn evidence_bytes(_record: EvidenceRecord) -> Option<&'static [u8]> {
-    None
+pub(super) fn evidence_bytes(record: EvidenceRecord) -> Option<&'static [u8]> {
+    use super::command::ReaderCutoff;
+    Some(match record {
+        EvidenceRecord::Cutoff(ReaderCutoff::Closed) => b"F4 cutoff Closed\n",
+        EvidenceRecord::Cutoff(ReaderCutoff::Unproved) => b"F4 cutoff Unproved\n",
+        EvidenceRecord::JoinOverdue => b"F4 join overdue\n",
+    })
 }
