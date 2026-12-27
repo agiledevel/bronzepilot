@@ -1,0 +1,71 @@
+//! Typed client boundary for the private fixture socket authority.
+//!
+//! The transport is connection scoped. No process execution or executable
+//! selection is available through this harness-side interface.
+
+/// Whether the supervisor proved non-start or execution may have occurred.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum TransportError {
+    /// A complete, authenticated terminal outcome proves no reset started.
+    Refused,
+    /// Reset may have started or its settlement is unproved.
+    Unresolved,
+}
+
+/// One bounded exchange with the single supervisor-owned connection.
+pub(super) trait Transport {
+    /// Sends one complete frame and receives the corresponding bounded reply.
+    async fn exchange(&mut self, frame: &[u8]) -> Result<Vec<u8>, TransportError>;
+    /// Half-closes the request direction and waits for the terminal outcome.
+    async fn finish(&mut self) -> Result<Vec<u8>, TransportError>;
+}
+
+/// Fallible count reporter. Completion means the exact report was flushed.
+pub(super) trait CountReporter {
+    /// Records and flushes only the decimal count; errors prevent commit.
+    async fn record(&mut self, count: &str) -> Result<(), ()>;
+}
+
+/// One connection-bound client; it must never replay or reconnect.
+pub(super) struct Client<T> {
+    /// The one owned transport.
+    pub(super) transport: T,
+}
+
+impl<T: Transport> Client<T> {
+    /// Creates a client around the already authenticated connection.
+    pub(super) fn new(transport: T) -> Self {
+        Self { transport }
+    }
+}
+
+/// Lifecycle operations used after a possibly dispatched reset.
+pub(super) trait UnresolvedLifecycle {
+    /// Permanently closes dispatch and requests the named reader cutoff once.
+    fn stop_and_cutoff(&mut self);
+    /// Reports an overdue join without detaching it.
+    fn escalate(&mut self);
+    /// Awaits the same owned reader join to completion.
+    async fn join(&mut self);
+}
+
+/// Settles an uncertain exchange without reopening dispatch or abandoning join.
+/// The five-second threshold reports escalation; it does not cancel the join.
+pub(super) async fn settle_unresolved<L: UnresolvedLifecycle>(
+    _lifecycle: &mut L,
+) -> Result<(), TransportError> {
+    Err(TransportError::Unresolved)
+}
+
+/// The existing decimal stderr reporting boundary, injected for offline tests.
+/// Its implementation must preserve bounded cancellation even if output blocks.
+pub(super) struct ExistingReporter<W> {
+    /// Writer for the existing decimal report line.
+    pub(super) output: W,
+}
+
+impl<W: std::io::Write> CountReporter for ExistingReporter<W> {
+    async fn record(&mut self, _count: &str) -> Result<(), ()> {
+        Err(())
+    }
+}

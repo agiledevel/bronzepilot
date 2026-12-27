@@ -13,6 +13,10 @@ mod admission;
 mod command;
 #[path = "support/kubernetes_fixture_contract.rs"]
 mod contract;
+#[path = "support/kubernetes_fixture_f4.rs"]
+mod f4;
+#[path = "support/kubernetes_fixture_f4_gate.rs"]
+mod f4_gate;
 #[path = "support/kubernetes_fixture_ownership.rs"]
 mod ownership;
 #[path = "support/kubernetes_fixture_request.rs"]

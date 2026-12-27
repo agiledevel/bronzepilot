@@ -267,6 +267,23 @@ impl OwnedFixture {
         Ok(())
     }
 
+    /// Runs one connection-scoped F4 exchange under the owned fixture gate.
+    /// The injected reporter must finish flushing before a commit is permitted.
+    /// Until implemented this fails closed without contacting the peer.
+    pub(super) async fn interrupt_sockets_f4<T, R>(
+        &mut self,
+        _client: &mut super::f4::Client<T>,
+        _limits: CommandLimits,
+        _reader: ReaderWatch<'_>,
+        _reporter: &mut R,
+    ) -> Result<(), Failure>
+    where
+        T: super::f4::Transport,
+        R: super::f4::CountReporter,
+    {
+        Err(Failure::new(Step::SocketCommand, Cause::Failed))
+    }
+
     async fn socket_command(
         &mut self,
         command: tokio::process::Command,

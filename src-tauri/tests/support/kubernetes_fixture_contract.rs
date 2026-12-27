@@ -31,6 +31,9 @@ use super::ownership::{
 #[path = "kubernetes_fixture_contract_command.rs"]
 mod command;
 
+#[path = "kubernetes_fixture_contract_f4.rs"]
+mod f4;
+
 const C4_MANIFEST: &str = "tests/fixtures/talos-c4.json";
 const C4_REVIEWED: &str = include_str!("../../../tests/fixtures/talos-c4.json");
 const NAMESPACE: &str = "bronzepilot-list-probe";
@@ -1238,17 +1241,13 @@ mod wiring {
     }
 
     #[test]
-    fn both_socket_commands_keep_their_exact_arguments() {
+    fn live_socket_interruption_uses_the_owned_f4_client_without_local_execution() {
         let source = compact();
-        for arguments in [
-            r#""-n","ss","-H","-nt","state","established","dst","10.79.0.1","dport","=",":6443""#,
-            r#""-n","ss","-K","state","established","dst","10.79.0.1","dport","=",":6443""#,
-        ] {
-            assert_eq!(source.matches(arguments).count(), 1, "{arguments}");
-        }
-        assert!(source.contains(r#"new("sudo")"#));
-        assert!(source.contains(".interrupt_sockets("));
+        assert!(source.contains(".interrupt_sockets_f4("));
         assert!(source.contains("CommandLimits::LIVE"));
+        assert!(!source.contains("fixture_socket_commands("));
+        assert!(!source.contains(r#"new("sudo")"#));
+        assert!(!source.contains("tokio::process::Command"));
     }
 
     #[test]
