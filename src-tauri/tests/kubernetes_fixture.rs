@@ -328,7 +328,7 @@ async fn run_live_watch_case(
         sessions,
         session_id: reader_session_id,
         subscription_id: &subscription_id,
-        latched: &|_| report(format_args!("Fixture socket command unresolved. Cleanup unresolved. Remaining objects {remaining:?}.")),
+        latched: &|cutoff| report(format_args!("Fixture socket command unresolved. Reader cutoff {cutoff:?}. Cleanup unresolved. Remaining objects {remaining:?}.")),
         overdue: &|failure| report(format_args!("Fixture reader join overdue ({failure:?}). Operator escalation required.")),
     }).await?;
     let resumed_uid = owned.create_watch_pod(WatchPod::Resumed).await?;

@@ -10,6 +10,7 @@ use std::{
     cell::Cell,
     fmt,
     io::{self, Write},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     process::{ExitStatus, Stdio},
     time::Duration,
 };
@@ -96,7 +97,8 @@ pub(super) struct ReaderWatch<'a> {
 }
 
 /// Supervises one spawn result. `on_uncertain` runs once, as soon as the end is
-/// uncertain and before any attempt to end or reap the child.
+/// uncertain and before any attempt to end or reap the child. An unwind from
+/// the callback resumes after the bounded reap attempt.
 pub(super) async fn supervise<C: ChildProcess>(
     spawned: io::Result<C>,
     limits: CommandLimits,
@@ -131,9 +133,12 @@ pub(super) async fn supervise<C: ChildProcess>(
         Ok(Ok((0, output))) => CommandOutcome::Completed(output),
         Ok(Ok(_)) => CommandOutcome::Failed,
         _ => {
-            on_uncertain();
+            let latch = catch_unwind(AssertUnwindSafe(on_uncertain));
             let _ = child.start_kill();
             let _ = timeout(limits.reap, child.wait()).await;
+            if let Err(payload) = latch {
+                resume_unwind(payload);
+            }
             CommandOutcome::Uncertain
         }
     }

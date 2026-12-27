@@ -9,7 +9,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     future::pending,
-    panic::{AssertUnwindSafe, resume_unwind},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     time::Duration,
 };
 
@@ -209,7 +209,8 @@ impl OwnedFixture {
     /// reset. After an uncertain end it cancels and joins the reader's watch and
     /// session and sends no further request.
     ///
-    /// Reader reconnect ordering is not established by the retained local join.
+    /// The reader cutoff can be established by cancellation at its transport
+    /// gate. A later local join cannot establish an earlier cutoff.
     pub(super) async fn interrupt_sockets(
         &mut self,
         inspect: tokio::process::Command,
@@ -239,31 +240,53 @@ impl OwnedFixture {
         let step = Step::SocketCommand;
         self.checkpoint(step)?;
         let unresolved = Failure::new(step, Cause::Unresolved);
-        let outcome = run_command(command, limits, || {
+        let outcome = AssertUnwindSafe(run_command(command, limits, || {
             self.stopped = Some(unresolved);
-            let _ = reader
+            let cancelled = reader
                 .sessions
                 .cancel_pod_watch(reader.session_id, reader.subscription_id);
-            // Contract stub: the implementer passes the cancellation result on.
-            (reader.latched)(ReaderCutoff::Closed);
-        })
+            let cutoff = if matches!(cancelled, Ok(true)) {
+                ReaderCutoff::Closed
+            } else {
+                ReaderCutoff::Unproved
+            };
+            (reader.latched)(cutoff);
+        }))
+        .catch_unwind()
         .await;
-        if outcome == CommandOutcome::Uncertain {
-            let _ = retain_join(
-                Duration::from_secs(5),
-                reader.sessions.close(reader.session_id),
-                || {
-                    (reader.overdue)(&unresolved);
-                },
-            )
-            .await;
-            return Err(unresolved);
+        let mut panic = match outcome {
+            Ok(CommandOutcome::Uncertain) => None,
+            Err(payload) => Some(payload),
+            Ok(certain) => {
+                self.checkpoint(step)?;
+                return match certain {
+                    CommandOutcome::Completed(output) => Ok(output),
+                    _ => Err(Failure::new(step, Cause::Failed)),
+                };
+            }
+        };
+        let joined = retain_join(
+            Duration::from_secs(5),
+            reader.sessions.close(reader.session_id),
+            || {
+                let overdue = catch_unwind(AssertUnwindSafe(|| (reader.overdue)(&unresolved)));
+                if panic.is_none() {
+                    panic = overdue.err();
+                }
+            },
+        )
+        .await;
+        match joined {
+            Ok(true) => {}
+            Ok(false) => report(format_args!("Reader session absent. Join unproved.")),
+            Err(error) => report(format_args!(
+                "Reader session close failed ({error}). Join unproved."
+            )),
         }
-        self.checkpoint(step)?;
-        match outcome {
-            CommandOutcome::Completed(output) => Ok(output),
-            _ => Err(Failure::new(step, Cause::Failed)),
+        if let Some(payload) = panic {
+            resume_unwind(payload);
         }
+        Err(unresolved)
     }
 
     /// Lists only kind and names from the in-memory ownership ledger.
