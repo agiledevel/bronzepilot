@@ -122,6 +122,15 @@ enum Shape {
 const FLOOD_BYTES: usize = 64 * 1024 * 1024;
 const RETAINED_BYTES: usize = 16 * 1024 * 1024;
 
+/// Which Pod list is answered with a substitute body, once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ListAt {
+    /// The next one.
+    Next,
+    /// The first one that follows the last child's delete.
+    Final,
+}
+
 #[derive(Clone, Debug)]
 struct Recorded {
     method: String,
@@ -146,6 +155,8 @@ struct State {
     /// Answer every Pod list that follows the last child's delete with a token.
     continue_after_children: bool,
     continued_after_children: usize,
+    pod_list: Option<(ListAt, Value)>,
+    pod_lists_substituted: usize,
     namespace_delete_at: Option<std::time::Instant>,
     flooded: usize,
 }
@@ -369,6 +380,20 @@ impl Api {
             }
             if after_children || matches!(fault, Some(Fault::Continued)) {
                 list["metadata"]["continue"] = json!("next-page");
+            }
+            let child_deleted_all = state
+                .requests
+                .iter()
+                .any(|r| r.method == "DELETE" && r.status == 200)
+                && !state.objects.keys().any(|key| key.contains(&child));
+            if state
+                .pod_list
+                .as_ref()
+                .is_some_and(|(at, _)| *at == ListAt::Next || child_deleted_all)
+                && let Some((_, substitute)) = state.pod_list.take()
+            {
+                state.pod_lists_substituted += 1;
+                list = substitute;
             }
             (200, list)
         } else if method == "POST" && is_token {
@@ -1752,6 +1777,110 @@ mod ownership {
         assert_eq!(api.deletes_of(NAMESPACE_PATH), 0);
         assert!(api.exists(NAMESPACE_PATH));
         assert!(!failure.remaining.is_empty());
+    }
+
+    /// An empty Pod list, clean apart from the given list metadata.
+    fn empty_list(metadata: Option<Value>) -> Value {
+        let mut list = json!({"apiVersion": "v1", "kind": "PodList", "items": []});
+        if let Some(metadata) = metadata {
+            list["metadata"] = metadata;
+        }
+        list
+    }
+
+    /// Lists that do not show the server's state at a version.
+    fn unversioned_lists() -> [(&'static str, Value); 3] {
+        [
+            ("no metadata", empty_list(None)),
+            ("no resourceVersion", empty_list(Some(json!({})))),
+            (
+                "empty resourceVersion",
+                empty_list(Some(json!({"resourceVersion": ""}))),
+            ),
+        ]
+    }
+
+    fn substitute(at: ListAt, list: Value) -> Api {
+        let api = Api::new();
+        api.state().pod_list = Some((at, list));
+        api
+    }
+
+    #[tokio::test]
+    async fn control_a_complete_empty_list_is_accepted_at_every_preflight() {
+        let complete = || empty_list(Some(json!({"resourceVersion": "1"})));
+        for (at, removes) in [
+            (ListAt::Next, true),
+            (ListAt::Next, false),
+            (ListAt::Final, false),
+        ] {
+            let api = substitute(at, complete());
+            succeeded(
+                run(&api, async |fixture| {
+                    if removes {
+                        fixture.remove_list_pods().await?;
+                        assert_eq!(api.state().pod_lists_substituted, 1);
+                    }
+                    Ok(())
+                })
+                .await,
+            );
+            assert_eq!(api.state().pod_lists_substituted, 1, "{at:?}");
+            assert_eq!(api.object_count(), 0, "{at:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unversioned_list_refuses_list_removal() {
+        for (case, list) in unversioned_lists() {
+            let api = substitute(ListAt::Next, list);
+            let failure = failed(
+                run(&api, async |fixture| {
+                    let refused = fixture.remove_list_pods().await;
+                    assert!(refused.is_err(), "{case}");
+                    assert_eq!(api.count("DELETE"), 0, "{case}");
+                    refused
+                })
+                .await,
+            );
+            assert_eq!(api.state().pod_lists_substituted, 1, "{case}");
+            assert_eq!(failure.run.map(|f| f.step), Some(Step::Preflight), "{case}");
+            nothing_deleted(&api, &failure);
+            assert!(api.exists(NAMESPACE_PATH), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unversioned_list_at_the_first_cleanup_check_means_no_delete() {
+        for (case, list) in unversioned_lists() {
+            let api = substitute(ListAt::Next, list);
+            let failure = failed(run(&api, pass).await);
+            assert_eq!(api.state().pod_lists_substituted, 1, "{case}");
+            assert_eq!(
+                failure.cleanup.map(|f| f.step),
+                Some(Step::Preflight),
+                "{case}"
+            );
+            nothing_deleted(&api, &failure);
+            assert!(api.exists(NAMESPACE_PATH), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unversioned_list_at_the_final_check_keeps_the_namespace() {
+        for (case, list) in unversioned_lists() {
+            let api = substitute(ListAt::Final, list);
+            let failure = failed(run(&api, pass).await);
+            assert_eq!(api.state().pod_lists_substituted, 1, "{case}: {failure}");
+            assert_eq!(
+                failure.cleanup.map(|f| f.step),
+                Some(Step::Preflight),
+                "{case}"
+            );
+            assert_eq!(api.deletes_of(NAMESPACE_PATH), 0, "{case}");
+            assert!(api.exists(NAMESPACE_PATH), "{case}");
+            assert!(!failure.remaining.is_empty(), "{case}");
+        }
     }
 
     #[tokio::test]
