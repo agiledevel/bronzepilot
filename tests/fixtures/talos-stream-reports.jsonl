@@ -1,0 +1,6 @@
+talos-stream-report {"case":"stall_exhaustion","run":1,"verdict":"pass","stage":"judge","cause":"none","cleanup":{"state":"resolved","failures":[]},"millis":{"marker":40000,"scheduling_delay":3,"terminal":80000}}
+talos-stream-report {"case":"stall_resume","run":1,"verdict":"review","stage":"judge","cause":"none","cleanup":{"state":"resolved","failures":[]},"millis":{"marker":47000,"scheduling_delay":3}}
+talos-stream-report {"case":"idle","run":1,"verdict":"pass","stage":"judge","cause":"none","cleanup":{"state":"resolved","failures":[]},"millis":{"scheduling_delay":2}}
+talos-stream-report {"case":"reboot","run":1,"verdict":"unclear","stage":"judge","cause":"unclear_outage","cleanup":{"state":"resolved","failures":[]},"millis":{"scheduling_delay":4}}
+talos-stream-report {"case":"cancellation","run":1,"verdict":"pending","stage":"preflight","cause":"attempts_unobserved","cleanup":{"state":"resolved","failures":[]},"millis":{}}
+talos-stream-report {"case":"stall_exhaustion","run":1,"verdict":"failed","stage":"cleanup","cause":"resume_unconfirmed","cleanup":{"state":"unresolved","failures":["resume_unconfirmed"]},"millis":{}}

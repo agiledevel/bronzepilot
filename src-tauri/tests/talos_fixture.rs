@@ -27,6 +27,13 @@ use bronzepilot::{
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
+#[path = "support/talos_stream_evidence.rs"]
+mod evidence;
+#[path = "support/talos_fixture_ownership.rs"]
+mod ownership;
+#[path = "support/talos_stream_contract.rs"]
+mod stream_contract;
+
 const MANIFEST_ENV: &str = "BRONZEPILOT_FIXTURE_MANIFEST";
 const TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_TALOSCONFIG";
 const READER_TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_READER_TALOSCONFIG";
@@ -1534,6 +1541,49 @@ async fn live_cancellation_during_reconnect_ends_promptly() {
 
     wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
     service.shutdown().await;
+}
+
+/// Runs one stream case against `world` and returns its report. It never
+/// unwinds: a panic in the driven work becomes a report after cleanup, and a
+/// run with unresolved cleanup is never `pass`. `Reboot` and `Cancellation`
+/// are `pending` at `preflight` with `attempts_unobserved` and no action.
+async fn run_case(
+    _world: Arc<dyn ownership::CaseWorld>,
+    _case: ownership::Case,
+) -> Vec<ownership::RunReport> {
+    panic!("unfilled #40: run_case")
+}
+
+/// Whether the live adapter can observe reconnect attempts. Its
+/// `observe_attempts` returns `None` while this is false.
+fn live_observes_attempts() -> bool {
+    panic!("unfilled #40: live_observes_attempts")
+}
+
+/// Whether the live adapter can bind a signal to one process instance.
+fn live_binds_signals() -> bool {
+    panic!("unfilled #40: live_binds_signals")
+}
+
+/// The guard of the live entries. It decides from `case` and `capabilities`
+/// alone, reading no environment, file, lock or clock. A missing capability
+/// returns the `pending` report and never calls `body`.
+async fn enter_live<F: std::future::Future<Output = ()>>(
+    _case: ownership::Case,
+    _capabilities: ownership::Capabilities,
+    _body: impl FnOnce() -> F,
+) -> Result<(), ownership::RunReport> {
+    panic!("unfilled #40: enter_live")
+}
+
+/// The only statement of each named live test: [`enter_live`] with the live
+/// adapter's answers. A refusal prints the report line, then fails the test
+/// with case, stage and cause only.
+async fn live_entry<F: std::future::Future<Output = ()>>(
+    _case: ownership::Case,
+    _body: impl FnOnce() -> F,
+) {
+    panic!("unfilled #40: live_entry")
 }
 
 #[cfg(test)]
