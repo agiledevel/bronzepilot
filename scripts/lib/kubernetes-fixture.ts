@@ -39,7 +39,7 @@ export interface KubernetesFixtureManifest {
   readonly talosVersion: typeof TALOS_VERSION;
   readonly kubernetesVersion: typeof EXPECTED_VERSION;
   readonly contextName: typeof FIXTURE_ID;
-  readonly stateDir: "/tmp/tpc4/state";
+  readonly stateDir: "/var/tmp/tpc4/state";
   readonly clusterCidr: "10.79.0.0/24";
   readonly allowedNodes: readonly string[];
   readonly kubernetes: {
@@ -80,7 +80,7 @@ export function parseKubernetesFixtureManifest(value: unknown): KubernetesFixtur
     value.talosVersion !== TALOS_VERSION ||
     value.kubernetesVersion !== EXPECTED_VERSION ||
     value.contextName !== FIXTURE_ID ||
-    value.stateDir !== "/tmp/tpc4/state" ||
+    value.stateDir !== "/var/tmp/tpc4/state" ||
     value.clusterCidr !== "10.79.0.0/24" ||
     !isLiteralAddressList(value.allowedNodes)
   ) {
@@ -112,7 +112,7 @@ export function parseKubernetesFixtureManifest(value: unknown): KubernetesFixtur
     talosVersion: TALOS_VERSION,
     kubernetesVersion: EXPECTED_VERSION,
     contextName: FIXTURE_ID,
-    stateDir: "/tmp/tpc4/state",
+    stateDir: "/var/tmp/tpc4/state",
     clusterCidr: "10.79.0.0/24",
     allowedNodes: value.allowedNodes,
     kubernetes: {

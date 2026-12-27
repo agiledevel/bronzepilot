@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "fixtureId": "bronzepilot-c4",
   "provisioner": "qemu",
-  "stateDir": "/tmp/tpc4/state",
+  "stateDir": "/var/tmp/tpc4/state",
   "clusterCidr": "10.79.0.0/24",
   "talosVersion": "v1.14.9",
   "kubernetesVersion": "v1.36.8",
