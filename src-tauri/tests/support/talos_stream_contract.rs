@@ -4339,6 +4339,11 @@ async fn a_failed_wait_is_not_an_observed_exit() {
     let (report, _) = one(&world, Case::Cancellation).await;
     assert_eq!(report.verdict, Verdict::Failed, "{report:?}");
     assert_unresolved(&report, Cause::RebootClientRunning);
+    assert_eq!(
+        world.count(Call::StopStream),
+        0,
+        "a lost wait does not allow the stop"
+    );
 
     for (waited, sent) in [
         (Ok(true), Some(true)),
