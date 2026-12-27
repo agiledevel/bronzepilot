@@ -595,7 +595,12 @@ impl OwnedFixture {
         let input = Request::new(pods.resource_url()).list(&params);
         let bytes = self.wait_step(step, self.send(input, step)).await??;
         let list: ObjectList<Pod> = decode(&bytes).map_err(|error| request_failure(step, error))?;
-        if list.items.len() > POD_PAGE_LIMIT as usize
+        if list
+            .metadata
+            .resource_version
+            .as_deref()
+            .is_none_or(str::is_empty)
+            || list.items.len() > POD_PAGE_LIMIT as usize
             || list
                 .metadata
                 .continue_
