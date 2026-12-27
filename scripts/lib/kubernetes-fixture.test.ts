@@ -80,7 +80,9 @@ describe("Kubernetes fixture manifest validation", () => {
     const value = manifest();
     if (stateDir === undefined) delete value.stateDir;
     else value.stateDir = stateDir;
-    expect(() => parseKubernetesFixtureManifest(value)).toThrow();
+    expect(() => parseKubernetesFixtureManifest(value)).toThrow(
+      "The Kubernetes fixture manifest identity does not match the allowlist.",
+    );
   });
 
   it.each([

@@ -234,7 +234,7 @@ describe("Talos baseline contract", () => {
           calls += 1;
           return ok;
         }),
-      ).toThrow();
+      ).toThrow("The Kubernetes fixture manifest identity does not match the allowlist.");
       expect(calls).toBe(0);
     }),
   );
