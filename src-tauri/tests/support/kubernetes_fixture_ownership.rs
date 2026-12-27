@@ -22,7 +22,7 @@ use k8s_openapi::api::{
 use kube::{
     Api, Client, Resource,
     api::{DeleteParams, GetParams, ListParams, ObjectMeta, PostParams, Preconditions},
-    core::{NamespaceResourceScope, ObjectList, Request},
+    core::{ListMeta, NamespaceResourceScope, Request, TypeMeta},
 };
 use serde::de::DeserializeOwned;
 use tokio::{
@@ -43,6 +43,15 @@ use super::{
 
 const POD_PAGE_LIMIT: u32 = 500;
 const MAX_OWNED_OBJECTS: usize = EXPECTED_POD_COUNT + 6;
+
+/// One Pod page with required type metadata, list metadata, and an item array.
+#[derive(serde::Deserialize)]
+struct PodPage {
+    #[serde(flatten)]
+    types: TypeMeta,
+    metadata: ListMeta,
+    items: Vec<Pod>,
+}
 
 /// Time limits of one run.
 #[derive(Clone, Copy, Debug)]
@@ -620,13 +629,19 @@ impl OwnedFixture {
         let params = ListParams::default().limit(POD_PAGE_LIMIT);
         let input = Request::new(pods.resource_url()).list(&params);
         let bytes = self.wait_step(step, self.send(input, step)).await??;
-        let list: ObjectList<Pod> = decode(&bytes).map_err(|error| request_failure(step, error))?;
-        if list
-            .metadata
-            .resource_version
-            .as_deref()
-            .is_none_or(str::is_empty)
+        let list: PodPage = decode(&bytes).map_err(|error| request_failure(step, error))?;
+        if list.types.api_version != "v1"
+            || list.types.kind != "PodList"
+            || list
+                .metadata
+                .resource_version
+                .as_deref()
+                .is_none_or(str::is_empty)
             || list.items.len() > POD_PAGE_LIMIT as usize
+            || list
+                .metadata
+                .remaining_item_count
+                .is_some_and(|count| count != 0)
             || list
                 .metadata
                 .continue_
