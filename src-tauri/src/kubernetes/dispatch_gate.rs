@@ -38,6 +38,14 @@ impl DispatchGate {
         0
     }
 
+    /// Registers a test observer of lock contention.
+    ///
+    /// `close` must call `observer` exactly when another thread holds the gate,
+    /// immediately before it blocks for it, and never otherwise. Contract stub
+    /// for #41: the observer is not called.
+    #[cfg(test)]
+    pub(super) fn on_contended_close(&self, _observer: Box<dyn Fn() + Send>) {}
+
     /// Poisons the gate lock, to test that a poisoned gate counts as closed.
     #[cfg(test)]
     pub(super) fn poison(&self) {}

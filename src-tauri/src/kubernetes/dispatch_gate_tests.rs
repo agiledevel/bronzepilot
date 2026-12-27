@@ -6,7 +6,7 @@
 //! The gate neither writes this log nor supplies its numbers.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     future::{Future, poll_fn},
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc as std_mpsc},
@@ -31,7 +31,11 @@ use super::{
         watch_stack,
     },
     dispatch_observer::{ObserverEvent, ObserverLog},
-    synthetic::{SyntheticApiserver, SyntheticResponse, build_test_watch_client},
+    synthetic::{
+        RecordedRequest, SyntheticApiserver, SyntheticResponse, build_test_client,
+        build_test_watch_client,
+    },
+    watch::{WATCH_QUEUE_MESSAGES, WatchRun, run_pod_watch},
 };
 use crate::storage::{CredentialStorageMode, ResolvedCredential};
 
@@ -68,13 +72,15 @@ enum Entry {
 }
 
 /// Applies the rules of every log: nothing is called, polled or handed over
-/// after the cut, each receipt matches a different earlier handoff, and each
-/// watch holds at most one attempt at any moment.
+/// after the cut, an attempt is handed over at most once, each receipt matches
+/// that earlier handoff and is its only receipt, and each watch holds at most
+/// one attempt at any moment.
 fn violations(log: &[Entry]) -> Vec<String> {
     let mut found = Vec::new();
     let mut watch_of = BTreeMap::new();
     let mut held = BTreeMap::<char, u64>::new();
-    let mut unreceived = BTreeMap::<u64, usize>::new();
+    let mut handed = BTreeSet::new();
+    let mut received = BTreeSet::new();
     let mut cuts = Vec::new();
     for entry in log {
         let after_cut = |watch: Option<&char>| {
@@ -98,12 +104,15 @@ fn violations(log: &[Entry]) -> Vec<String> {
                 if after_cut(watch_of.get(id)) {
                     found.push(format!("attempt {id} handed over after the cut"));
                 }
-                *unreceived.entry(*id).or_default() += 1;
+                if !handed.insert(*id) {
+                    found.push(format!("attempt {id} handed over twice"));
+                }
             }
-            Entry::Receipt(id) => match unreceived.get_mut(id) {
-                Some(count) if *count > 0 => *count -= 1,
-                _ => found.push(format!("receipt of {id} matches no earlier handoff")),
-            },
+            Entry::Receipt(id) => {
+                if !handed.contains(id) || !received.insert(*id) {
+                    found.push(format!("receipt of {id} matches no earlier handoff"));
+                }
+            }
             Entry::Response(id) | Entry::Failed(id) | Entry::Drop(id) => {
                 held.retain(|_, value| value != id);
             }
@@ -157,6 +166,8 @@ struct Plan {
     panic_in_poll: bool,
     block_in_call: Option<Latch>,
     block_in_poll: Option<Latch>,
+    /// Holds whichever task drops the response body, inside the drop.
+    block_in_body_drop: Option<Latch>,
 }
 
 struct Attempt {
@@ -304,7 +315,18 @@ impl Script {
     }
 }
 
-struct ScriptBody(mpsc::UnboundedReceiver<Bytes>);
+struct ScriptBody {
+    data: mpsc::UnboundedReceiver<Bytes>,
+    held_drop: Option<Latch>,
+}
+
+impl Drop for ScriptBody {
+    fn drop(&mut self) {
+        if let Some(latch) = self.held_drop.take() {
+            latch.hold();
+        }
+    }
+}
 
 impl HttpBody for ScriptBody {
     type Data = Bytes;
@@ -314,7 +336,7 @@ impl HttpBody for ScriptBody {
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
-        self.0
+        self.data
             .poll_recv(context)
             .map(|data| data.map(|data| Ok(Frame::data(data))))
     }
@@ -389,7 +411,10 @@ impl Service<Request<Body>> for Scripted {
             script: self.0.clone(),
             id,
             status,
-            body: Some(receiver),
+            body: Some(ScriptBody {
+                data: receiver,
+                held_drop: plan.block_in_body_drop,
+            }),
             handed_over: false,
             fail_connect: plan.fail_connect,
             panic_in_poll: plan.panic_in_poll,
@@ -402,7 +427,7 @@ struct ScriptedAttempt {
     script: Script,
     id: u64,
     status: u16,
-    body: Option<mpsc::UnboundedReceiver<Bytes>>,
+    body: Option<ScriptBody>,
     handed_over: bool,
     fail_connect: bool,
     panic_in_poll: bool,
@@ -450,7 +475,7 @@ impl Future for ScriptedAttempt {
             Response::builder()
                 .status(self.status)
                 .header("content-type", "application/json")
-                .body(ScriptBody(body))
+                .body(body)
                 .map_err(Into::into),
         )
     }
@@ -637,6 +662,25 @@ async fn control_a_duplicate_send_is_rejected_although_the_counts_agree() {
     );
 }
 
+#[test]
+fn control_a_repeated_handoff_is_rejected_although_receipts_pair_up() {
+    let log = [
+        Entry::Call { id: 1, watch: 'a' },
+        Entry::Handoff(1),
+        Entry::Handoff(1),
+        Entry::Cut(None),
+        Entry::Receipt(1),
+        Entry::Receipt(1),
+    ];
+    assert_eq!(
+        violations(&log),
+        vec![
+            "attempt 1 handed over twice".to_owned(),
+            "receipt of 1 matches no earlier handoff".to_owned(),
+        ]
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 2. A competing reconnect, relist, next page or retry.
 // ---------------------------------------------------------------------------
@@ -770,6 +814,12 @@ async fn a_connecting_attempt_is_dropped_unpolled_after_the_cut() {
 // 4. No gap between the check and the transport step.
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Eq, PartialEq)]
+enum Canceller {
+    Contended,
+    Returned(Result<bool, KubernetesError>),
+}
+
 async fn cancel_waits_for_the_running_step(in_call: bool) {
     let script = Script::default();
     let (latch, entered, release) = latch();
@@ -789,20 +839,38 @@ async fn cancel_waits_for_the_running_step(in_call: bool) {
         .recv_timeout(WAIT)
         .unwrap_or_else(|_| panic!("the transport step should start"));
 
-    let (returned, returned_signal) = std_mpsc::channel();
+    let (events, event_signal) = std_mpsc::channel();
+    let contended = events.clone();
+    watch
+        .gate(&store, &session)
+        .on_contended_close(Box::new(move || {
+            let _ = contended.send(Canceller::Contended);
+        }));
     let canceller = {
         let (store, session, id) = (Arc::clone(&store), session.clone(), watch.id.clone());
         let script = script.clone();
         std::thread::spawn(move || {
             let result = store.cancel_pod_watch(&session, &id);
             script.record(Entry::Cut(Some('a')));
-            let _ = returned.send(result);
+            let _ = events.send(Canceller::Returned(result));
         })
     };
-    let early = returned_signal.recv_timeout(EARLY_RETURN_WINDOW).is_ok();
+    // The step is released only once the canceller has reached the held gate.
+    let first = event_signal.recv_timeout(WAIT);
+    let early = event_signal.recv_timeout(EARLY_RETURN_WINDOW).ok();
     let _ = release.send(());
     assert!(canceller.join().is_ok());
-    assert!(!early, "cancel returned inside a step: {:?}", script.log());
+    assert_eq!(
+        first,
+        Ok(Canceller::Contended),
+        "cancel returned without contending for the gate: {:?}",
+        script.log()
+    );
+    assert_eq!(early, None, "cancel returned inside a step");
+    assert_eq!(
+        event_signal.recv_timeout(WAIT),
+        Ok(Canceller::Returned(Ok(true)))
+    );
 
     let end = watch.end().await;
     assert_clean(&script);
@@ -824,6 +892,25 @@ async fn cancel_returns_only_after_a_running_transport_call() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancel_returns_only_after_the_running_handoff_poll() {
     cancel_waits_for_the_running_step(false).await;
+}
+
+#[tokio::test]
+async fn an_uncontended_cancel_reports_no_contention() {
+    let script = Script::default();
+    let (store, session) = scripted_session(&script, REQUEST_DEADLINE);
+    let watch = Watch::start(&store, &session, 'a').await;
+    script.stream('a').await;
+    let (events, event_signal) = std_mpsc::channel();
+    watch
+        .gate(&store, &session)
+        .on_contended_close(Box::new(move || {
+            let _ = events.send(());
+        }));
+
+    watch.cancel(&store, &session);
+
+    assert!(event_signal.try_recv().is_err());
+    assert_eq!(store.close(&session).await, Ok(true));
 }
 
 // ---------------------------------------------------------------------------
@@ -1032,6 +1119,97 @@ async fn stopping_one_watch_closes_its_gate_before_joining() {
     assert!(watch.delivery.is_finished());
 }
 
+fn is_pending<F: Future>(call: &mut Pin<&mut F>) -> bool {
+    call.as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+        .is_pending()
+}
+
+async fn waits_for_producer_and_delivery<T>(
+    script: &Script,
+    store: &KubernetesSessionStore,
+    mut first: Held,
+    second: Held,
+    mut call: Pin<&mut impl Future<Output = T>>,
+    delivery: tokio::sync::oneshot::Sender<()>,
+    producer: (std_mpsc::Receiver<()>, std_mpsc::Sender<()>),
+) -> T {
+    let (entered, release) = producer;
+    assert!(is_pending(&mut call));
+    entered
+        .recv_timeout(WAIT)
+        .unwrap_or_else(|_| panic!("the producer should be held: {:?}", script.log()));
+    let _ = delivery.send(());
+    timeout(WAIT, async {
+        while !(first.delivery.is_finished() && second.delivery.is_finished()) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("both delivery tasks should end"));
+
+    // Every delivery has ended, so only the held producer can keep the call.
+    assert!(is_pending(&mut call), "the producer join was not kept");
+    assert!(first.watch.receiver.terminal.try_recv().is_err());
+    assert!(store.free_watch_slots() < MAX_KUBERNETES_WATCHES);
+    let _ = release.send(());
+    let result = timeout(WAIT, call)
+        .await
+        .unwrap_or_else(|_| panic!("the pinned call should finish after release"));
+    assert_eq!(
+        first.watch.receiver.terminal.try_recv(),
+        Ok(PodWatchEnd::Stopped)
+    );
+    assert_eq!(store.free_watch_slots(), MAX_KUBERNETES_WATCHES);
+    result
+}
+
+/// Scripts the first watch so that its producer can be held while it ends.
+fn hold_first_producer(script: &Script) -> (std_mpsc::Receiver<()>, std_mpsc::Sender<()>) {
+    let (latch, entered, release) = latch();
+    script.plan(Plan::default());
+    script.plan(Plan {
+        block_in_body_drop: Some(latch),
+        ..Plan::default()
+    });
+    (entered, release)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn close_waits_for_the_original_producer_and_delivery() {
+    let script = Script::default();
+    let (store, session) = scripted_session(&script, REQUEST_DEADLINE);
+    let producer = hold_first_producer(&script);
+    let (delivery, held) = tokio::sync::oneshot::channel();
+    let first = owned_watch(&script, &store, &session, 'a', Some(held)).await;
+    let second = owned_watch(&script, &store, &session, 'b', None).await;
+
+    let call = std::pin::pin!(store.close(&session));
+    let result =
+        waits_for_producer_and_delivery(&script, &store, first, second, call, delivery, producer)
+            .await;
+    assert_eq!(result, Ok(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shutdown_waits_for_the_original_producer_and_delivery() {
+    let script = Script::default();
+    let (store, session) = scripted_session(&script, REQUEST_DEADLINE);
+    let other = store
+        .open_with_watch_client(script.client(REQUEST_DEADLINE))
+        .unwrap_or_else(|error| panic!("second session should open: {error:?}"));
+    let producer = hold_first_producer(&script);
+    let (delivery, held) = tokio::sync::oneshot::channel();
+    let first = owned_watch(&script, &store, &session, 'a', Some(held)).await;
+    let second = owned_watch(&script, &store, &other, 'b', None).await;
+
+    let call = std::pin::pin!(store.shutdown());
+    let result =
+        waits_for_producer_and_delivery(&script, &store, first, second, call, delivery, producer)
+            .await;
+    assert_eq!(result, Ok::<(), KubernetesError>(()));
+}
+
 // ---------------------------------------------------------------------------
 // 7. Every path closes the gate, and cancellation wins a tie.
 // ---------------------------------------------------------------------------
@@ -1144,6 +1322,103 @@ async fn cancellation_wins_over_a_denial_that_is_ready_at_the_same_time() {
         assert_eq!(store.stop_pod_watch(&session, &watch.id).await, Ok(true));
     }
     assert_eq!(store.close(&session).await, Ok(true));
+}
+
+/// Longer than the first retry delay of the run loop.
+const PAST_FIRST_RETRY: Duration = Duration::from_millis(600);
+
+/// Drives an unspawned run into its first retry delay, lets the delay elapse
+/// without polling the run, then polls it exactly once.
+async fn poll_after_retry_delay(cancel_first: bool) -> (Poll<PodWatchEnd>, usize, usize) {
+    let script = Script::default();
+    script.plan(Plan {
+        status: Some(503),
+        ..Plan::default()
+    });
+    let (messages, mut received) = mpsc::channel(WATCH_QUEUE_MESSAGES);
+    let (cancel, cancellation) = tokio::sync::watch::channel(false);
+    let mut run = Box::pin(run_pod_watch(WatchRun {
+        client: script.client(REQUEST_DEADLINE),
+        namespace: "workloads".to_owned(),
+        label_selector: None,
+        field_selector: None,
+        projection_bytes: Arc::default(),
+        cancellation,
+        messages,
+        queue_bytes: Arc::default(),
+    }));
+    timeout(WAIT, async {
+        while !script.log().contains(&Entry::Response(1)) {
+            assert!(poll_once(&mut run).is_pending());
+            yield_often().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the first attempt should answer: {:?}", script.log()));
+    for _ in 0..8 {
+        assert!(poll_once(&mut run).is_pending());
+        yield_often().await;
+    }
+    while received.try_recv().is_ok() {}
+
+    std::thread::sleep(PAST_FIRST_RETRY);
+    // The timer driver runs here; the run is not polled.
+    yield_often().await;
+    if cancel_first {
+        cancel.send_replace(true);
+    }
+    let polled = poll_once(&mut run);
+    let mut emitted = 0;
+    while received.try_recv().is_ok() {
+        emitted += 1;
+    }
+    (polled, emitted, script.calls().len())
+}
+
+#[tokio::test]
+async fn control_an_elapsed_retry_delay_resumes_the_watcher_in_one_poll() {
+    let (polled, emitted, _) = poll_after_retry_delay(false).await;
+    assert!(polled.is_pending());
+    assert!(emitted > 0, "the delay had elapsed at that poll");
+}
+
+#[tokio::test]
+async fn cancellation_wins_over_a_retry_delay_that_has_also_elapsed() {
+    for round in 0..8 {
+        let (polled, emitted, calls) = poll_after_retry_delay(true).await;
+        assert_eq!(polled, Poll::Ready(PodWatchEnd::Stopped), "round {round}");
+        assert_eq!((emitted, calls), (0, 1), "round {round}");
+    }
+}
+
+/// Random branch order can pass any finite number of ties, so the order is also
+/// checked in the source.
+#[test]
+fn both_run_loop_selects_are_biased_with_cancellation_first() {
+    let source = include_str!("watch.rs");
+    let production = source
+        .split_once("\nmod tests {")
+        .map_or(source, |(production, _)| production);
+    let heads = production
+        .split("tokio::select! {")
+        .skip(1)
+        .map(|block| {
+            block
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with("//"))
+                .take(2)
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(heads.len(), 2, "the stream and retry-delay selects");
+    for head in heads {
+        assert_eq!(head.first(), Some(&"biased;"), "{head:?}");
+        assert!(
+            head.get(1).is_some_and(|arm| arm.contains("cancellation")),
+            "{head:?}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1278,6 +1553,30 @@ async fn a_watch_request_without_a_gate_is_refused() {
 // 10. The real client against the loopback TLS server, with the observer.
 // ---------------------------------------------------------------------------
 
+/// Returns every request the server ever read from connections opened so far.
+///
+/// A sentinel request is accepted after every earlier connection, and the log is
+/// read only after all connections have ended, so no receipt can still follow.
+/// The caller must have closed its sessions first.
+async fn receipts_through_termination(server: &SyntheticApiserver) -> Vec<RecordedRequest> {
+    let sentinel = build_test_client(&server.kubeconfig("synthetic", "cluster"))
+        .unwrap_or_else(|_| panic!("sentinel client should build"));
+    assert!(sentinel.apiserver_version().await.is_ok());
+    drop(sentinel);
+    timeout(WAIT, async {
+        while server.active_connections() > 0 {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("every connection should terminate"));
+    let mut requests = server.requests();
+    let before = requests.len();
+    requests.retain(|request| request.path != "/version");
+    assert_eq!(before - requests.len(), 1, "exactly the sentinel");
+    requests
+}
+
 #[tokio::test]
 async fn every_received_request_matches_an_attempt_called_before_the_cut() {
     let server = synthetic_server().await;
@@ -1329,8 +1628,9 @@ async fn every_received_request_matches_an_attempt_called_before_the_cut() {
             .any(|event| matches!(event, ObserverEvent::Call(_) | ObserverEvent::Poll(_))),
         "{events:?}"
     );
+    assert_eq!(store.close(&session).await, Ok(true));
     let mut received = Vec::new();
-    for request in server.requests() {
+    for request in receipts_through_termination(&server).await {
         let attempt = request
             .path
             .split(['?', '&'])
@@ -1343,6 +1643,5 @@ async fn every_received_request_matches_an_attempt_called_before_the_cut() {
     }
     assert!(probe.closed);
     assert_eq!(probe.attempts_started, called.len() as u64);
-    assert_eq!(store.close(&session).await, Ok(true));
     server.stop().await;
 }
