@@ -334,7 +334,7 @@ struct CaseOwner<'a> {
     stream_started: bool,
     reboot: Option<OwnedReboot>,
     probe: ProbeDuty,
-    last_probe_start: Option<Instant>,
+    last_probe_start: &'a mut Option<Instant>,
     release_failure: Option<Cause>,
     scheduling_delay: Duration,
 }
@@ -478,7 +478,7 @@ impl CaseOwner<'_> {
         }
         match self.resume {
             ResumeDuty::Confirmed => {
-                failures.extend(confirm_running(self.world, deadline).await);
+                failures.extend(confirm_running(self.world, deadline, self.last_probe_start).await);
             }
             ResumeDuty::Failed(cause) => failures.push(cause),
             ResumeDuty::Sent => failures.push(Cause::ResumeUnconfirmed),
@@ -499,10 +499,8 @@ impl CaseOwner<'_> {
                             .iter()
                             .all(|cause| *cause != Cause::ProbeShutdownTimeout)
                     {
-                        if let Some(last) = self.last_probe_start {
-                            sleep_until(deadline.min(last + PROBE_INTERVAL)).await;
-                        }
-                        failures.extend(confirm_running(world, deadline).await);
+                        failures
+                            .extend(confirm_running(world, deadline, self.last_probe_start).await);
                     }
                     failures
                 },
@@ -555,12 +553,20 @@ async fn service_closed(
     matches!(AssertUnwindSafe(close).catch_unwind().await, Ok(Ok(Ok(()))))
 }
 
-async fn confirm_running(world: &dyn CaseWorld, deadline: Instant) -> Vec<Cause> {
+async fn confirm_running(
+    world: &dyn CaseWorld,
+    deadline: Instant,
+    last_start: &mut Option<Instant>,
+) -> Vec<Cause> {
     loop {
+        if let Some(last) = *last_start {
+            sleep_until(deadline.min(last + PROBE_INTERVAL)).await;
+        }
         let started = Instant::now();
         if started >= deadline {
             return vec![Cause::WorkerNotRunning];
         }
+        *last_start = Some(started);
         let probe = async {
             timeout_at(
                 deadline.min(started + Duration::from_secs(4)),
@@ -585,7 +591,6 @@ async fn confirm_running(world: &dyn CaseWorld, deadline: Instant) -> Vec<Cause>
         if running {
             return Vec::new();
         }
-        sleep_until(deadline.min(started + PROBE_INTERVAL)).await;
     }
 }
 
@@ -866,6 +871,8 @@ pub(super) fn preflight(case: Case, capabilities: Capabilities) -> Option<RunRep
 /// Drives the approved synthetic cases with separate work and cleanup limits.
 pub(super) async fn run(world: &dyn CaseWorld, case: Case, started: Instant) -> Vec<RunReport> {
     let mut reports: Vec<RunReport> = Vec::new();
+    // Only the probe schedule crosses run boundaries. Evidence stays in its run.
+    let mut last_probe_start = None;
     for number in 1..=3 {
         if started.elapsed() > Duration::from_secs(1_200) {
             if let Some(last) = reports.last_mut() {
@@ -886,7 +893,7 @@ pub(super) async fn run(world: &dyn CaseWorld, case: Case, started: Instant) -> 
             }
             break;
         }
-        let mut report = run_once(world, case).await;
+        let mut report = run_once(world, case, &mut last_probe_start).await;
         report.run = number;
         let repeat =
             report.verdict == Verdict::Unclear && report.cleanup.state == CleanupState::Resolved;
@@ -901,7 +908,11 @@ pub(super) async fn run(world: &dyn CaseWorld, case: Case, started: Instant) -> 
     reports
 }
 
-async fn run_once(world: &dyn CaseWorld, case: Case) -> RunReport {
+async fn run_once(
+    world: &dyn CaseWorld,
+    case: Case,
+    last_probe_start: &mut Option<Instant>,
+) -> RunReport {
     let mut owner = CaseOwner {
         world,
         stop: None,
@@ -910,7 +921,7 @@ async fn run_once(world: &dyn CaseWorld, case: Case) -> RunReport {
         stream_started: false,
         reboot: None,
         probe: ProbeDuty::Idle,
-        last_probe_start: None,
+        last_probe_start,
         release_failure: None,
         scheduling_delay: Duration::ZERO,
     };
@@ -1151,6 +1162,9 @@ async fn probe_work(
     log: &mut Vec<(Instant, Instant, bool)>,
 ) -> Result<(), Cause> {
     loop {
+        if let Some(last) = *last_start {
+            sleep_until(last + PROBE_INTERVAL).await;
+        }
         let started = Instant::now();
         *last_start = Some(started);
         *duty = ProbeDuty::Active;
@@ -1164,7 +1178,6 @@ async fn probe_work(
         if !duty.close(world, received + SHUTDOWN_LIMIT).await {
             return Err(Cause::ProbeShutdownTimeout);
         }
-        sleep_until(started + PROBE_INTERVAL).await;
     }
 }
 
@@ -1223,7 +1236,7 @@ async fn reboot_work(
         let probes = probe_work(
             owner.world,
             &mut owner.probe,
-            &mut owner.last_probe_start,
+            owner.last_probe_start,
             &mut probing,
         );
         tokio::pin!(probes);
