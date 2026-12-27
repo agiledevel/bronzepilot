@@ -246,26 +246,36 @@ function runStage(
   stage: string,
   invocation: TalosFixtureInvocation,
 ): string {
+  const result = captureTalosStage(runner, `Talos baseline ${stage}`, invocation);
+  if (result.status !== 0) {
+    throw new Error(`Talos baseline ${stage} process exited with status ${String(result.status)}.`);
+  }
+  return result.stdout;
+}
+
+/** Captures a bounded process result while retaining its normal exit status. */
+export function captureTalosStage(
+  runner: TalosFixtureRunner,
+  stage: string,
+  invocation: TalosFixtureInvocation,
+): TalosFixtureResult {
   let result: TalosFixtureResult;
   try {
     result = runner(invocation);
   } catch {
-    throw new Error(`Talos baseline ${stage} process could not start.`);
+    throw new Error(`${stage} process could not start.`);
   }
   if (
     result.outputLimitExceeded === true ||
     Buffer.byteLength(result.stdout) > invocation.maxOutputBytes
   ) {
-    throw new Error(`Talos baseline ${stage} output exceeded its byte limit.`);
+    throw new Error(`${stage} output exceeded its byte limit.`);
   }
   if (result.signal !== null) {
-    throw new Error(`Talos baseline ${stage} process was interrupted.`);
+    throw new Error(`${stage} process was interrupted.`);
   }
   if (result.status === null) {
-    throw new Error(`Talos baseline ${stage} process failed to start or complete.`);
+    throw new Error(`${stage} process failed to start or complete.`);
   }
-  if (result.status !== 0) {
-    throw new Error(`Talos baseline ${stage} process exited with status ${String(result.status)}.`);
-  }
-  return result.stdout;
+  return result;
 }

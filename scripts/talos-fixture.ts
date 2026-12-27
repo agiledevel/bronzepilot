@@ -16,6 +16,7 @@ const run: TalosFixtureRunner = (invocation) => {
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: invocation.maxOutputBytes,
+    timeout: invocation.timeoutMs,
   });
   return {
     status: child.error === undefined ? child.status : null,

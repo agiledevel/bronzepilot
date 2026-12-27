@@ -285,15 +285,110 @@ pub enum Expected {
 
 /// Derives the expected reboot result from independent input only. Each outage
 /// spans the start of the last failed probe to the first fresh snapshot.
-pub fn expected_reboot(_outages: &[Span], _attempts: Option<&[Attempt]>) -> Expected {
-    panic!("unfilled #40: expected_reboot")
+pub fn expected_reboot(outages: &[Span], attempts: Option<&[Attempt]>) -> Expected {
+    let ordered = |span: Span| span.from <= span.to;
+    if outages.iter().any(|span| !ordered(*span)) {
+        return Expected::BadObservation;
+    }
+    let Some(attempts) = attempts.filter(|entries| !entries.is_empty()) else {
+        return Expected::Pending;
+    };
+    let attempt_limit = Duration::from_secs(15);
+    if attempts.len() > 3
+        || attempts.iter().any(|attempt| {
+            !ordered(attempt.started)
+                || attempt.deadline.is_some_and(|deadline| {
+                    !ordered(deadline)
+                        || deadline.to < attempt.started.from + attempt_limit
+                        || deadline.from > attempt.started.to + attempt_limit
+                })
+                || attempt.failed.is_some_and(|failure| {
+                    !ordered(failure)
+                        || failure.to < attempt.started.from
+                        || attempt
+                            .deadline
+                            .is_some_and(|deadline| failure.from > deadline.to)
+                })
+        })
+    {
+        return Expected::BadObservation;
+    }
+    if attempts.iter().any(|attempt| attempt.deadline.is_none()) {
+        return Expected::Pending;
+    }
+    let [outage] = outages else {
+        return Expected::Unclear;
+    };
+    let margin = Duration::from_secs(5);
+    if attempts.iter().any(|attempt| {
+        attempt
+            .deadline
+            .is_some_and(|deadline| deadline.from >= outage.to + margin)
+            && attempt
+                .failed
+                .is_none_or(|failed| failed.from >= outage.to + margin)
+    }) {
+        Expected::Recovery
+    } else if attempts
+        .get(2)
+        .and_then(|attempt| attempt.deadline)
+        .is_some_and(|deadline| outage.from >= deadline.to + margin)
+    {
+        Expected::Exhaustion
+    } else {
+        Expected::Unclear
+    }
 }
 
-/// Judges the reboot stream against an already computed expectation. Keeps the
-/// interruption shape: at least two data events with a status change before the
-/// marker, and a marker that repeats sequence and generation.
-pub fn judge_reboot(_stream: Timeline<'_>, _expected: Expected) -> Verdict {
-    panic!("unfilled #40: judge_reboot")
+fn reboot_interruption(stream: Timeline<'_>) -> Option<(&Received, &Received, &[Received])> {
+    let (previous, marker, after) = interruption(stream)?;
+    let first = &stream.events.first()?.event;
+    let before = stream
+        .events
+        .iter()
+        .take_while(|entry| entry.at <= marker.at && entry.event.state != TalosProbeState::Stale);
+    before
+        .skip(1)
+        .any(|entry| entry.event.stage != first.stage || entry.event.ready != first.ready)
+        .then_some((previous, marker, after))
+}
+
+fn replaces(previous: &Received, replacement: &Received, session_id: &str) -> bool {
+    let next = |before: &str, after: &str| {
+        before
+            .parse::<u64>()
+            .ok()
+            .and_then(|value| value.checked_add(1))
+            .is_some_and(|value| after.parse::<u64>() == Ok(value))
+    };
+    initial(&replacement.event, session_id)
+        && next(&previous.event.sequence, &replacement.event.sequence)
+        && next(&previous.event.generation, &replacement.event.generation)
+}
+
+/// Judges the buffered stream result after the independent expectation is fixed.
+pub fn judge_reboot(stream: Timeline<'_>, expected: Expected) -> Verdict {
+    let Some((previous, marker, after)) = reboot_interruption(stream) else {
+        return Verdict::Failed;
+    };
+    let cutoff = marker.at + Duration::from_secs(52);
+    let recovery = matches!(after, [replacement] if replacement.at <= cutoff
+        && replaces(previous, replacement, stream.session_id))
+        && stream.end.is_none();
+    let exhaustion = after.is_empty()
+        && stream
+            .end
+            .is_some_and(|end| (marker.at..=cutoff).contains(&end.at) && is_unavailable(&end.end));
+    if !recovery && !exhaustion {
+        return Verdict::Failed;
+    }
+    match expected {
+        Expected::Recovery if recovery => Verdict::Pass,
+        Expected::Exhaustion if exhaustion => Verdict::Pass,
+        Expected::Unclear => Verdict::Unclear,
+        Expected::Pending => Verdict::Pending,
+        _ => Verdict::Failed,
+    }
 }
 
 /// What was observed about a cancellation during reconnect.
@@ -310,6 +405,36 @@ pub struct Cancellation {
 }
 
 /// Judges TP12 from the stream and the entry observation.
-pub fn judge_cancellation(_stream: Timeline<'_>, _observed: Cancellation) -> Verdict {
-    panic!("unfilled #40: judge_cancellation")
+pub fn judge_cancellation(stream: Timeline<'_>, observed: Cancellation) -> Verdict {
+    let Some((previous, marker, after)) = reboot_interruption(stream) else {
+        return Verdict::Failed;
+    };
+    let Some(end) = stream.end else {
+        return Verdict::Failed;
+    };
+    let Some(entered) = observed.entered else {
+        return Verdict::Pending;
+    };
+    if marker.at > observed.stop_called
+        || entered > observed.stop_called
+        || observed
+            .left
+            .is_some_and(|left| left <= observed.stop_called)
+        || !observed.reboot_running_at_stop
+        || !(observed.stop_called..=observed.stop_called + Duration::from_secs(5)).contains(&end.at)
+    {
+        return Verdict::Failed;
+    }
+    match (&end.end, after) {
+        (End::Clean, []) => Verdict::Pending,
+        (End::Cancelled, []) => Verdict::Pass,
+        (End::Cancelled, [replacement])
+            if replacement.at >= observed.stop_called
+                && replacement.at <= end.at
+                && replaces(previous, replacement, stream.session_id) =>
+        {
+            Verdict::Unclear
+        }
+        _ => Verdict::Failed,
+    }
 }

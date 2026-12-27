@@ -21,7 +21,7 @@ use bronzepilot::contracts::{TalosProbeEventDto, TalosProbeState};
 use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::{
-    io::AsyncRead,
+    io::{AsyncRead, AsyncReadExt},
     sync::{mpsc, oneshot},
     time::{Instant, sleep_until, timeout, timeout_at},
 };
@@ -308,6 +308,8 @@ struct CaseOwner<'a> {
     resume: ResumeDuty,
     stop_unconfirmed: bool,
     stream_started: bool,
+    reboot: Option<OwnedReboot>,
+    probe: ProbeDuty,
     scheduling_delay: Duration,
 }
 
@@ -460,6 +462,28 @@ impl CaseOwner<'_> {
     }
 
     async fn cleanup(&mut self, deadline: Instant) -> Vec<Cause> {
+        if let Some(reboot) = self.reboot.as_mut() {
+            let world = self.world;
+            let (mut failures, stream_closed) = tokio::join!(
+                async {
+                    let mut failures = self.probe.cleanup(world, deadline).await;
+                    let reaped = reboot.reap(deadline, &mut failures).await;
+                    if reaped
+                        && failures
+                            .iter()
+                            .all(|cause| *cause != Cause::ProbeShutdownTimeout)
+                    {
+                        failures.extend(confirm_running(world, deadline).await);
+                    }
+                    failures
+                },
+                service_closed(deadline, || world.shutdown_stream()),
+            );
+            if !stream_closed {
+                failures.push(Cause::StreamShutdownTimeout);
+            }
+            return failures;
+        }
         let stream = if self.stream_started {
             Some(self.world)
         } else {
@@ -648,7 +672,11 @@ impl Capture {
     }
 }
 
-async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
+async fn work(
+    owner: &mut CaseOwner<'_>,
+    case: Case,
+    observations: Option<mpsc::UnboundedReceiver<Observed>>,
+) -> Result<Judged, Cause> {
     let origin = Instant::now();
     let session_id = owner.world.session_id();
     owner.stream_started = true;
@@ -669,6 +697,9 @@ async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
     let first = stream.events.first().ok_or(Cause::BadResult)?;
     if first.at > Duration::from_secs(30) || !evidence::initial(&first.event, &session_id) {
         return Err(Cause::BadResult);
+    }
+    if let Some(observations) = observations {
+        return reboot_work(owner, &mut stream, &session_id, observations, case).await;
     }
     let mut current = first.at;
     if case == Case::Idle {
@@ -773,49 +804,75 @@ pub(super) fn preflight(case: Case, capabilities: Capabilities) -> Option<RunRep
 }
 
 /// Drives the approved synthetic cases with separate work and cleanup limits.
-pub(super) async fn run(world: &dyn CaseWorld, case: Case) -> RunReport {
+pub(super) async fn run(world: &dyn CaseWorld, case: Case) -> Vec<RunReport> {
+    let mut reports = Vec::new();
+    for number in 1..=3 {
+        let mut report = run_once(world, case).await;
+        report.run = number;
+        let repeat =
+            report.verdict == Verdict::Unclear && report.cleanup.state == CleanupState::Resolved;
+        if repeat && number == 3 {
+            report.verdict = Verdict::Failed;
+        }
+        reports.push(report);
+        if !repeat {
+            break;
+        }
+    }
+    reports
+}
+
+async fn run_once(world: &dyn CaseWorld, case: Case) -> RunReport {
     let mut owner = CaseOwner {
         world,
         stop: None,
         resume: ResumeDuty::None,
         stop_unconfirmed: false,
         stream_started: false,
+        reboot: None,
+        probe: ProbeDuty::Idle,
         scheduling_delay: Duration::ZERO,
     };
     let (work_limit, cleanup_limit) = match case {
         Case::Idle => (105, 15),
+        Case::Reboot | Case::Cancellation => (270, 330),
         _ => (140, 280),
     };
-    let capabilities = catch_unwind(AssertUnwindSafe(|| Capabilities {
-        observes_attempts: false,
-        binds_signals: matches!(case, Case::StallExhaustion | Case::StallResume)
-            && world.binds_signals(),
-    }));
-    let driven = match capabilities {
-        Ok(capabilities) => {
-            if let Some(report) = preflight(case, capabilities) {
-                return report;
-            }
-            AssertUnwindSafe(timeout(
-                Duration::from_secs(work_limit),
-                work(&mut owner, case),
-            ))
-            .catch_unwind()
-            .await
+    let driven = AssertUnwindSafe(async {
+        let observations = if matches!(case, Case::Reboot | Case::Cancellation) {
+            world.observe_attempts()
+        } else {
+            None
+        };
+        let capabilities = Capabilities {
+            observes_attempts: observations.is_some(),
+            binds_signals: matches!(case, Case::StallExhaustion | Case::StallResume)
+                && world.binds_signals(),
+        };
+        if let Some(report) = preflight(case, capabilities) {
+            return Err(report);
         }
-        Err(panic) => Err(panic),
-    };
+        Ok(timeout(
+            Duration::from_secs(work_limit),
+            work(&mut owner, case, observations),
+        )
+        .await)
+    })
+    .catch_unwind()
+    .await;
     let (mut verdict, mut stage, mut cause, mut millis) = match driven {
-        Ok(Ok(Ok(judged))) => {
-            let cause = if judged.verdict == Verdict::Failed {
-                Cause::BadResult
-            } else {
-                Cause::None
+        Ok(Err(report)) => return report,
+        Ok(Ok(Ok(Ok(judged)))) => {
+            let cause = match judged.verdict {
+                Verdict::Failed => Cause::BadResult,
+                Verdict::Unclear => Cause::UnclearOutage,
+                Verdict::Pending => Cause::AttemptsUnobserved,
+                Verdict::Pass | Verdict::Review => Cause::None,
             };
             (judged.verdict, Stage::Judge, cause, judged.millis)
         }
-        Ok(Ok(Err(cause))) => (Verdict::Failed, Stage::Work, cause, BTreeMap::new()),
-        Ok(Err(_)) => (
+        Ok(Ok(Ok(Err(cause)))) => (Verdict::Failed, Stage::Work, cause, BTreeMap::new()),
+        Ok(Ok(Err(_))) => (
             Verdict::Failed,
             Stage::Work,
             Cause::WorkTimeout,
@@ -851,4 +908,318 @@ pub(super) async fn run(world: &dyn CaseWorld, case: Case) -> RunReport {
         cleanup: Cleanup { state, failures },
         millis,
     }
+}
+
+const REBOOT_HORIZON: Duration = Duration::from_secs(52);
+const TICK: Duration = Duration::from_millis(1);
+
+struct OwnedReboot {
+    started: Instant,
+    exit: oneshot::Receiver<bool>,
+    observed_exit: Option<Result<bool, ()>>,
+    drain: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+impl OwnedReboot {
+    fn start(world: &dyn CaseWorld) -> Self {
+        let started = Instant::now();
+        let RebootChild { mut stderr, exited } = world.start_reboot();
+        let drain = tokio::spawn(async move {
+            let mut retained = [0; 8192];
+            let mut len = 0;
+            let mut discard = [0; 4096];
+            loop {
+                let read = if len < retained.len() {
+                    let read = stderr.read(&mut retained[len..]).await?;
+                    len += read;
+                    read
+                } else {
+                    stderr.read(&mut discard).await?
+                };
+                if read == 0 {
+                    return Ok(());
+                }
+            }
+        });
+        Self {
+            started,
+            exit: exited,
+            observed_exit: None,
+            drain,
+        }
+    }
+
+    fn running(&mut self) -> bool {
+        if self.observed_exit.is_some() {
+            return false;
+        }
+        match self.exit.try_recv() {
+            Ok(success) => {
+                self.observed_exit = Some(Ok(success));
+                false
+            }
+            Err(oneshot::error::TryRecvError::Empty) => true,
+            Err(oneshot::error::TryRecvError::Closed) => {
+                self.observed_exit = Some(Err(()));
+                false
+            }
+        }
+    }
+
+    async fn reap(&mut self, deadline: Instant, failures: &mut Vec<Cause>) -> bool {
+        let limit = deadline.min(self.started + Duration::from_secs(300));
+        let exited = match self.observed_exit {
+            Some(result) => result.ok(),
+            None => timeout_at(limit, &mut self.exit)
+                .await
+                .ok()
+                .and_then(Result::ok),
+        };
+        let Some(success) = exited else {
+            failures.push(Cause::RebootClientRunning);
+            return false;
+        };
+        let drain_limit = deadline.min(Instant::now() + Duration::from_secs(1));
+        if !success
+            || !matches!(
+                timeout_at(drain_limit, &mut self.drain).await,
+                Ok(Ok(Ok(())))
+            )
+        {
+            failures.push(Cause::RebootFailed);
+        }
+        true
+    }
+}
+
+impl Drop for OwnedReboot {
+    fn drop(&mut self) {
+        self.drain.abort();
+    }
+}
+
+enum ProbeDuty {
+    Idle,
+    Active,
+    Unconfirmed,
+}
+
+impl ProbeDuty {
+    async fn close(&mut self, world: &dyn CaseWorld, deadline: Instant) -> bool {
+        if service_closed(deadline, || world.shutdown_probe()).await {
+            *self = Self::Idle;
+            true
+        } else {
+            *self = Self::Unconfirmed;
+            false
+        }
+    }
+
+    async fn cleanup(&mut self, world: &dyn CaseWorld, deadline: Instant) -> Vec<Cause> {
+        if matches!(self, Self::Active) {
+            self.close(world, deadline).await;
+        }
+        if matches!(self, Self::Unconfirmed) {
+            vec![Cause::ProbeShutdownTimeout]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+async fn probe_work(
+    world: &dyn CaseWorld,
+    duty: &mut ProbeDuty,
+    log: &mut Vec<(Instant, Instant, bool)>,
+) -> Result<(), Cause> {
+    loop {
+        let started = Instant::now();
+        *duty = ProbeDuty::Active;
+        let reply = timeout(Duration::from_secs(4), world.start_probe()).await;
+        let received = Instant::now();
+        log.push((
+            started,
+            received,
+            matches!(reply, Ok(Ok(probe)) if probe.fresh),
+        ));
+        if !duty.close(world, received + SHUTDOWN_LIMIT).await {
+            return Err(Cause::ProbeShutdownTimeout);
+        }
+        sleep_until(started + Duration::from_secs(1)).await;
+    }
+}
+
+fn outage_spans(
+    log: &[(Instant, Instant, bool)],
+    origin: Instant,
+    cutoff: Instant,
+) -> Vec<evidence::Span> {
+    let mut failed = None;
+    let mut outages = Vec::new();
+    for &(started, received, fresh) in log {
+        if started >= cutoff || received > cutoff {
+            continue;
+        }
+        if fresh {
+            if let Some(last) = failed.take() {
+                outages.push(evidence::Span {
+                    from: last,
+                    to: received - origin,
+                });
+            }
+        } else {
+            failed = Some(started - origin);
+        }
+    }
+    if failed.is_some() {
+        // An unfinished outage cannot establish recovery or exhaustion.
+        outages.clear();
+    }
+    outages
+}
+
+async fn reboot_work(
+    owner: &mut CaseOwner<'_>,
+    stream: &mut Capture,
+    session_id: &str,
+    mut observations: mpsc::UnboundedReceiver<Observed>,
+    case: Case,
+) -> Result<Judged, Cause> {
+    use evidence::{Attempt, Span};
+    owner.reboot = Some(OwnedReboot::start(owner.world));
+    let reboot_at = owner.reboot.as_ref().ok_or(Cause::ActionFailed)?.started;
+    stream
+        .during(owner.world.work_gate())
+        .await?
+        .map_err(|_| Cause::ActionFailed)?;
+    let mut attempts: Vec<Attempt> = Vec::new();
+    let mut probing = Vec::new();
+    let mut marker = None;
+    let mut entered = None;
+    let mut observations_open = true;
+    let mut observations_seen = 0;
+    let mut stop_called = None;
+
+    {
+        let probes = probe_work(owner.world, &mut owner.probe, &mut probing);
+        tokio::pin!(probes);
+        loop {
+            if marker.is_none() {
+                marker = stream
+                    .events
+                    .iter()
+                    .find(|received| received.event.state == TalosProbeState::Stale)
+                    .map(|received| stream.origin + received.at);
+                if marker.is_some_and(|at| at > reboot_at + Duration::from_secs(180)) {
+                    return Err(Cause::MarkerMissing);
+                }
+                if marker.is_none() && stream.end.is_some() {
+                    return Err(Cause::BadResult);
+                }
+            }
+            let cutoff = marker.map(|at| at + REBOOT_HORIZON);
+            let stop_at: Option<Instant> = stop_called;
+            let deadline = stop_at
+                .map(|at| at + Duration::from_secs(5))
+                .or(cutoff)
+                .unwrap_or(reboot_at + Duration::from_secs(180));
+
+            if case == Case::Cancellation && marker.is_some() && stop_at.is_none() {
+                if stream.end.is_some() {
+                    return Err(Cause::BadResult);
+                }
+                if entered.is_some() && observations.is_empty() {
+                    let at = Instant::now();
+                    if !owner.reboot.as_mut().is_some_and(OwnedReboot::running)
+                        || !owner.world.stop_stream()
+                    {
+                        return Err(Cause::ActionFailed);
+                    }
+                    stop_called = Some(at);
+                    continue;
+                }
+            }
+            if stop_called.is_some() && stream.end.is_some() {
+                break;
+            }
+            tokio::select! {
+                biased;
+                result = stream.receive(), if Instant::now() <= deadline => result?,
+                event = observations.recv(), if observations_open && Instant::now() <= deadline => {
+                    let Some(event) = event else {
+                        observations_open = false;
+                        continue;
+                    };
+                    if Instant::now() > deadline {
+                        continue;
+                    }
+                    observations_seen += 1;
+                    if observations_seen > 24 {
+                        return Err(Cause::BadResult);
+                    }
+                    let offset = |instant: Instant| instant.saturating_duration_since(stream.origin);
+                    let bounds = |(from, to)| Span { from: offset(from), to: offset(to) };
+                    match event {
+                        Observed::AttemptStarted { started, deadline } => {
+                            if attempts.len() == 3 {
+                                return Err(Cause::BadResult);
+                            }
+                            attempts.push(Attempt { started: bounds(started), deadline: deadline.map(bounds), failed: None });
+                            if stop_called.is_none() {
+                                entered = Some(Instant::now());
+                            }
+                        }
+                        Observed::AttemptFailed { at } => {
+                            attempts.last_mut().ok_or(Cause::BadResult)?.failed = Some(bounds(at));
+                            if stop_called.is_none() {
+                                entered = None;
+                            }
+                        }
+                        Observed::BackoffEntered if stop_called.is_none() => entered = Some(Instant::now()),
+                        Observed::BackoffLeft if stop_called.is_none() => entered = None,
+                        Observed::BackoffEntered | Observed::BackoffLeft => {}
+                    }
+                }
+                result = &mut probes, if case == Case::Reboot && Instant::now() <= deadline => result?,
+                () = sleep_until(deadline + TICK) => break,
+            }
+        }
+    }
+    let marker = marker.ok_or(Cause::MarkerMissing)?;
+    let mut millis = BTreeMap::new();
+    evidence::measure(&mut millis, "interrupt_to_marker", marker - reboot_at);
+    let verdict = if case == Case::Cancellation {
+        if let Some(stop) = stop_called {
+            evidence::judge_cancellation(
+                stream.timeline(session_id),
+                evidence::Cancellation {
+                    entered: entered.map(|at| at - stream.origin),
+                    left: None,
+                    stop_called: stop - stream.origin,
+                    reboot_running_at_stop: true,
+                },
+            )
+        } else {
+            Verdict::Pending
+        }
+    } else {
+        let cutoff = marker + REBOOT_HORIZON;
+        // Freeze the independent evidence before reading the buffered result.
+        let outages = outage_spans(&probing, stream.origin, cutoff);
+        let expected = evidence::expected_reboot(&outages, Some(&attempts));
+        let offset = cutoff - stream.origin;
+        let timeline = Timeline {
+            events: &stream.events[..stream.events.partition_point(|event| event.at <= offset)],
+            end: stream.end.as_ref().filter(|end| end.at <= offset),
+            session_id,
+        };
+        let verdict = evidence::judge_reboot(timeline, expected);
+        if matches!(verdict, Verdict::Pass | Verdict::Unclear | Verdict::Pending)
+            && timeline.end.is_none()
+        {
+            stream.stop(owner).await?;
+        }
+        verdict
+    };
+    Ok(Judged { verdict, millis })
 }
