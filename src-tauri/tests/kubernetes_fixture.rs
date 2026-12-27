@@ -36,7 +36,6 @@ use bronzepilot::{
     storage::{StorageRuntime, validate_kubeconfig},
 };
 use secrecy::{SecretBox, SecretString};
-use tokio::process::Command;
 use zeroize::Zeroizing;
 
 use admission::{
@@ -65,6 +64,11 @@ const MAX_CREDENTIAL_BYTES: u64 = 4 * 1024 * 1024;
 #[tokio::test]
 #[ignore = "requires the allowlisted Talos/Kubernetes fixture"]
 async fn live_fixture_sets_up_restricted_reader_and_cleans_up_by_uid() {
+    assert_eq!(
+        std::env::consts::OS,
+        "linux",
+        "the fixture socket authority requires Linux"
+    );
     assert!(
         std::env::var_os("KUBECONFIG").is_none(),
         "the live harness must not inherit ambient kube configuration"
@@ -326,15 +330,7 @@ async fn run_live_watch_case(
     })).await?;
     println!("live watch: add, status change, delete, and same-name recreation passed");
 
-    let (inspect, reset) = fixture_socket_commands();
-    let remaining = owned.remaining_names();
-    owned.interrupt_sockets(inspect, reset, CommandLimits::LIVE, ReaderWatch {
-        sessions,
-        session_id: reader_session_id,
-        subscription_id: &subscription_id,
-        latched: &|cutoff| report(format_args!("Fixture socket command unresolved. Reader cutoff {cutoff:?}. Cleanup unresolved. Remaining objects {remaining:?}.")),
-        overdue: &|failure| report(format_args!("Fixture reader join overdue ({failure:?}). Operator escalation required.")),
-    }).await?;
+    interrupt_fixture_watch(owned, sessions, reader_session_id, &subscription_id).await?;
     let resumed_uid = owned.create_watch_pod(WatchPod::Resumed).await?;
     owned
         .wait(wait_for_resumed_watch_pod(
@@ -357,35 +353,81 @@ async fn run_live_watch_case(
     Ok(())
 }
 
-fn fixture_socket_commands() -> (Command, Command) {
-    let mut inspect = Command::new("sudo");
-    inspect.args([
-        "-n",
-        "ss",
-        "-H",
-        "-nt",
-        "state",
-        "established",
-        "dst",
-        "10.79.0.1",
-        "dport",
-        "=",
-        ":6443",
-    ]);
-    let mut reset = Command::new("sudo");
-    reset.args([
-        "-n",
-        "ss",
-        "-K",
-        "state",
-        "established",
-        "dst",
-        "10.79.0.1",
-        "dport",
-        "=",
-        ":6443",
-    ]);
-    (inspect, reset)
+#[cfg(target_os = "linux")]
+async fn interrupt_fixture_watch(
+    owned: &mut OwnedFixture,
+    sessions: &KubernetesSessionStore,
+    reader_session_id: &str,
+    subscription_id: &str,
+) -> Result<(), Failure> {
+    let remaining = owned.remaining_names();
+    use f4::{Client, ExistingReporter, LiveReport, LiveTransport};
+    let output = LiveReport::open().map_err(|_| socket_failure())?;
+    let mut reporter = ExistingReporter { output: &output };
+    let mut client = Client::new(LiveTransport::default());
+    let mut lifecycle = LiveCutoff {
+        sessions,
+        output: &output,
+    };
+    owned.interrupt_sockets_f4(&mut client, CommandLimits::LIVE, ReaderWatch {
+        sessions,
+        session_id: reader_session_id,
+        subscription_id,
+        latched: &|cutoff| output.note(format_args!("Fixture socket command unresolved. Reader cutoff {cutoff:?}. Cleanup unresolved. Remaining objects {remaining:?}.\n")),
+        overdue: &|failure| output.note(format_args!("Fixture reader join overdue ({failure:?}). Operator escalation required.\n")),
+    }, &mut reporter, &mut lifecycle).await
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn interrupt_fixture_watch(
+    _owned: &mut OwnedFixture,
+    _sessions: &KubernetesSessionStore,
+    _reader_session_id: &str,
+    _subscription_id: &str,
+) -> Result<(), Failure> {
+    Err(socket_failure())
+}
+
+fn socket_failure() -> Failure {
+    Failure {
+        step: ownership::Step::SocketCommand,
+        cause: ownership::Cause::Failed,
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct LiveCutoff<'a> {
+    sessions: &'a KubernetesSessionStore,
+    output: &'a f4::LiveReport,
+}
+
+#[cfg(target_os = "linux")]
+impl<'a> f4::UnresolvedLifecycle for LiveCutoff<'a> {
+    type Join = std::pin::Pin<Box<dyn Future<Output = ()> + 'a>>;
+
+    fn stop_and_cutoff(&mut self, session: &str, subscription: &str) -> command::ReaderCutoff {
+        if matches!(
+            self.sessions.cancel_pod_watch(session, subscription),
+            Ok(true)
+        ) {
+            command::ReaderCutoff::Closed
+        } else {
+            command::ReaderCutoff::Unproved
+        }
+    }
+
+    fn escalate(&mut self, _cutoff: command::ReaderCutoff) {}
+
+    fn begin_join(&mut self, session: &str) -> Self::Join {
+        let session = session.to_owned();
+        let sessions = self.sessions;
+        let output = self.output;
+        Box::pin(async move {
+            if !matches!(sessions.close(&session).await, Ok(true)) {
+                output.note(format_args!("Fixture reader session join unproved.\n"));
+            }
+        })
+    }
 }
 
 async fn wait_for_resumed_watch_pod(

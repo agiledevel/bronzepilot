@@ -35,8 +35,8 @@ export type SocketDecision =
 
 const endpoint = "10.79.0.1:6443";
 const filter = ["state", "established", "dst", "10.79.0.1", "dport", "=", ":6443"];
-const inspectArgs = ["-n", "ss", "-H", "-nt", ...filter];
-const resetArgs = ["-n", "ss", "-K", ...filter];
+const inspectArgs = ["-H", "-nt", ...filter];
+const resetArgs = ["-K", ...filter];
 const socketFields = [
   "owner",
   "process",
