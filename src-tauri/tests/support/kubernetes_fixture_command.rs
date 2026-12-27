@@ -7,6 +7,7 @@
 //!
 //! Contract stub: the implementer fills the functions.
 
+use super::ownership::Failure;
 use std::{io, process::ExitStatus, time::Duration};
 
 use bronzepilot::kubernetes::KubernetesSessionStore;
@@ -71,6 +72,11 @@ pub(super) struct ReaderWatch<'a> {
     /// before any await or attempt to end or reap the command. Never called
     /// for a certain end.
     pub(super) latched: &'a dyn Fn(),
+    /// The deadline report of a stuck join. Called once, five seconds after the
+    /// join of the reader's session began, only while that join is still
+    /// pending, with the socket command step and an unresolved cause. The same
+    /// join stays owned and awaited afterwards and dispatch stays closed.
+    pub(super) overdue: &'a dyn Fn(&Failure),
 }
 
 /// Supervises one spawn result. `on_uncertain` runs once, as soon as the end is

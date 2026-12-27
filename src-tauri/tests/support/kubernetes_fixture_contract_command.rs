@@ -344,6 +344,7 @@ fn no_reader(sessions: &KubernetesSessionStore) -> ReaderWatch<'_> {
         session_id: "none",
         subscription_id: "none",
         latched: &|| {},
+        overdue: &|_| {},
     }
 }
 
@@ -573,6 +574,7 @@ impl Reader {
             session_id: &self.session_id,
             subscription_id: &self.subscription_id,
             latched,
+            overdue: &|_| {},
         }
     }
 
@@ -867,6 +869,216 @@ async fn a_join_held_past_its_deadlines_is_retained_until_it_completes() {
     assert_eq!(failure.cleanup.map(|f| f.cause), Some(Cause::Unresolved));
     assert_eq!(api.requests().len(), at_latch.get().0);
     assert_eq!(api.requests().len(), admin_sent);
+}
+
+/// The final shutdown limit of the live harness.
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
+
+/// Attaches a delivery task that ends only when released, and sets the flag.
+fn held_delivery(reader: &Reader) -> (tokio::sync::oneshot::Sender<()>, Arc<AtomicBool>) {
+    let (release, held) = tokio::sync::oneshot::channel::<()>();
+    let finished = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&finished);
+    let mut delivery = Some(tokio::spawn(async move {
+        let _ = held.await;
+        flag.store(true, Ordering::SeqCst);
+    }));
+    reader
+        .sessions
+        .attach_watch_delivery(&reader.session_id, &reader.subscription_id, &mut delivery)
+        .unwrap_or_else(|_| panic!("the delivery task must attach"));
+    (release, finished)
+}
+
+/// Waits until a join of the reader's session has begun, seen in the product
+/// registry: the entry is removed before its tasks are awaited. Signals
+/// cancellation, so call it only once the watch is already cancelled.
+async fn join_start(sessions: &KubernetesSessionStore, session: &str, watch: &str) -> Instant {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while sessions.cancel_pod_watch(session, watch).is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the join of the reader session must begin"));
+    Instant::now()
+}
+
+/// Waits for the deadline report and checks that it came at the limit.
+async fn reported_at_the_limit(reports: &RefCell<Vec<Failure>>, start: Instant) {
+    tokio::time::timeout(SHUTDOWN_LIMIT + Duration::from_secs(3), async {
+        while reports.borrow().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no report of the pending join at its deadline"));
+    let after = start.elapsed();
+    assert!(
+        after >= SHUTDOWN_LIMIT - Duration::from_millis(100)
+            && after <= SHUTDOWN_LIMIT + Duration::from_millis(1500),
+        "reported after {after:?}"
+    );
+    assert_eq!(
+        *reports.borrow(),
+        [Failure {
+            step: Step::SocketCommand,
+            cause: Cause::Unresolved,
+        }]
+    );
+}
+
+/// Passes without harness code: the start and the deadline of a held join are
+/// observable, and the same join completes after release. A join dropped at its
+/// deadline cannot be taken up again through the registry.
+#[tokio::test]
+async fn control_a_held_join_is_observable_and_a_dropped_one_is_lost() {
+    let reader_a = reader().await;
+    let (release, finished) = held_delivery(&reader_a);
+    let (sessions, session) = (&reader_a.sessions, reader_a.session_id.as_str());
+    let watch = reader_a.subscription_id.as_str();
+    assert_eq!(sessions.cancel_pod_watch(session, watch), Ok(true));
+    let reports = RefCell::new(Vec::new());
+    let retained = async {
+        let mut join = std::pin::pin!(sessions.close(session));
+        assert!(
+            tokio::time::timeout(SHUTDOWN_LIMIT, &mut join)
+                .await
+                .is_err()
+        );
+        reports.borrow_mut().push(Failure {
+            step: Step::SocketCommand,
+            cause: Cause::Unresolved,
+        });
+        assert_eq!(join.await, Ok(true));
+        assert!(finished.load(Ordering::SeqCst));
+    };
+    let observer = async {
+        let start = join_start(sessions, session, watch).await;
+        reported_at_the_limit(&reports, start).await;
+        assert!(release.send(()).is_ok());
+    };
+    tokio::join!(retained, observer);
+    reader_a.server.stop().await;
+
+    let reader_b = reader().await;
+    let (release, finished) = held_delivery(&reader_b);
+    let join = reader_b.sessions.close(&reader_b.session_id);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), join)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        reader_b.sessions.close(&reader_b.session_id).await,
+        Ok(false)
+    );
+    assert!(!finished.load(Ordering::SeqCst), "detached, still running");
+    assert!(release.send(()).is_ok());
+    reader_b.server.stop().await;
+}
+
+/// The delivery gate stays closed from the observed start of the join until
+/// after the five-second report. The watchdog is separate from that limit.
+#[tokio::test]
+async fn a_join_pending_at_the_shutdown_limit_is_reported_unresolved_and_retained() {
+    let directory = scratch();
+    let reset_marker = directory.path().join("reset-ran");
+    let again_marker = directory.path().join("again");
+    let api = Api::new();
+    let latches = Cell::new(0);
+    let at_latch = Cell::new((0, 0));
+    let reports = RefCell::new(Vec::new());
+    let returned = Cell::new(false);
+    let run = owned(&api, limits(), async |fixture| {
+        fixture.create_watch_pod(WatchPod::Primary).await?;
+        let mut reader = reader().await;
+        reader.settle(Reconnect::Established).await;
+        let (release, finished) = held_delivery(&reader);
+        let server = &reader.server;
+        let latch = || {
+            latches.set(latches.get() + 1);
+            at_latch.set((api.requests().len(), server.requests().len()));
+        };
+        let overdue = |failure: &Failure| {
+            reports.borrow_mut().push(*failure);
+        };
+        let admin_sent = api.requests().len();
+        let interrupted = async {
+            let watch = ReaderWatch {
+                overdue: &overdue,
+                ..reader.watch(&latch)
+            };
+            let ended = fixture
+                .interrupt_sockets(sh(HANG), sh(marker_script(&reset_marker)), prompt(), watch)
+                .await;
+            returned.set(true);
+            assert!(
+                finished.load(Ordering::SeqCst),
+                "returned while a reader task was still running"
+            );
+            ended
+        };
+        let gate = async {
+            while latches.get() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let start = join_start(
+                &reader.sessions,
+                &reader.session_id,
+                &reader.subscription_id,
+            )
+            .await;
+            reported_at_the_limit(&reports, start).await;
+            // Past the report: still pending, and nothing further was started.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert!(!returned.get(), "the join was given up at its deadline");
+            assert_eq!(latches.get(), 1);
+            assert_eq!(reports.borrow().len(), 1);
+            assert_eq!(api.requests().len(), admin_sent, "no further API call");
+            assert_eq!(
+                (api.requests().len(), server.requests().len()),
+                at_latch.get()
+            );
+            assert!(!reset_marker.exists(), "no second command");
+            assert!(release.send(()).is_ok());
+        };
+        let (ended, ()) = tokio::join!(interrupted, gate);
+        assert!(ended.is_err());
+        assert_eq!(
+            reader.receiver.terminal.try_recv(),
+            Ok(PodWatchEnd::Stopped)
+        );
+        // The completed join reopens nothing.
+        assert!(
+            fixture
+                .mark_watch_pod_running(WatchPod::Primary)
+                .await
+                .is_err()
+        );
+        assert!(fixture.delete_watch_pod(WatchPod::Primary).await.is_err());
+        assert!(fixture.create_watch_pod(WatchPod::Resumed).await.is_err());
+        assert!(fixture.remove_list_pods().await.is_err());
+        let again = fixture
+            .interrupt_sockets(
+                sh(marker_script(&again_marker)),
+                sh("exit 0"),
+                quick(),
+                no_reader(&reader.sessions),
+            )
+            .await;
+        assert!(again.is_err());
+        reader.server.stop().await;
+        ended
+    });
+    let failure = failed(
+        tokio::time::timeout(Duration::from_secs(40), run)
+            .await
+            .unwrap_or_else(|_| panic!("watchdog: the released join did not end the run")),
+    );
+    assert_eq!(failure.cleanup.map(|f| f.cause), Some(Cause::Unresolved));
+    assert_eq!(api.requests().len(), at_latch.get().0);
+    assert!(!reset_marker.exists() && !again_marker.exists());
 }
 
 #[tokio::test]
