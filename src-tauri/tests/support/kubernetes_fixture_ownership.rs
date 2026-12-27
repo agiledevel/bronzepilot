@@ -4,14 +4,35 @@
 //! the harness reads the namespace, the named objects and one Pod page (limit
 //! 500); any ambiguity means no further delete. Every delete carries a UID
 //! precondition. A create or delete in flight is never dropped.
-//!
-//! Contract stub: the implementer fills the functions.
 
-use std::{fmt, time::Duration};
+use std::{collections::BTreeMap, fmt, future::pending, panic::AssertUnwindSafe, time::Duration};
 
-use tokio::sync::watch;
+use futures_util::FutureExt;
+use k8s_openapi::api::{
+    authentication::v1::{TokenRequest, TokenRequestSpec},
+    core::v1::{Container, Namespace, Pod, PodSpec, PodStatus, ServiceAccount},
+    rbac::v1::{PolicyRule, Role, RoleBinding, RoleRef, Subject},
+};
+use kube::{
+    Api, Client, Resource,
+    api::{DeleteParams, ListParams, ObjectMeta, PostParams, Preconditions},
+    core::NamespaceResourceScope,
+};
+use serde::de::DeserializeOwned;
+use tokio::{
+    sync::watch,
+    time::{Instant, sleep, timeout_at},
+};
+use zeroize::Zeroizing;
 
-use super::admission::AdmittedFixture;
+use super::{
+    EXPECTED_NAMESPACE, EXPECTED_POD_COUNT, EXPECTED_POD_PREFIX, EXPECTED_ROLE,
+    EXPECTED_ROLE_BINDING, EXPECTED_SERVICE_ACCOUNT, RESUMED_WATCH_POD_NAME, WATCH_POD_NAME,
+    admission::AdmittedFixture,
+};
+
+const POD_PAGE_LIMIT: u32 = 500;
+const MAX_OWNED_OBJECTS: usize = EXPECTED_POD_COUNT + 6;
 
 /// Time limits of one run.
 #[derive(Clone, Copy, Debug)]
@@ -81,8 +102,6 @@ pub(super) enum Cause {
     Cancelled,
     /// The caller's check failed.
     Failed,
-    /// Contract stub only.
-    Unfilled,
 }
 
 /// One failure by step name, without server text, UIDs or credentials.
@@ -92,6 +111,12 @@ pub(super) struct Failure {
     pub(super) step: Step,
     /// Cause category.
     pub(super) cause: Cause,
+}
+
+impl Failure {
+    fn new(step: Step, cause: Cause) -> Self {
+        Self { step, cause }
+    }
 }
 
 /// Both failures of one run and what it left behind.
@@ -124,49 +149,559 @@ pub(super) enum WatchPod {
     Resumed,
 }
 
+impl WatchPod {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Primary => WATCH_POD_NAME,
+            Self::Resumed => RESUMED_WATCH_POD_NAME,
+        }
+    }
+}
+
+struct Record {
+    // Missing until a create response establishes ownership or a refusal removes the entry.
+    uid: Option<String>,
+    // Keep the UID for final preflight. A replacement must not be deleted with the namespace.
+    delete_answered: bool,
+}
+
 /// The created fixture as the caller's check sees it.
-#[expect(dead_code, reason = "contract stub: run_owned does not build it yet")]
 pub(super) struct OwnedFixture {
-    reader_token: String,
+    client: Client,
+    records: BTreeMap<(String, String), Record>,
+    reader_token: Zeroizing<String>,
+    deadline: Instant,
+    cancel: Option<watch::Receiver<bool>>,
+    stopped_deleting: Option<Failure>,
 }
 
 impl OwnedFixture {
     /// The short-lived reader token. Sensitive: never print it.
     pub(super) fn reader_token(&self) -> &str {
-        ""
+        &self.reader_token
     }
 
     /// Runs a wait under the setup limit and the cancellation signal. Only for
     /// waits: a create or delete must never be passed here.
-    pub(super) async fn wait<T>(&self, _future: impl Future<Output = T>) -> Result<T, Failure> {
-        Err(unfilled(Step::Check))
+    pub(super) async fn wait<T>(&self, future: impl Future<Output = T>) -> Result<T, Failure> {
+        self.wait_step(Step::Check, future).await
     }
 
     /// Removes the 201 list Pods, after the read-only ownership check.
     pub(super) async fn remove_list_pods(&mut self) -> Result<(), Failure> {
-        Err(unfilled(Step::DeletePod))
+        self.preflight().await?;
+        self.remove_pods(true).await
     }
 
     /// Creates and records one watch Pod and returns its UID.
-    pub(super) async fn create_watch_pod(&mut self, _pod: WatchPod) -> Result<String, Failure> {
-        Err(unfilled(Step::CreatePod))
+    pub(super) async fn create_watch_pod(&mut self, pod: WatchPod) -> Result<String, Failure> {
+        self.require_namespace(Step::CreatePod).await?;
+        self.create(&self.api(), probe_pod(pod.name(), false), Step::CreatePod)
+            .await
     }
 
     /// Sets the Pod's phase to `Running`, only while it has the recorded UID.
-    pub(super) async fn mark_watch_pod_running(&mut self, _pod: WatchPod) -> Result<(), Failure> {
-        Err(unfilled(Step::UpdateWatchPod))
+    pub(super) async fn mark_watch_pod_running(&mut self, pod: WatchPod) -> Result<(), Failure> {
+        let step = Step::UpdateWatchPod;
+        let pods = self.api::<Pod>();
+        let observed = async {
+            self.require_namespace(step).await?;
+            let current = self
+                .wait_step(step, pods.get_opt(pod.name()))
+                .await?
+                .map_err(|error| request_failure(step, &error))?
+                .ok_or(Failure::new(step, Cause::OwnershipChanged))?;
+            self.verify_observed(&current, pod.name(), step)?;
+            if current
+                .meta()
+                .resource_version
+                .as_deref()
+                .is_none_or(str::is_empty)
+            {
+                return Err(Failure::new(step, Cause::OwnershipChanged));
+            }
+            Ok(current)
+        }
+        .await;
+        let mut current = self.guard_deletes(observed)?;
+        current.status = Some(PodStatus {
+            phase: Some("Running".to_owned()),
+            ..Default::default()
+        });
+        self.checkpoint(step)?;
+        // The fetched UID and resourceVersion travel with the update.
+        if let Err(error) = pods
+            .replace_status(pod.name(), &PostParams::default(), &current)
+            .await
+        {
+            let failure = request_failure(step, &error);
+            self.stopped_deleting = Some(failure);
+            return Err(failure);
+        }
+        self.checkpoint(step)
     }
 
     /// Deletes one watch Pod, after the read-only ownership check.
-    pub(super) async fn delete_watch_pod(&mut self, _pod: WatchPod) -> Result<(), Failure> {
-        Err(unfilled(Step::DeletePod))
+    pub(super) async fn delete_watch_pod(&mut self, pod: WatchPod) -> Result<(), Failure> {
+        self.preflight().await?;
+        self.delete(&self.api::<Pod>(), pod.name(), Step::DeletePod, Some(0))
+            .await
+    }
+
+    fn api<K>(&self) -> Api<K>
+    where
+        K: Resource<DynamicType = (), Scope = NamespaceResourceScope>,
+    {
+        Api::namespaced(self.client.clone(), EXPECTED_NAMESPACE)
+    }
+
+    fn checkpoint(&self, step: Step) -> Result<(), Failure> {
+        if self.cancel.as_ref().is_some_and(|cancel| *cancel.borrow()) {
+            return Err(Failure::new(step, Cause::Cancelled));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(Failure::new(step, Cause::DeadlineExpired));
+        }
+        Ok(())
+    }
+
+    async fn wait_step<T>(
+        &self,
+        step: Step,
+        future: impl Future<Output = T>,
+    ) -> Result<T, Failure> {
+        self.checkpoint(step)?;
+        let wait = timeout_at(self.deadline, future);
+        let result = if let Some(mut cancel) = self.cancel.clone() {
+            tokio::select! {
+                biased;
+                () = async {
+                    if cancel.wait_for(|requested| *requested).await.is_err() {
+                        pending().await
+                    }
+                } => return Err(Failure::new(step, Cause::Cancelled)),
+                result = wait => result,
+            }
+        } else {
+            wait.await
+        };
+        result.map_err(|_| Failure::new(step, Cause::DeadlineExpired))
+    }
+
+    async fn create<K>(&mut self, api: &Api<K>, object: K, step: Step) -> Result<String, Failure>
+    where
+        K: Resource<DynamicType = ()> + Clone + fmt::Debug + DeserializeOwned + serde::Serialize,
+    {
+        self.checkpoint(step)?;
+        let name = object
+            .meta()
+            .name
+            .as_deref()
+            .ok_or(Failure::new(step, Cause::Failed))?;
+        let key = object_key::<K>(name);
+        match self.records.get(&key) {
+            Some(record) if !record.delete_answered => {
+                return Err(Failure::new(step, Cause::OwnershipChanged));
+            }
+            None if self.records.len() >= MAX_OWNED_OBJECTS => {
+                return Err(Failure::new(step, Cause::Failed));
+            }
+            _ => {}
+        }
+        let previous = self.records.insert(
+            key.clone(),
+            Record {
+                uid: None,
+                delete_answered: false,
+            },
+        );
+        let created = match api.create(&PostParams::default(), &object).await {
+            Ok(created) => created,
+            Err(error) => {
+                let failure = request_failure(step, &error);
+                if matches!(failure.cause, Cause::Refused | Cause::Conflict) {
+                    if let Some(previous) = previous {
+                        self.records.insert(key, previous);
+                    } else {
+                        self.records.remove(&key);
+                    }
+                }
+                return Err(failure);
+            }
+        };
+        let uid = created
+            .meta()
+            .uid
+            .as_ref()
+            .filter(|uid| {
+                !uid.is_empty() && uid.len() <= 64 && created.meta().name.as_deref() == Some(name)
+            })
+            .ok_or(Failure::new(step, Cause::ResponseLost))?;
+        self.records.insert(
+            key,
+            Record {
+                uid: Some(uid.clone()),
+                delete_answered: false,
+            },
+        );
+        self.checkpoint(step)?;
+        Ok(uid.clone())
+    }
+
+    async fn delete<K>(
+        &mut self,
+        api: &Api<K>,
+        name: &str,
+        step: Step,
+        grace: Option<u32>,
+    ) -> Result<(), Failure>
+    where
+        K: Resource<DynamicType = ()> + Clone + fmt::Debug + DeserializeOwned,
+    {
+        self.checkpoint(step)?;
+        let Some(record) = self.records.get_mut(&object_key::<K>(name)) else {
+            return Ok(());
+        };
+        if record.delete_answered {
+            return Ok(());
+        }
+        let uid = record
+            .uid
+            .clone()
+            .ok_or(Failure::new(step, Cause::OwnershipChanged))?;
+        let params = DeleteParams {
+            grace_period_seconds: grace,
+            preconditions: Some(Preconditions {
+                uid: Some(uid),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        match api.delete(name, &params).await {
+            Ok(_) => {}
+            Err(kube::Error::Api(status)) if status.code == 404 => {}
+            Err(error) => {
+                let failure = request_failure(step, &error);
+                self.stopped_deleting = Some(failure);
+                return Err(failure);
+            }
+        }
+        record.delete_answered = true;
+        self.checkpoint(step)
+    }
+
+    fn verify_observed<K: Resource<DynamicType = ()>>(
+        &self,
+        object: &K,
+        name: &str,
+        step: Step,
+    ) -> Result<(), Failure> {
+        let expected = self
+            .records
+            .get(&object_key::<K>(name))
+            .and_then(|record| record.uid.as_deref());
+        if expected.is_some()
+            && object.meta().name.as_deref() == Some(name)
+            && object.meta().uid.as_deref() == expected
+        {
+            Ok(())
+        } else {
+            Err(Failure::new(step, Cause::OwnershipChanged))
+        }
+    }
+
+    async fn require_namespace(&self, step: Step) -> Result<(), Failure> {
+        let namespaces = Api::<Namespace>::all(self.client.clone());
+        let namespace = self
+            .wait_step(step, namespaces.get_opt(EXPECTED_NAMESPACE))
+            .await?
+            .map_err(|error| request_failure(step, &error))?
+            .ok_or(Failure::new(step, Cause::OwnershipChanged))?;
+        self.verify_observed(&namespace, EXPECTED_NAMESPACE, step)
+    }
+
+    async fn verify_named<K>(&self, api: Api<K>, name: &str) -> Result<(), Failure>
+    where
+        K: Resource<DynamicType = ()> + Clone + fmt::Debug + DeserializeOwned,
+    {
+        let step = Step::Preflight;
+        if let Some(object) = self
+            .wait_step(step, api.get_opt(name))
+            .await?
+            .map_err(|error| request_failure(step, &error))?
+        {
+            self.verify_observed(&object, name, step)?;
+        }
+        Ok(())
+    }
+
+    async fn scan(&self) -> Result<(), Failure> {
+        let step = Step::Preflight;
+        if self.records.values().any(|record| record.uid.is_none()) {
+            return Err(Failure::new(step, Cause::OwnershipChanged));
+        }
+        self.require_namespace(step).await?;
+        self.verify_named(self.api::<ServiceAccount>(), EXPECTED_SERVICE_ACCOUNT)
+            .await?;
+        self.verify_named(self.api::<Role>(), EXPECTED_ROLE).await?;
+        self.verify_named(self.api::<RoleBinding>(), EXPECTED_ROLE_BINDING)
+            .await?;
+        let pods = self.api::<Pod>();
+        let params = ListParams::default().limit(POD_PAGE_LIMIT);
+        let list = self
+            .wait_step(step, pods.list(&params))
+            .await?
+            .map_err(|error| request_failure(step, &error))?;
+        if list.items.len() > POD_PAGE_LIMIT as usize
+            || list
+                .metadata
+                .continue_
+                .is_some_and(|token| !token.is_empty())
+        {
+            return Err(Failure::new(step, Cause::OwnershipChanged));
+        }
+        for pod in list.items {
+            let name = pod
+                .meta()
+                .name
+                .as_deref()
+                .ok_or(Failure::new(step, Cause::OwnershipChanged))?;
+            self.verify_observed(&pod, name, step)?;
+        }
+        Ok(())
+    }
+
+    async fn preflight(&mut self) -> Result<(), Failure> {
+        if let Some(stopped) = self.stopped_deleting {
+            return Err(stopped);
+        }
+        let result = self.scan().await;
+        self.guard_deletes(result)
+    }
+
+    fn guard_deletes<T>(&mut self, result: Result<T, Failure>) -> Result<T, Failure> {
+        if let Err(failure) = &result
+            && !matches!(failure.cause, Cause::Cancelled | Cause::DeadlineExpired)
+        {
+            self.stopped_deleting = Some(*failure);
+        }
+        result
+    }
+
+    async fn remove_pods(&mut self, list_only: bool) -> Result<(), Failure> {
+        let pods = self.api::<Pod>();
+        for index in 0..EXPECTED_POD_COUNT {
+            self.delete(
+                &pods,
+                &format!("{EXPECTED_POD_PREFIX}{index:03}"),
+                Step::DeletePod,
+                Some(0),
+            )
+            .await?;
+        }
+        if !list_only {
+            for name in [WATCH_POD_NAME, RESUMED_WATCH_POD_NAME] {
+                self.delete(&pods, name, Step::DeletePod, Some(0)).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn setup(&mut self) -> Result<(), Failure> {
+        let namespaces = Api::<Namespace>::all(self.client.clone());
+        let step = Step::NamespaceCheck;
+        if self
+            .wait_step(step, namespaces.get_opt(EXPECTED_NAMESPACE))
+            .await?
+            .map_err(|error| request_failure(step, &error))?
+            .is_some()
+        {
+            return Err(Failure::new(step, Cause::Existing));
+        }
+        self.create(
+            &namespaces,
+            Namespace {
+                metadata: named(EXPECTED_NAMESPACE),
+                ..Default::default()
+            },
+            Step::CreateNamespace,
+        )
+        .await?;
+        self.create(
+            &self.api(),
+            ServiceAccount {
+                metadata: named(EXPECTED_SERVICE_ACCOUNT),
+                automount_service_account_token: Some(false),
+                ..Default::default()
+            },
+            Step::CreateServiceAccount,
+        )
+        .await?;
+        self.create(
+            &self.api(),
+            Role {
+                metadata: named(EXPECTED_ROLE),
+                rules: Some(vec![PolicyRule {
+                    api_groups: Some(vec![String::new()]),
+                    resources: Some(vec!["pods".to_owned()]),
+                    verbs: ["get", "list", "watch"].map(str::to_owned).to_vec(),
+                    ..Default::default()
+                }]),
+            },
+            Step::CreateRole,
+        )
+        .await?;
+        self.create(
+            &self.api(),
+            RoleBinding {
+                metadata: named(EXPECTED_ROLE_BINDING),
+                role_ref: RoleRef {
+                    api_group: Some("rbac.authorization.k8s.io".to_owned()),
+                    kind: "Role".to_owned(),
+                    name: EXPECTED_ROLE.to_owned(),
+                },
+                subjects: Some(vec![Subject {
+                    kind: "ServiceAccount".to_owned(),
+                    name: EXPECTED_SERVICE_ACCOUNT.to_owned(),
+                    namespace: Some(EXPECTED_NAMESPACE.to_owned()),
+                    ..Default::default()
+                }]),
+            },
+            Step::CreateRoleBinding,
+        )
+        .await?;
+        let pods = self.api();
+        for index in 0..EXPECTED_POD_COUNT {
+            let name = format!("{EXPECTED_POD_PREFIX}{index:03}");
+            self.create(&pods, probe_pod(&name, true), Step::CreatePod)
+                .await?;
+        }
+        let step = Step::RequestToken;
+        let request = TokenRequest {
+            spec: Some(TokenRequestSpec {
+                expiration_seconds: Some(600),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        self.checkpoint(step)?;
+        let response: TokenRequest = self
+            .api::<ServiceAccount>()
+            .create_subresource(
+                "token",
+                EXPECTED_SERVICE_ACCOUNT,
+                &PostParams::default(),
+                &request,
+            )
+            .await
+            .map_err(|error| request_failure(step, &error))?;
+        self.reader_token = response
+            .status
+            .and_then(|status| status.token)
+            .map(Zeroizing::new)
+            .filter(|token| !token.is_empty() && token.len() <= 16 * 1024)
+            .ok_or(Failure::new(step, Cause::Failed))?;
+        self.checkpoint(step)
+    }
+
+    async fn cleanup(&mut self, limits: Limits) -> Result<(), Failure> {
+        if self.records.is_empty() {
+            return Ok(());
+        }
+        self.cancel = None;
+        self.deadline = Instant::now() + limits.cleanup;
+        self.preflight().await?;
+        self.remove_pods(false).await?;
+        self.delete(
+            &self.api::<RoleBinding>(),
+            EXPECTED_ROLE_BINDING,
+            Step::DeleteRoleBinding,
+            None,
+        )
+        .await?;
+        self.delete(&self.api::<Role>(), EXPECTED_ROLE, Step::DeleteRole, None)
+            .await?;
+        self.delete(
+            &self.api::<ServiceAccount>(),
+            EXPECTED_SERVICE_ACCOUNT,
+            Step::DeleteServiceAccount,
+            None,
+        )
+        .await?;
+        // A recreated child would be deleted by the namespace cascade even if its old UID was used above.
+        self.preflight().await?;
+        self.require_namespace(Step::DeleteNamespace).await?;
+        let namespaces = Api::<Namespace>::all(self.client.clone());
+        self.delete(&namespaces, EXPECTED_NAMESPACE, Step::DeleteNamespace, None)
+            .await?;
+        self.deadline = self.deadline.min(Instant::now() + limits.namespace_gone);
+        let step = Step::NamespaceGone;
+        loop {
+            let current = self
+                .wait_step(step, namespaces.get_opt(EXPECTED_NAMESPACE))
+                .await?
+                .map_err(|error| request_failure(step, &error))?;
+            let Some(namespace) = current else {
+                self.records.clear();
+                return Ok(());
+            };
+            self.verify_observed(&namespace, EXPECTED_NAMESPACE, step)?;
+            self.wait_step(step, sleep(Duration::from_millis(250)))
+                .await?;
+        }
     }
 }
 
-fn unfilled(step: Step) -> Failure {
-    Failure {
-        step,
-        cause: Cause::Unfilled,
+fn object_key<K: Resource<DynamicType = ()>>(name: &str) -> (String, String) {
+    (K::kind(&()).into_owned(), name.to_owned())
+}
+
+fn request_failure(step: Step, error: &kube::Error) -> Failure {
+    let cause = match error {
+        kube::Error::Api(status) if status.code == 409 => Cause::Conflict,
+        kube::Error::Api(status)
+            if matches!(
+                status.code,
+                400 | 401 | 403 | 404 | 405 | 413 | 415 | 422 | 429
+            ) =>
+        {
+            Cause::Refused
+        }
+        _ => Cause::ResponseLost,
+    };
+    Failure { step, cause }
+}
+
+fn named(name: &str) -> ObjectMeta {
+    ObjectMeta {
+        name: Some(name.to_owned()),
+        ..Default::default()
+    }
+}
+
+fn probe_pod(name: &str, list: bool) -> Pod {
+    let mut metadata = named(name);
+    if list {
+        metadata.labels = Some(BTreeMap::from([(
+            "app".to_owned(),
+            "list-probe".to_owned(),
+        )]));
+    }
+    let probe = if list { "list" } else { "watch" };
+    Pod {
+        metadata,
+        spec: Some(PodSpec {
+            automount_service_account_token: Some(false),
+            containers: vec![Container {
+                name: "pause".to_owned(),
+                image: Some(format!("fixture.invalid/bronzepilot-{probe}-probe:never")),
+                image_pull_policy: Some("Never".to_owned()),
+                ..Default::default()
+            }],
+            restart_policy: Some("Never".to_owned()),
+            ..Default::default()
+        }),
+        ..Default::default()
     }
 }
 
@@ -177,16 +712,41 @@ fn unfilled(step: Step) -> Failure {
 ///
 /// Returns both the run and the cleanup failure.
 pub(super) async fn run_owned<C>(
-    _fixture: AdmittedFixture,
-    _control: RunControl,
-    _check: C,
+    fixture: AdmittedFixture,
+    control: RunControl,
+    check: C,
 ) -> Result<(), RunFailure>
 where
     C: AsyncFnOnce(&mut OwnedFixture) -> Result<(), Failure>,
 {
-    Err(RunFailure {
-        run: Some(unfilled(Step::NamespaceCheck)),
-        cleanup: None,
-        remaining: Vec::new(),
-    })
+    let mut owned = OwnedFixture {
+        client: fixture.into_client(),
+        records: BTreeMap::new(),
+        reader_token: Zeroizing::new(String::new()),
+        deadline: Instant::now() + control.limits.setup,
+        cancel: Some(control.cancel),
+        stopped_deleting: None,
+    };
+    let run = match owned.setup().await {
+        Ok(()) => AssertUnwindSafe(check(&mut owned))
+            .catch_unwind()
+            .await
+            .unwrap_or(Err(Failure::new(Step::Check, Cause::Failed)))
+            .and_then(|()| owned.checkpoint(Step::Check)),
+        Err(failure) => Err(failure),
+    };
+    let cleanup = owned.cleanup(control.limits).await;
+    if run.is_ok() && cleanup.is_ok() {
+        Ok(())
+    } else {
+        Err(RunFailure {
+            run: run.err(),
+            cleanup: cleanup.err(),
+            remaining: owned
+                .records
+                .keys()
+                .map(|(kind, name)| format!("{kind}/{name}"))
+                .collect(),
+        })
+    }
 }
