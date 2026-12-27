@@ -27,9 +27,9 @@ use super::{
     ownership::{
         Capabilities, Case, CaseWorld, Cause, Cleanup, CleanupState, MAX_REPORT_BYTES, Observed,
         Probe, REPORT_PREFIX, RebootChild, RunReport, Signal, Stage, StreamHandle, WorkerProcess,
-        report_line,
+        report_exit, report_line,
     },
-    reboot_command, run_case,
+    reboot_command, run_case, run_case_from,
 };
 
 const SESSION: &str = "talos-session-1";
@@ -822,6 +822,125 @@ enum BeforeResume {
     StreamEnd,
 }
 
+/// How a scripted `wait` for the reboot command ends.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Wait {
+    #[default]
+    Succeeds,
+    Nonzero,
+    Fails,
+}
+
+/// What becomes of the delayed probe shutdown.
+#[derive(Clone, Copy, Debug)]
+enum Receipt {
+    /// Confirmed this long after the request.
+    After(Duration),
+    /// The sender is dropped without a confirmation.
+    Lost,
+}
+
+/// How a scripted stream end reads.
+#[derive(Clone, Copy, Debug)]
+enum Finish {
+    Cancelled,
+    Clean,
+    Natural,
+    Error,
+}
+
+impl Finish {
+    fn end(self) -> End {
+        match self {
+            Self::Cancelled => End::Cancelled,
+            Self::Clean => End::Clean,
+            Self::Natural => End::StreamComplete,
+            Self::Error => End::Failed("TALOS_UNAVAILABLE".to_owned()),
+        }
+    }
+}
+
+/// An accepted stop whose end does not follow [`OnStop`].
+#[derive(Clone, Copy)]
+enum Release {
+    /// Ends this long after the stop call.
+    Ends(Finish, Duration, Order),
+    /// Never ends.
+    Silent,
+}
+
+/// Teardown behaviour that rows 19 to 23 script.
+#[derive(Clone, Copy, Default)]
+struct Teardown {
+    /// Delays the first probe shutdown requested this long after the marker or
+    /// later. A repeated request is confirmed at once, like the live adapter.
+    receipt: Option<(Duration, Receipt)>,
+    /// Current projections right before the marker.
+    fillers: u64,
+    /// One more current projection, after the replacement, at the first time
+    /// past the evidence horizon.
+    late_projection: Option<Order>,
+    release: Option<Release>,
+    /// The stream ends by itself at the first time past the evidence horizon.
+    early_end: Option<Finish>,
+    wait: Wait,
+    /// Standard error stays open this long after the exit; `Some(None)`
+    /// never closes it.
+    tail: Option<Option<Duration>>,
+}
+
+/// What the fake saw of the teardown in the current run.
+#[derive(Default)]
+struct Seen {
+    requested: Option<Instant>,
+    receipt_open: bool,
+    probes_while_open: usize,
+    exit_at: Option<Instant>,
+    /// When standard error was read to its end or its reader was dropped.
+    reader_done: Option<Instant>,
+    held_ends: Vec<oneshot::Sender<End>>,
+}
+
+/// The reboot command's standard error, watched from the reading side.
+struct Watched {
+    pipe: tokio::io::DuplexStream,
+    state: Arc<Mutex<State>>,
+}
+
+impl Watched {
+    fn done(&self) {
+        lock(&self.state)
+            .seen
+            .reader_done
+            .get_or_insert_with(Instant::now);
+    }
+}
+
+impl tokio::io::AsyncRead for Watched {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let before = buffer.filled().len();
+        let had_room = buffer.remaining() > 0;
+        let poll = std::pin::Pin::new(&mut self.pipe).poll_read(context, buffer);
+        if matches!(poll, std::task::Poll::Ready(Ok(())))
+            && had_room
+            && buffer.filled().len() == before
+        {
+            self.done();
+        }
+        poll
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.done();
+    }
+}
+
 #[derive(Clone)]
 struct Script {
     observes: bool,
@@ -869,6 +988,7 @@ struct Script {
     /// Times after the marker: probes started from the first one are answered
     /// fresh at the second one; earlier probes see nothing.
     held_fresh: Option<(Duration, Duration, Order)>,
+    teardown: Teardown,
 }
 
 const WORKER: WorkerProcess = WorkerProcess {
@@ -915,6 +1035,7 @@ fn stall() -> Script {
         successor_after_resume: None,
         current_after_stop: None,
         held_fresh: None,
+        teardown: Teardown::default(),
     }
 }
 
@@ -973,6 +1094,7 @@ struct State {
     /// Keeps the senders of commands that never return.
     held: Vec<oneshot::Sender<bool>>,
     held_units: Vec<oneshot::Sender<()>>,
+    seen: Seen,
 }
 
 struct World {
@@ -1133,9 +1255,27 @@ async fn play(state: Arc<Mutex<State>>, script: Script, from: Instant, sequence:
         emit(&state, data(last, 1, false, "running"));
     }
     sleep_until(from + script.marker).await;
+    for _ in 0..script.teardown.fillers {
+        last += 1;
+        emit(&state, data(last, 1, false, "rebooting"));
+    }
     let marker = Instant::now();
     lock(&state).marker = Some(marker);
     schedule_after_marker(&state, &script, marker, sequence);
+    if let Some(order) = script.teardown.late_projection {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            at_instant(marker + PAST, order).await;
+            emit(&state, data(last + 2, 2, false, "running"));
+        });
+    }
+    if let Some(finished) = script.teardown.early_end {
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            at_instant(marker + PAST, Order::Before).await;
+            finish(&state, finished.end());
+        });
+    }
     emit(&state, stale(last, 1));
     match script.before_resume {
         Some(BeforeResume::Successor) => emit(&state, successor()),
@@ -1262,7 +1402,7 @@ async fn play(state: Arc<Mutex<State>>, script: Script, from: Instant, sequence:
         }
         After::ReplacesAt(offset) => {
             sleep_until(from + offset).await;
-            emit(&state, data(sequence + 1, 2, true, "booting"));
+            emit(&state, data(last + 1, 2, true, "booting"));
         }
     }
 }
@@ -1489,15 +1629,37 @@ impl CaseWorld for World {
             match (written, script.child_exit) {
                 (Ok(()), Some(after)) => {
                     sleep_until(from + after).await;
-                    lock(&state).exited = true;
-                    drop(writer);
-                    let _ = exit.send(true);
+                    {
+                        let mut state = lock(&state);
+                        state.exited = true;
+                        state.seen.exit_at = Some(Instant::now());
+                    }
+                    match script.teardown.tail {
+                        None => drop(writer),
+                        Some(tail) => {
+                            tokio::spawn(async move {
+                                match tail {
+                                    Some(open) => sleep(open).await,
+                                    None => std::future::pending().await,
+                                }
+                                drop(writer);
+                            });
+                        }
+                    }
+                    match script.teardown.wait {
+                        Wait::Succeeds => drop(exit.send(true)),
+                        Wait::Nonzero => drop(exit.send(false)),
+                        Wait::Fails => drop(exit),
+                    }
                 }
                 _ => std::future::pending::<()>().await,
             }
         });
         RebootChild {
-            stderr: Box::new(stderr),
+            stderr: Box::new(Watched {
+                pipe: stderr,
+                state: Arc::clone(&self.state),
+            }),
             exited,
         }
     }
@@ -1515,6 +1677,7 @@ impl CaseWorld for World {
         state.held_probe = None;
         state.resumed = false;
         state.successor_at_check = false;
+        state.seen = Seen::default();
         state.events = Some(events_sender.clone());
         state.end = Some(end_sender);
         drop(state);
@@ -1548,6 +1711,21 @@ impl CaseWorld for World {
         let Some(sender) = sender else {
             return false;
         };
+        match script.teardown.release {
+            Some(Release::Silent) => {
+                lock(&self.state).seen.held_ends.push(sender);
+                return true;
+            }
+            Some(Release::Ends(finished, after, order)) => {
+                let due = Instant::now() + after;
+                tokio::spawn(async move {
+                    at_instant(due, order).await;
+                    let _ = sender.send(finished.end());
+                });
+                return true;
+            }
+            None => {}
+        }
         let state = Arc::clone(&self.state);
         tokio::spawn(async move {
             let (delay, end) = match script.on_stop {
@@ -1578,6 +1756,12 @@ impl CaseWorld for World {
 
     fn start_probe(&self) -> oneshot::Receiver<Probe> {
         self.record(Call::Probe);
+        {
+            let mut state = lock(&self.state);
+            if state.seen.receipt_open {
+                state.seen.probes_while_open += 1;
+            }
+        }
         let script = self.script();
         let stopped = self.worker_stopped();
         let now = Instant::now();
@@ -1640,6 +1824,9 @@ impl CaseWorld for World {
 
     fn shutdown_probe(&self) -> oneshot::Receiver<()> {
         self.record(Call::ShutdownProbe);
+        if let Some(delayed) = self.delayed_shutdown() {
+            return delayed;
+        }
         if !self.script().probe_shutdown_hangs {
             return ready(());
         }
@@ -1668,6 +1855,38 @@ impl CaseWorld for World {
 }
 
 impl World {
+    /// The scripted slow shutdown, if this request is the one it applies to.
+    fn delayed_shutdown(&self) -> Option<oneshot::Receiver<()>> {
+        let (from, receipt) = self.script().teardown.receipt?;
+        let now = Instant::now();
+        {
+            let mut state = lock(&self.state);
+            let due = state.marker.is_some_and(|marker| now >= marker + from);
+            if !due || state.seen.requested.is_some() {
+                return None;
+            }
+            state.seen.requested = Some(now);
+            state.seen.receipt_open = true;
+        }
+        let (sender, receiver) = oneshot::channel();
+        let state = Arc::clone(&self.state);
+        tokio::spawn(async move {
+            match receipt {
+                Receipt::After(after) => {
+                    sleep(after).await;
+                    lock(&state).seen.receipt_open = false;
+                    let _ = sender.send(());
+                }
+                // Dropped after the evidence horizon; it never confirms.
+                Receipt::Lost => {
+                    sleep(secs(3)).await;
+                    drop(sender);
+                }
+            }
+        });
+        Some(receiver)
+    }
+
     fn observe_margin(&self, entry: Entry, failed: Instant, fresh: Instant) {
         let attempt = |deadline: Instant, early: bool| {
             let started = deadline - secs(15);
@@ -3798,4 +4017,436 @@ async fn receipt_time_does_not_wait_for_the_runner() {
         [(Verdict::Pass, true), (Verdict::Review, true)],
         "marker times: {measured:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Teardown (rows 19 to 23) and the total limit (row 24)
+// ---------------------------------------------------------------------------
+
+/// A valid recovery: the replacement arrives 33 s after the marker.
+fn recovery() -> Script {
+    reboot(OPEN, After::ReplacesAt(secs(34)))
+}
+
+fn torn(teardown: Teardown, script: Script) -> Script {
+    Script { teardown, ..script }
+}
+
+/// Passing control: the fake alone delays, ends and closes as scripted.
+#[tokio::test(start_paused = true)]
+async fn teardown_script_control() {
+    // A delayed shutdown, its repeat, and a lost receipt.
+    for (receipt, confirmed, took) in [
+        (Receipt::After(ms(5_900)), true, ms(5_900)),
+        (Receipt::Lost, false, secs(3)),
+    ] {
+        let delayed = Teardown {
+            receipt: Some((Duration::ZERO, receipt)),
+            ..Teardown::default()
+        };
+        let world = World::new(vec![torn(delayed, recovery())]);
+        let _stream = world.start_stream();
+        lock(&world.state).marker = Some(Instant::now());
+        let asked = Instant::now();
+        let first = world.shutdown_probe();
+        assert_eq!(world.shutdown_probe().await, Ok(()), "a repeat confirms");
+        let _probe = world.start_probe();
+        assert_eq!(lock(&world.state).seen.probes_while_open, 1);
+        assert_eq!(first.await.is_ok(), confirmed);
+        assert_eq!(asked.elapsed(), took);
+    }
+
+    // Projections, the failed wait and the open standard error.
+    let teardown = Teardown {
+        fillers: 3,
+        late_projection: Some(Order::After),
+        wait: Wait::Fails,
+        tail: Some(Some(ms(990))),
+        ..Teardown::default()
+    };
+    let world = World::new(vec![torn(teardown, recovery())]);
+    let mut stream = world.start_stream();
+    let mut child = world.start_reboot();
+    let start = Instant::now();
+    assert!(child.exited.await.is_err());
+    assert_eq!(start.elapsed(), secs(60));
+    let mut stderr = Vec::new();
+    assert!(child.stderr.read_to_end(&mut stderr).await.is_ok());
+    assert_eq!(start.elapsed(), secs(60) + ms(990));
+    assert_eq!(lock(&world.state).seen.reader_done, Some(Instant::now()));
+    let events = std::iter::from_fn(|| stream.events.try_recv().ok()).collect::<Vec<_>>();
+    let sequences = events
+        .iter()
+        .map(|event| event.sequence.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(sequences, ["0", "1", "2", "3", "4", "4", "5", "6"]);
+    let never = Teardown {
+        wait: Wait::Nonzero,
+        tail: Some(None),
+        ..Teardown::default()
+    };
+    let world = World::new(vec![torn(never, recovery())]);
+    let _stream = world.start_stream();
+    let child = world.start_reboot();
+    assert_eq!(child.exited.await, Ok(false));
+    assert_eq!(lock(&world.state).seen.reader_done, None);
+    drop(child.stderr);
+    assert_eq!(lock(&world.state).seen.reader_done, Some(Instant::now()));
+
+    // The ends of a stream.
+    let timed = Teardown {
+        release: Some(Release::Ends(Finish::Clean, secs(5), Order::Before)),
+        ..Teardown::default()
+    };
+    let world = World::new(vec![torn(timed, recovery())]);
+    let stream = world.start_stream();
+    let asked = Instant::now();
+    assert!(world.stop_stream());
+    assert_eq!(stream.end.await, Ok(End::Clean));
+    assert_eq!(asked.elapsed(), secs(5));
+    let silent = Teardown {
+        release: Some(Release::Silent),
+        ..Teardown::default()
+    };
+    let world = World::new(vec![torn(silent, recovery())]);
+    let mut stream = world.start_stream();
+    assert!(world.stop_stream());
+    sleep(secs(60)).await;
+    assert_eq!(
+        stream.end.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    );
+    let early = Teardown {
+        early_end: Some(Finish::Natural),
+        ..Teardown::default()
+    };
+    let world = World::new(vec![torn(early, recovery())]);
+    let stream = world.start_stream();
+    let _child = world.start_reboot();
+    let start = Instant::now();
+    assert_eq!(stream.end.await, Ok(End::StreamComplete));
+    assert_eq!(start.elapsed(), secs(1) + PAST);
+    assert!(!world.stop_stream());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_probe_shutdown_in_flight_at_the_cutoff_keeps_its_receipt() {
+    for (receipt, confirmed) in [
+        (Receipt::After(ms(5_900)), true),
+        (Receipt::After(ms(6_100)), false),
+        (Receipt::Lost, false),
+    ] {
+        let delayed = Teardown {
+            receipt: Some((secs(50), receipt)),
+            ..Teardown::default()
+        };
+        let world = World::new(vec![torn(delayed, exhausting_reboot())]);
+        let (report, _) = one(&world, Case::Reboot).await;
+        let (requested, overlapped) = {
+            let state = lock(&world.state);
+            (state.seen.requested, state.seen.probes_while_open)
+        };
+        let requested = requested.unwrap_or_else(|| panic!("{receipt:?}: no delayed shutdown"));
+        let cutoff = world.times(Call::Reboot)[0] + secs(1) + HORIZON;
+        assert!(
+            (cutoff - secs(2)..=cutoff - ms(1_900)).contains(&requested),
+            "{receipt:?}: requested about 2 s before the cutoff"
+        );
+        assert_eq!(
+            world.count(Call::ShutdownProbe),
+            world.count(Call::Probe),
+            "{receipt:?}: one shutdown request per probe"
+        );
+        assert_eq!(overlapped, 0, "{receipt:?}");
+        if confirmed {
+            assert_clean(&report, Verdict::Pass);
+        } else {
+            assert_unresolved(&report, Cause::ProbeShutdownTimeout);
+            assert!(
+                world.times(Call::Probe).iter().all(|&at| at <= requested),
+                "{receipt:?}: no later probe"
+            );
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_projection_after_the_cutoff_is_not_charged_to_the_limit() {
+    // The initial snapshot, the changed stage, the marker and the replacement
+    // make four projections.
+    for (fillers, verdict) in [(260, Verdict::Pass), (261, Verdict::Failed)] {
+        for order in [Order::Before, Order::After] {
+            let teardown = Teardown {
+                fillers,
+                late_projection: Some(order),
+                ..Teardown::default()
+            };
+            let world = World::new(vec![torn(teardown, recovery())]);
+            let (report, _) = one(&world, Case::Reboot).await;
+            assert_clean(&report, verdict);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recovered_stream_passes_only_when_released() {
+    let (baseline, _) = one(&World::new(vec![recovery()]), Case::Reboot).await;
+    assert_clean(&baseline, Verdict::Pass);
+    let measured = baseline.millis.get("interrupt_to_marker").copied();
+    assert!(measured.is_some(), "{baseline:?}");
+
+    let ends = |finished, after, order| Teardown {
+        release: Some(Release::Ends(finished, after, order)),
+        ..Teardown::default()
+    };
+    let answered = |on_stop| Script {
+        on_stop,
+        ..recovery()
+    };
+    let mut cases = Vec::new();
+    for finished in [Finish::Clean, Finish::Cancelled] {
+        for order in [Order::Before, Order::After] {
+            for (after, cause) in [(secs(5), Cause::None), (ms(5_001), Cause::BadResult)] {
+                let script = torn(ends(finished, after, order), recovery());
+                let label = format!("{finished:?} {order:?} {after:?}");
+                cases.push((label, script, cause, 1));
+            }
+        }
+    }
+    let silent = Teardown {
+        release: Some(Release::Silent),
+        ..Teardown::default()
+    };
+    cases.push((
+        "no end".to_owned(),
+        torn(silent, recovery()),
+        Cause::BadResult,
+        1,
+    ));
+    for (label, on_stop, cause) in [
+        ("crossed error", OnStop::Errors, Cause::BadResult),
+        ("crossed natural end", OnStop::Completes, Cause::BadResult),
+        ("rejected stop", OnStop::Rejects, Cause::ActionFailed),
+    ] {
+        cases.push((label.to_owned(), answered(on_stop), cause, 1));
+    }
+    for finished in [
+        Finish::Clean,
+        Finish::Cancelled,
+        Finish::Natural,
+        Finish::Error,
+    ] {
+        let early = Teardown {
+            early_end: Some(finished),
+            ..Teardown::default()
+        };
+        let label = format!("already ended {finished:?}");
+        cases.push((label, torn(early, recovery()), Cause::ActionFailed, 0));
+    }
+    for (label, script, cause, stops) in cases {
+        let world = World::new(vec![script]);
+        let (report, _) = one(&world, Case::Reboot).await;
+        let (verdict, stage) = if cause == Cause::None {
+            (Verdict::Pass, Stage::Judge)
+        } else {
+            (Verdict::Failed, Stage::Work)
+        };
+        assert_eq!(
+            (report.verdict, report.cause, report.stage),
+            (verdict, cause, stage),
+            "{label}: {report:?}"
+        );
+        assert_eq!(report.cleanup.state, CleanupState::Resolved, "{label}");
+        assert_eq!(
+            report.millis.get("interrupt_to_marker").copied(),
+            measured,
+            "{label}: the evidence times stay"
+        );
+        assert_eq!(world.count(Call::StopStream), stops, "{label}");
+        assert_eq!(world.count(Call::ShutdownStream), 1, "{label}");
+    }
+
+    // Unclear evidence does not repeat when its release fails.
+    for (on_stop, release, cause) in [
+        (OnStop::Rejects, None, Cause::ActionFailed),
+        (OnStop::Cancels, Some(Release::Silent), Cause::BadResult),
+    ] {
+        let teardown = Teardown {
+            release,
+            ..Teardown::default()
+        };
+        let world = World::new(vec![Script {
+            on_stop,
+            teardown,
+            ..reboot(SHORT, After::ReplacesAt(secs(34)))
+        }]);
+        let (report, _) = one(&world, Case::Reboot).await;
+        assert_eq!(
+            (report.verdict, report.cause, report.stage),
+            (Verdict::Failed, cause, Stage::Work),
+            "{report:?}"
+        );
+        assert_eq!(world.count(Call::Reboot), 1);
+    }
+
+    // A release does not replace the shutdown of the service.
+    let world = World::new(vec![Script {
+        stream_shutdown_hangs: true,
+        ..recovery()
+    }]);
+    let (report, _) = one(&world, Case::Reboot).await;
+    assert_unresolved(&report, Cause::StreamShutdownTimeout);
+    assert_eq!(world.count(Call::StopStream), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_wait_is_not_an_observed_exit() {
+    for wait in [Wait::Succeeds, Wait::Nonzero, Wait::Fails] {
+        let teardown = Teardown {
+            wait,
+            ..Teardown::default()
+        };
+        let world = World::new(vec![torn(teardown, exhausting_reboot())]);
+        let (report, _) = one(&world, Case::Reboot).await;
+        let exit = world.times(Call::Reboot)[0] + secs(60);
+        let checked = world.times(Call::Probe).iter().any(|&at| at >= exit);
+        match wait {
+            Wait::Succeeds => {
+                assert_clean(&report, Verdict::Pass);
+                assert!(checked, "the running check follows");
+            }
+            Wait::Nonzero => {
+                assert_unresolved(&report, Cause::RebootFailed);
+                assert!(checked, "the running check follows");
+            }
+            Wait::Fails => {
+                assert_unresolved(&report, Cause::RebootClientRunning);
+                assert!(!report.cleanup.failures.contains(&Cause::RebootFailed));
+                assert!(!checked, "no running check starts");
+            }
+        }
+    }
+
+    // A wait that failed before the stop does not show a running reboot.
+    let world = World::new(vec![Script {
+        child_exit: Some(ms(1_100)),
+        teardown: Teardown {
+            wait: Wait::Fails,
+            ..Teardown::default()
+        },
+        ..cancel()
+    }]);
+    let (report, _) = one(&world, Case::Cancellation).await;
+    assert_eq!(report.verdict, Verdict::Failed, "{report:?}");
+    assert_unresolved(&report, Cause::RebootClientRunning);
+
+    for (waited, sent) in [
+        (Ok(true), Some(true)),
+        (Ok(false), Some(false)),
+        (Err(std::io::Error::other("scripted wait failure")), None),
+    ] {
+        let (sender, receiver) = oneshot::channel();
+        report_exit(waited, sender);
+        assert_eq!(receiver.await.ok(), sent);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stderr_drain_ends_one_second_after_the_exit() {
+    for wait in [Wait::Succeeds, Wait::Nonzero] {
+        for tail in [Some(ms(990)), Some(ms(1_010)), None] {
+            let teardown = Teardown {
+                wait,
+                tail: Some(tail),
+                ..Teardown::default()
+            };
+            // The child exits long before the work ends.
+            let world = World::new(vec![Script {
+                child_exit: Some(secs(10)),
+                teardown,
+                ..exhausting_reboot()
+            }]);
+            let (report, _) = one(&world, Case::Reboot).await;
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+            let label = format!("{wait:?} {tail:?}");
+            if wait == Wait::Succeeds && tail == Some(ms(990)) {
+                assert_clean(&report, Verdict::Pass);
+            } else {
+                assert_unresolved(&report, Cause::RebootFailed);
+            }
+            let (exit, done) = {
+                let state = lock(&world.state);
+                (state.seen.exit_at, state.seen.reader_done)
+            };
+            let drained = exit
+                .zip(done)
+                .map(|(exit, done)| done.saturating_duration_since(exit));
+            assert!(
+                drained.is_some_and(|after| (ms(990)..=ms(1_010)).contains(&after)),
+                "{label}: the reader ended {drained:?} after the exit"
+            );
+        }
+    }
+}
+
+/// Runs a case as if the first run had started `elapsed` ago.
+async fn run_after(world: &Arc<World>, case: Case, elapsed: Duration) -> Vec<RunReport> {
+    let started = Instant::now();
+    tokio::time::advance(elapsed).await;
+    assert_eq!(started.elapsed(), elapsed);
+    run_case_from(Arc::clone(world) as _, case, started).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_starts_only_with_600_seconds_left() {
+    let world = World::new(vec![exhausting_reboot()]);
+    let reports = run_after(&world, Case::Reboot, secs(1_200)).await;
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_clean(&reports[0], Verdict::Pass);
+    assert_eq!(world.count(Call::Reboot), 1);
+
+    for case in [
+        Case::StallExhaustion,
+        Case::StallResume,
+        Case::Idle,
+        Case::Reboot,
+        Case::Cancellation,
+    ] {
+        let world = World::new(vec![exhausting_reboot()]);
+        let reports = run_after(&world, case, secs(1_200) + ms(1)).await;
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        let report = &reports[0];
+        assert_clean(report, Verdict::Failed);
+        assert_eq!(
+            (report.case, report.run, report.stage, report.cause),
+            (case, 1, Stage::Preflight, Cause::WorkTimeout)
+        );
+        assert!(report.millis.is_empty(), "{report:?}");
+        assert!(lock(&world.state).calls.is_empty(), "no action is allowed");
+    }
+
+    // Two unclear runs of about a minute each leave no room for a third.
+    let world = World::new(vec![
+        unclear_reboot(),
+        unclear_reboot(),
+        exhausting_reboot(),
+    ]);
+    let reports = run_after(&world, Case::Reboot, secs(1_110)).await;
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    assert_eq!(world.count(Call::Reboot), 2);
+    assert_eq!(world.count(Call::Stream), 2);
+    assert_eq!(
+        (reports[0].run, reports[0].verdict),
+        (1, Verdict::Unclear),
+        "{reports:?}"
+    );
+    let last = &reports[1];
+    assert_clean(last, Verdict::Failed);
+    assert_eq!(
+        (last.run, last.stage, last.cause),
+        (2, Stage::Judge, Cause::UnclearOutage)
+    );
+    assert!(last.millis.contains_key("interrupt_to_marker"), "{last:?}");
 }

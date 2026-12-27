@@ -203,8 +203,16 @@ pub enum Signal {
 pub struct RebootChild {
     /// Standard error, drained until the child exits.
     pub stderr: Box<dyn AsyncRead + Send + Unpin>,
-    /// Resolves only when the exit is observed; `true` means success.
+    /// Resolves only when the exit is observed; `true` means success. `false`
+    /// without a child means that none could be started. A failed wait drops
+    /// the sender.
     pub exited: oneshot::Receiver<bool>,
+}
+
+/// Sends the exit that a wait observed: its success, or nothing when the wait
+/// failed, which closes the channel.
+pub fn report_exit(_waited: std::io::Result<bool>, _exited: oneshot::Sender<bool>) {
+    panic!("unfilled #40: report_exit")
 }
 
 /// A started stream.

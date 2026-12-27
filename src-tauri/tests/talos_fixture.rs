@@ -1094,6 +1094,17 @@ async fn run_case(
     ownership::run(world.as_ref(), case).await
 }
 
+/// [`run_case`] for a first run that started at `_started`. Every run, the
+/// first and each repeat, needs `elapsed + 600 s <= 1,800 s` before any
+/// action.
+async fn run_case_from(
+    _world: Arc<dyn ownership::CaseWorld>,
+    _case: ownership::Case,
+    _started: tokio::time::Instant,
+) -> Vec<ownership::RunReport> {
+    panic!("unfilled #40: run_case_from")
+}
+
 /// Whether the live adapter can observe reconnect attempts.
 fn live_observes_attempts() -> bool {
     false
