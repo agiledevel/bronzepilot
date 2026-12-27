@@ -223,6 +223,83 @@ describe("Talos stream suite contract", () => {
     expect(suite.live()).toHaveLength(1);
   });
 
+  // A review fails its own test, so libtest exits 101 with a FAILED summary.
+  const review = (name: CaseToken, changes: Readonly<Record<string, unknown>> = {}) =>
+    report(name, { verdict: "review", ...changes });
+  const FAILED_EXIT = 101;
+
+  it.each([
+    ["one run", "stall_resume" as const, [review("stall_resume")]],
+    [
+      "the last of three runs",
+      "reboot" as const,
+      [
+        report("reboot", { verdict: "unclear" }),
+        report("reboot", { run: 2, verdict: "unclear" }),
+        review("reboot", { run: 3 }),
+      ],
+    ],
+  ])("keeps a review that exits nonzero after %s and goes on", (_kind, reviewedCase, lines) => {
+    const suite = drive((name, test) =>
+      name === reviewedCase
+        ? { status: FAILED_EXIT, stdout: output(test, [SECRET, ...lines], false) }
+        : undefined,
+    );
+    expect(suite.run()).toEqual({
+      passed: CASES.map(([name]) => name).filter((name) => name !== reviewedCase),
+      review: [reviewedCase],
+    });
+    expect(suite.live()).toHaveLength(5);
+  });
+
+  it("never counts a nonzero review as a pass", () => {
+    const suite = drive((name, test) => ({
+      status: FAILED_EXIT,
+      stdout: output(test, [review(name)], false),
+    }));
+    expect(suite.run()).toEqual({ passed: [], review: CASES.map(([name]) => name) });
+  });
+
+  const reviewed = review("stall_resume");
+  const unresolved = { state: "unresolved", failures: ["resume_unconfirmed"] };
+  it.each([
+    ["no report", []],
+    ["malformed JSON", [`${PREFIX}{"case":`]],
+    ["a truncated review", [reviewed.slice(0, -1)]],
+    ["a second malformed line", [reviewed, `${PREFIX}{"case":`]],
+    ["two reviews of one run", [reviewed, reviewed]],
+    ["a run after a review", [reviewed, report("stall_resume", { run: 2 })]],
+    ["a pass before the review", [report("stall_resume"), review("stall_resume", { run: 2 })]],
+    ["a failure before the review", [report("stall_resume", { verdict: "failed" }), reviewed]],
+    ["a gap in run numbers", [review("stall_resume", { run: 2 })]],
+    ["another case", [review("idle")]],
+    ["an extra field", [review("stall_resume", { detail: SECRET })]],
+    ["free text as cause", [review("stall_resume", { cause: SECRET })]],
+    ["a missing cleanup", [review("stall_resume", { cleanup: undefined })]],
+    ["unresolved cleanup", [review("stall_resume", { cleanup: unresolved })]],
+    ["a pass", [report("stall_resume")]],
+  ])("does not read a nonzero exit with %s as a review", (_kind, lines) => {
+    expect(stopsAtSecondCase(lines, { status: FAILED_EXIT })).not.toContain(PREFIX);
+  });
+
+  it.each([
+    ["a signal", { status: null, signal: "SIGTERM" }],
+    ["no exit status", { status: null }],
+    ["another exit status", { status: 1 }],
+    ["an output overflow", { status: FAILED_EXIT, outputLimitExceeded: true }],
+  ])("fails on a valid review after %s", (_kind, result) => {
+    expect(stopsAtSecondCase([reviewed], result)).not.toContain(PREFIX);
+  });
+
+  it.each([
+    ["ran no test", "0 passed; 0 failed"],
+    ["reports a passing test", "1 passed; 0 failed"],
+  ])("fails on a nonzero review whose summary %s", (_kind, counts) => {
+    const stdout = output(CASES[1][1], [reviewed], false).replace("0 passed; 1 failed", counts);
+    expect(stdout).toContain(counts);
+    expect(stopsAtSecondCase([], { status: FAILED_EXIT, stdout })).not.toContain(PREFIX);
+  });
+
   /** Passing control: the public launcher still refuses the dormant suite. */
   it("keeps --suite streams refused", () => {
     expect(() =>
