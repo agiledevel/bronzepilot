@@ -3,9 +3,16 @@
 //! The case runners act only through [`CaseWorld`]. The owner of cleanup duties
 //! lives in this module, outside the driven future. Signatures and types are
 //! the locked contract of `talos_stream_contract.rs`.
+//!
+//! The runner timestamps queue receipt during work waits. Before dispatching
+//! CONT for recovery evidence, it checks both inputs after verifying the
+//! stopped instance. The synchronous boundary relies on the current-thread
+//! test runtime and synchronous signal delivery. Receipt establishes neither
+//! helper-pipe arrival nor when the worker produced a projection.
 
 use std::{
     collections::BTreeMap,
+    future::{Future, pending},
     panic::{AssertUnwindSafe, catch_unwind},
     time::Duration,
 };
@@ -334,24 +341,34 @@ impl CaseOwner<'_> {
         }
     }
 
-    async fn resume_worker(&mut self, require_stopped: bool) -> Result<Instant, Cause> {
+    async fn resume_worker(&mut self, mut stream: Option<&mut Capture>) -> Result<Instant, Cause> {
         let ResumeDuty::Owed(worker) = self.resume else {
             return Err(Cause::ResumeUnconfirmed);
         };
         let worker = self.matching(worker)?;
-        if require_stopped && !worker.stopped {
-            return Err(Cause::BadResult);
+        if let Some(capture) = stream.as_mut() {
+            if !worker.stopped {
+                return Err(Cause::BadResult);
+            }
+            capture.check_resume_boundary()?;
         }
+        // Keep identity validation, both queue checks and dispatch in one poll.
         self.resume = ResumeDuty::Sent;
         let at = Instant::now();
         let command = self.world.start_signal(worker, Signal::Continue);
-        let result = match timeout(SIGNAL_LIMIT, command).await {
-            Ok(Ok(true)) => {
-                self.wait_for_state(worker, false, Cause::ResumeUnconfirmed)
-                    .await
+        let confirmation = async {
+            match timeout(SIGNAL_LIMIT, command).await {
+                Ok(Ok(true)) => {
+                    self.wait_for_state(worker, false, Cause::ResumeUnconfirmed)
+                        .await
+                }
+                Ok(Ok(false)) => Err(Cause::ResumeFailed),
+                _ => Err(Cause::ResumeCommandPending),
             }
-            Ok(Ok(false)) => Err(Cause::ResumeFailed),
-            _ => Err(Cause::ResumeCommandPending),
+        };
+        let result = match stream {
+            Some(capture) => capture.during(confirmation).await?,
+            None => confirmation.await,
         };
         self.resume = match result {
             Ok(()) => ResumeDuty::Confirmed,
@@ -374,7 +391,7 @@ impl CaseOwner<'_> {
         if matches!(self.resume, ResumeDuty::Owed(_)) {
             let mut first_panic = true;
             loop {
-                match AssertUnwindSafe(self.resume_worker(false))
+                match AssertUnwindSafe(self.resume_worker(None))
                     .catch_unwind()
                     .await
                 {
@@ -489,6 +506,7 @@ struct Capture {
     handle: StreamHandle,
     origin: Instant,
     events: Vec<Received>,
+    advanced: usize,
     end: Option<Ended>,
     projections_open: bool,
 }
@@ -502,10 +520,7 @@ impl Capture {
         }
     }
 
-    async fn advance(&mut self, deadline: Instant, delay: &mut Duration) -> Result<bool, Cause> {
-        if self.end.is_some() {
-            return Ok(false);
-        }
+    async fn receive(&mut self) -> Result<(), Cause> {
         loop {
             tokio::select! {
                 biased;
@@ -518,21 +533,65 @@ impl Capture {
                         return Err(Cause::BadResult);
                     }
                     self.events.push(Received { at: self.origin.elapsed(), event });
-                    return Ok(true);
+                    return Ok(());
                 }
-                ended = &mut self.handle.end => {
+                ended = &mut self.handle.end, if self.end.is_none() => {
                     self.end = Some(Ended {
                         at: self.origin.elapsed(),
                         end: ended.map_err(|_| Cause::BadResult)?,
                     });
-                    return Ok(false);
+                    return Ok(());
                 }
+                else => return pending().await,
+            }
+        }
+    }
+
+    async fn during<F: Future>(&mut self, work: F) -> Result<F::Output, Cause> {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                result = self.receive() => result?,
+                result = &mut work => return Ok(result),
+            }
+        }
+    }
+
+    async fn advance(&mut self, deadline: Instant, delay: &mut Duration) -> Result<bool, Cause> {
+        loop {
+            if self.advanced < self.events.len() {
+                self.advanced += 1;
+                return Ok(true);
+            }
+            if self.end.is_some() {
+                return Ok(false);
+            }
+            tokio::select! {
+                biased;
+                result = self.receive() => result?,
                 () = sleep_until(deadline) => {
                     *delay = (*delay).max(Instant::now().saturating_duration_since(deadline));
                     return Ok(false);
                 }
             }
         }
+    }
+
+    fn check_resume_boundary(&mut self) -> Result<(), Cause> {
+        let projection = self.handle.events.try_recv();
+        let ended = self.end.is_some()
+            || !matches!(
+                self.handle.end.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            );
+        if self.advanced != self.events.len()
+            || !matches!(projection, Err(mpsc::error::TryRecvError::Empty))
+            || ended
+        {
+            return Err(Cause::BadResult);
+        }
+        Ok(())
     }
 
     async fn stop(&mut self, owner: &mut CaseOwner<'_>) -> Result<(), Cause> {
@@ -563,6 +622,7 @@ async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
         handle: owner.world.start_stream(),
         origin,
         events: Vec::new(),
+        advanced: 0,
         end: None,
         projections_open: true,
     };
@@ -578,10 +638,9 @@ async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
     }
     let mut current = first.at;
     if case == Case::Idle {
-        owner
-            .world
-            .work_gate()
-            .await
+        stream
+            .during(owner.world.work_gate())
+            .await?
             .map_err(|_| Cause::ActionFailed)?;
         let until = current + Duration::from_secs(65);
         while stream
@@ -598,11 +657,10 @@ async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
         });
     }
 
-    let (interrupted, worker) = owner.suspend().await?;
-    owner
-        .world
-        .work_gate()
-        .await
+    let (interrupted, worker) = stream.during(owner.suspend()).await??;
+    stream
+        .during(owner.world.work_gate())
+        .await?
         .map_err(|_| Cause::ActionFailed)?;
     loop {
         let limit = current + Duration::from_secs(50);
@@ -616,7 +674,7 @@ async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
                 Cause::MarkerMissing
             });
         }
-        let event = stream.events.last().ok_or(Cause::BadResult)?;
+        let event = &stream.events[stream.advanced - 1];
         if event.at > limit {
             return Err(Cause::MarkerMissing);
         }
@@ -626,7 +684,7 @@ async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
         current = event.at;
     }
     if case == Case::StallResume {
-        let resumed = owner.resume_worker(true).await?;
+        let resumed = owner.resume_worker(Some(&mut stream)).await?;
         stream
             .advance(
                 resumed + Duration::from_secs(20),
