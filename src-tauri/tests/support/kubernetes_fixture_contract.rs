@@ -1883,6 +1883,147 @@ mod ownership {
         }
     }
 
+    /// The four places that run the ownership scan.
+    #[derive(Clone, Copy, Debug)]
+    enum Scan {
+        ListRemoval,
+        WatchDelete,
+        FirstCleanup,
+        FinalCheck,
+    }
+
+    /// The versioned empty-list control with one change.
+    fn changed(change: impl FnOnce(&mut serde_json::Map<String, Value>)) -> Value {
+        let mut list = empty_list(Some(json!({"resourceVersion": "1"})));
+        match list.as_object_mut() {
+            Some(fields) => change(fields),
+            None => panic!("the control list is an object"),
+        }
+        list
+    }
+
+    /// Lists that do not show that the scan saw every Pod.
+    fn ambiguous_lists() -> [(&'static str, Value); 9] {
+        let set = |key: &'static str, value: Value| {
+            changed(|list| {
+                list.insert(key.to_owned(), value);
+            })
+        };
+        let without = |keys: &[&str]| {
+            changed(|list| {
+                for key in keys {
+                    assert!(list.remove(*key).is_some(), "{key}");
+                }
+            })
+        };
+        [
+            (
+                "remainingItemCount without a token",
+                set(
+                    "metadata",
+                    json!({"resourceVersion": "1", "remainingItemCount": 1}),
+                ),
+            ),
+            ("another list kind", set("kind", json!("ServiceList"))),
+            ("the generic List kind", set("kind", json!("List"))),
+            ("another apiVersion", set("apiVersion", json!("v2"))),
+            ("no kind", without(&["kind"])),
+            ("no apiVersion", without(&["apiVersion"])),
+            ("no type fields", without(&["apiVersion", "kind"])),
+            ("null items", set("items", Value::Null)),
+            ("no items", without(&["items"])),
+        ]
+    }
+
+    /// Runs one scan against the list. An error says how the guard let it pass.
+    async fn scan_refuses(scan: Scan, list: Value) -> Result<(), String> {
+        let at = match scan {
+            Scan::FinalCheck => ListAt::Final,
+            Scan::ListRemoval | Scan::WatchDelete | Scan::FirstCleanup => ListAt::Next,
+        };
+        let api = Api::new();
+        let result = run(&api, async |fixture| match scan {
+            Scan::ListRemoval => {
+                api.state().pod_list = Some((at, list.clone()));
+                fixture.remove_list_pods().await
+            }
+            Scan::WatchDelete => {
+                fixture.create_watch_pod(WatchPod::Primary).await?;
+                api.state().pod_list = Some((at, list.clone()));
+                fixture.delete_watch_pod(WatchPod::Primary).await
+            }
+            Scan::FirstCleanup | Scan::FinalCheck => {
+                api.state().pod_list = Some((at, list.clone()));
+                Ok(())
+            }
+        })
+        .await;
+        assert_eq!(api.state().pod_lists_substituted, 1, "{scan:?}");
+        let Err(failure) = result else {
+            return Err("the run succeeded".to_owned());
+        };
+        let step = failure.cleanup.map(|f| f.step);
+        if step != Some(Step::Preflight) {
+            return Err(format!("not refused by the scan: {failure}"));
+        }
+        let (deletes, kept) = match scan {
+            Scan::FinalCheck => (api.deletes_of(NAMESPACE_PATH), api.exists(NAMESPACE_PATH)),
+            _ => (api.count("DELETE"), api.exists(NAMESPACE_PATH)),
+        };
+        if deletes != 0 || !kept || failure.remaining.is_empty() {
+            return Err(format!("{deletes} deletes, namespace kept: {kept}"));
+        }
+        Ok(())
+    }
+
+    /// Every list is tried, so that one failure names all that pass the guard.
+    async fn refuses_every_ambiguous_list(scan: Scan) {
+        let mut accepted = Vec::new();
+        for (case, list) in ambiguous_lists() {
+            if let Err(how) = scan_refuses(scan, list).await {
+                accepted.push(format!("{case}: {how}"));
+            }
+        }
+        assert!(accepted.is_empty(), "{scan:?} accepted {accepted:#?}");
+    }
+
+    /// The unchanged list of each case passes every scan.
+    #[tokio::test]
+    async fn control_the_unchanged_list_passes_every_scan() {
+        for scan in [
+            Scan::ListRemoval,
+            Scan::WatchDelete,
+            Scan::FirstCleanup,
+            Scan::FinalCheck,
+        ] {
+            assert_eq!(
+                scan_refuses(scan, changed(|_| {})).await,
+                Err("the run succeeded".to_owned()),
+                "{scan:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ambiguous_list_refuses_list_removal() {
+        refuses_every_ambiguous_list(Scan::ListRemoval).await;
+    }
+
+    #[tokio::test]
+    async fn an_ambiguous_list_refuses_watch_pod_deletion() {
+        refuses_every_ambiguous_list(Scan::WatchDelete).await;
+    }
+
+    #[tokio::test]
+    async fn an_ambiguous_list_at_the_first_cleanup_check_means_no_delete() {
+        refuses_every_ambiguous_list(Scan::FirstCleanup).await;
+    }
+
+    #[tokio::test]
+    async fn an_ambiguous_list_at_the_final_check_keeps_the_namespace() {
+        refuses_every_ambiguous_list(Scan::FinalCheck).await;
+    }
+
     #[tokio::test]
     async fn list_removal_and_watch_deletion_check_ownership_first() {
         for target in [list_pod(7), ROLE_PATH.to_owned(), NAMESPACE_PATH.to_owned()] {
