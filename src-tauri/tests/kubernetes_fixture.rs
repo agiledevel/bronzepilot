@@ -18,9 +18,11 @@ mod ownership;
 #[path = "support/kubernetes_fixture_request.rs"]
 mod request;
 
+use futures_util::FutureExt;
 use std::{
     fs,
     io::{Read, Write},
+    panic::{AssertUnwindSafe, resume_unwind},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -37,7 +39,7 @@ use admission::{
     AdmissionError, FixtureConnection, FixtureConnector, ServerVersion, admit, c4_profile,
     validate_manifest,
 };
-use command::{CommandLimits, ReaderWatch, retain_join};
+use command::{CommandLimits, ReaderWatch, report, retain_join};
 use ownership::{Failure, Limits, OwnedFixture, RunControl, WatchPod, run_owned};
 use request::{REQUEST_LIMIT, decode, request};
 
@@ -98,22 +100,28 @@ async fn live_fixture_sets_up_restricted_reader_and_cleans_up_by_uid() {
 
     let sessions = KubernetesSessionStore::new();
     let (_cancel, receiver) = tokio::sync::watch::channel(false);
-    let result = run_owned(
+    let result = AssertUnwindSafe(run_owned(
         admitted,
         RunControl {
             limits: Limits::LIVE,
             cancel: receiver,
         },
         async |owned| run_live_checks(owned, &sessions, ca).await,
-    )
+    ))
+    .catch_unwind()
     .await;
     let mut overdue = false;
     let closed = retain_join(Duration::from_secs(5), sessions.shutdown(), || {
         overdue = true;
-        eprintln!("fixture session shutdown overdue; operator escalation required");
+        report(format_args!(
+            "Fixture session shutdown overdue. Operator escalation required."
+        ));
     })
     .await;
-    result.unwrap_or_else(|failure| panic!("{failure}"));
+    match result {
+        Ok(result) => result.unwrap_or_else(|failure| panic!("{failure}")),
+        Err(payload) => resume_unwind(payload),
+    }
     assert!(!overdue, "fixture shutdown exceeded its reporting deadline");
     assert_eq!(closed, Ok(()));
     println!(
@@ -320,8 +328,8 @@ async fn run_live_watch_case(
         sessions,
         session_id: reader_session_id,
         subscription_id: &subscription_id,
-        latched: &|| eprintln!("fixture socket command unresolved; cleanup unresolved; remaining={remaining:?}"),
-        overdue: &|failure| eprintln!("fixture reader join overdue: {failure:?}; operator escalation required"),
+        latched: &|| report(format_args!("Fixture socket command unresolved. Cleanup unresolved. Remaining objects {remaining:?}.")),
+        overdue: &|failure| report(format_args!("Fixture reader join overdue ({failure:?}). Operator escalation required.")),
     }).await?;
     let resumed_uid = owned.create_watch_pod(WatchPod::Resumed).await?;
     owned

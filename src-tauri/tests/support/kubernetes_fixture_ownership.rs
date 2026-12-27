@@ -5,7 +5,13 @@
 //! 500); any ambiguity means no further delete. Every delete carries a UID
 //! precondition. A create or delete in flight is never dropped.
 
-use std::{collections::BTreeMap, fmt, future::pending, panic::AssertUnwindSafe, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    future::pending,
+    panic::{AssertUnwindSafe, resume_unwind},
+    time::Duration,
+};
 
 use futures_util::FutureExt;
 use k8s_openapi::api::{
@@ -29,7 +35,7 @@ use super::{
     EXPECTED_NAMESPACE, EXPECTED_POD_COUNT, EXPECTED_POD_PREFIX, EXPECTED_ROLE,
     EXPECTED_ROLE_BINDING, EXPECTED_SERVICE_ACCOUNT, RESUMED_WATCH_POD_NAME, WATCH_POD_NAME,
     admission::AdmittedFixture,
-    command::{CommandLimits, CommandOutcome, ReaderWatch, retain_join, run_command},
+    command::{CommandLimits, CommandOutcome, ReaderWatch, report, retain_join, run_command},
     request::{FixtureRequest, REQUEST_LIMIT, RequestError, decode, request},
 };
 
@@ -274,7 +280,9 @@ impl OwnedFixture {
             join,
             || {
                 overdue = true;
-                eprintln!("fixture reader join overdue; operator escalation required");
+                report(format_args!(
+                    "Fixture reader join overdue. Operator escalation required."
+                ));
             },
         )
         .await;
@@ -857,23 +865,27 @@ where
         stopped: None,
         request_limit: control.limits.request,
     };
-    let run = match owned.setup().await {
-        Ok(()) => AssertUnwindSafe(check(&mut owned))
-            .catch_unwind()
-            .await
-            .unwrap_or(Err(Failure::new(Step::Check, Cause::Failed)))
-            .and_then(|()| owned.checkpoint(Step::Check)),
-        Err(failure) => Err(failure),
+    let (run, panic) = match owned.setup().await {
+        Ok(()) => match AssertUnwindSafe(check(&mut owned)).catch_unwind().await {
+            Ok(result) => (result.and_then(|()| owned.checkpoint(Step::Check)), None),
+            Err(payload) => (Err(Failure::new(Step::Check, Cause::Failed)), Some(payload)),
+        },
+        Err(failure) => (Err(failure), None),
     };
     let run = owned.stopped.map_or(run, Err);
     let cleanup = owned.cleanup(control.limits).await;
     if run.is_ok() && cleanup.is_ok() {
         Ok(())
     } else {
-        Err(RunFailure {
+        let failure = RunFailure {
             run: run.err(),
             cleanup: cleanup.err(),
             remaining: owned.remaining_names(),
-        })
+        };
+        if let Some(payload) = panic {
+            report(format_args!("{failure}"));
+            resume_unwind(payload);
+        }
+        Err(failure)
     }
 }

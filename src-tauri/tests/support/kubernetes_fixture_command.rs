@@ -8,7 +8,8 @@
 use super::ownership::Failure;
 use std::{
     cell::Cell,
-    io,
+    fmt,
+    io::{self, Write},
     process::{ExitStatus, Stdio},
     time::Duration,
 };
@@ -206,4 +207,9 @@ pub(super) async fn retain_join<F: Future>(
             join.await
         }
     }
+}
+
+/// Reports an unresolved or overdue step without unwinding a retained join.
+pub(super) fn report(message: fmt::Arguments<'_>) {
+    let _ = writeln!(io::stderr().lock(), "{message}");
 }
