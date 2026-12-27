@@ -791,186 +791,6 @@ fn worker_processes(state_dir: &str, machine: &str) -> Vec<ownership::WorkerProc
     matches
 }
 
-/// Reboots the fixture's worker through its admin identity: the allowlisted
-/// lifecycle action that generates real status events and interrupts the
-/// authenticated stream.
-async fn reboot_worker(fixture: &Fixture, worker: &str) {
-    assert!(
-        fixture
-            .manifest
-            .allowed_nodes
-            .iter()
-            .any(|node| node == worker),
-        "the reboot target must be a recorded fixture node"
-    );
-    assert!(
-        !fixture
-            .manifest
-            .allowed_endpoints
-            .contains(&worker.to_owned()),
-        "only the worker may be rebooted; a control-plane node is never a lifecycle target"
-    );
-    assert_eq!(
-        worker,
-        worker_node(fixture),
-        "the reboot target must be the fixture's single worker"
-    );
-    let talosctl = reference(TALOSCTL_ENV);
-    let config = reference(TALOSCONFIG_ENV);
-    let worker = worker.to_owned();
-    let command_worker = worker.clone();
-    let output = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("sudo")
-            .args(["-n", "-E"])
-            .arg(&talosctl)
-            .args(["--talosconfig"])
-            .arg(&config)
-            .args(["--nodes", &command_worker, "reboot"])
-            .output()
-    })
-    .await
-    .unwrap_or_else(|_| panic!("the blocking reboot task must complete"))
-    .unwrap_or_else(|_| panic!("sudo must run the pinned talosctl for the allowlisted reboot"));
-    assert!(
-        output.status.success(),
-        "the allowlisted worker reboot must be accepted: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    println!("worker {worker} rebooted through the fixture admin identity");
-}
-
-/// Waits until a fresh probe projects the worker running again, so a later
-/// live case starts from a healthy fixture.
-async fn wait_for_worker_running(
-    fixture: &Fixture,
-    service: &HelperService,
-    store: &TalosSessionStore,
-    session_id: &str,
-    worker: &str,
-) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(240);
-    loop {
-        let input = store
-            .probe_input(session_id, worker)
-            .unwrap_or_else(|_| panic!("the worker node must stay selectable"));
-        if let Ok(events) = probe(service, fixture, &input, input.endpoints.clone(), true).await
-            && events.iter().any(|event| {
-                event.state == TalosProbeState::Healthy && event.stage.as_deref() == Some("running")
-            })
-        {
-            println!("worker {worker} reports running again");
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the worker must return to running within {deadline:?}"
-        );
-        tokio::time::sleep(Duration::from_secs(10)).await;
-    }
-}
-
-#[derive(Default)]
-struct Collector {
-    events: Arc<Mutex<Vec<TalosProbeEventDto>>>,
-    stale_at: Arc<Mutex<Option<tokio::time::Instant>>>,
-}
-
-impl Collector {
-    fn sink(&self) -> impl FnMut(TalosProbeEventDto) -> Result<(), ()> + 'static {
-        let sink = Arc::clone(&self.events);
-        let stale_at = Arc::clone(&self.stale_at);
-        move |event| {
-            if event.state == TalosProbeState::Stale
-                && let Ok(mut timestamp) = stale_at.lock()
-            {
-                *timestamp = Some(tokio::time::Instant::now());
-            }
-            if let Ok(mut held) = sink.lock() {
-                held.push(event);
-            }
-            Ok(())
-        }
-    }
-
-    fn snapshot(&self) -> Vec<TalosProbeEventDto> {
-        self.events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-
-    /// Waits (bounded) until at least `count` events arrived.
-    async fn wait_for_count(&self, count: usize, budget: Duration) {
-        let deadline = tokio::time::Instant::now() + budget;
-        loop {
-            if self.snapshot().len() >= count {
-                return;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "expected {count} projected events within {budget:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-
-    /// Waits (bounded) for the first stale marker of the stream.
-    async fn wait_for_stale(&self, budget: Duration) -> tokio::time::Instant {
-        let deadline = tokio::time::Instant::now() + budget;
-        loop {
-            if self
-                .snapshot()
-                .iter()
-                .any(|event| event.state == TalosProbeState::Stale)
-                && let Some(timestamp) = self.stale_at.lock().ok().and_then(|time| *time)
-            {
-                return timestamp;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the interrupted projection must be marked stale within {budget:?}"
-            );
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-
-    /// Waits up to `budget` for a replacement snapshot. Returns `None` on
-    /// timeout instead of panicking, because a long outage legitimately ends
-    /// the stream without one and the caller decides which outcome applies.
-    async fn wait_for_replacement_snapshot(&self, budget: Duration) -> Option<TalosProbeEventDto> {
-        let deadline = tokio::time::Instant::now() + budget;
-        loop {
-            if let Some(snapshot) = self.snapshot().into_iter().find(|event| {
-                event.snapshot && event.state == TalosProbeState::Healthy && event.sequence != "0"
-            }) {
-                return Some(snapshot);
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return None;
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-}
-
-/// Waits for the first projected event while continuing to poll `stream`.
-/// The probe future delivers events only while it is polled, so no collector
-/// wait may run without the stream being driven beside it. A stream that
-/// ends before the first projection is a product failure for the acceptance
-/// rows, which all assume an established stream afterwards.
-async fn wait_for_first_projection(
-    stream: &mut std::pin::Pin<
-        &mut impl std::future::Future<Output = Result<(), ApplicationErrorDto>>,
-    >,
-    collector: &Collector,
-) {
-    tokio::select! {
-        biased;
-        result = &mut *stream => panic!("the stream ended before the first projection: {result:?}"),
-        () = collector.wait_for_count(1, FIRST_EVENT_DEADLINE) => {}
-    }
-}
-
 struct LiveProbe {
     service: Arc<HelperService>,
     task: JoinHandle<()>,
@@ -989,6 +809,7 @@ struct LiveWorld {
     machine: String,
     stream: Mutex<Option<LiveProbe>>,
     probe: Mutex<Option<LiveProbe>>,
+    reboot_target: Option<String>,
 }
 
 impl LiveWorld {
@@ -1072,6 +893,49 @@ impl ownership::CaseWorld for LiveWorld {
         result
     }
 
+    fn start_reboot(&self) -> ownership::RebootChild {
+        let (reply, exited) = oneshot::channel();
+        let stderr: Box<dyn tokio::io::AsyncRead + Send + Unpin> =
+            if let Some(worker) = &self.reboot_target {
+                let (program, args) = reboot_command(
+                    &reference(TALOSCTL_ENV),
+                    &reference(TALOSCONFIG_ENV),
+                    worker,
+                );
+                match tokio::process::Command::new(program)
+                    .args(args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                {
+                    Ok(mut child) => {
+                        let stderr = child.stderr.take();
+                        tokio::spawn(ownership::watch_exit(
+                            async move { child.wait().await.map(|status| status.success()) },
+                            reply,
+                        ));
+                        match stderr {
+                            Some(stderr) => Box::new(stderr),
+                            None => Box::new(tokio::io::empty()),
+                        }
+                    }
+                    Err(_) => {
+                        let _ = reply.send(false);
+                        Box::new(tokio::io::empty())
+                    }
+                }
+            } else {
+                let _ = reply.send(false);
+                Box::new(tokio::io::empty())
+            };
+        ownership::RebootChild { stderr, exited }
+    }
+
+    fn observe_attempts(&self) -> Option<mpsc::UnboundedReceiver<ownership::Observed>> {
+        None
+    }
+
     fn start_stream(&self) -> ownership::StreamHandle {
         let (projections, events) = mpsc::unbounded_channel();
         let (finished, end) = oneshot::channel();
@@ -1139,8 +1003,10 @@ async fn live_stream_body(case: ownership::Case) {
     let _serial = LIVE_SERIAL.lock().await;
     let fixture = fixture();
     let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
+    // worker_node selects a recorded non-endpoint node from the checked fixture.
+    let worker = worker_node(&fixture);
     let worker_input = store
-        .probe_input(&input.session_id, &worker_node(&fixture))
+        .probe_input(&input.session_id, &worker)
         .unwrap_or_else(|_| panic!("the worker node must be selectable"));
     let world = Arc::new(LiveWorld {
         machine: format!("{}-worker-1", fixture.manifest.fixture_id),
@@ -1149,10 +1015,13 @@ async fn live_stream_body(case: ownership::Case) {
         input: Arc::new(worker_input),
         stream: Mutex::default(),
         probe: Mutex::default(),
+        reboot_target: matches!(
+            case,
+            ownership::Case::Reboot | ownership::Case::Cancellation
+        )
+        .then_some(worker),
     });
-    for report in run_case(world, case).await {
-        publish_report(&report);
-    }
+    publish_reports(&run_case(world, case).await);
 }
 
 async fn stall_exhaustion_body() {
@@ -1185,331 +1054,55 @@ async fn live_idle_stream_stays_current() {
     live_entry(ownership::Case::Idle, idle_body).await;
 }
 
-/// Asserts the real status changes and stale identity in the reboot row, then
-/// returns the identity of the last data projection.
-fn assert_live_interruption_shape(events: &[TalosProbeEventDto]) -> (u64, u64) {
-    let stale_at = events
-        .iter()
-        .position(|event| event.state == TalosProbeState::Stale)
-        .unwrap_or_else(|| panic!("the interruption must mark the projection stale"));
-    let before = &events[..stale_at];
-    assert!(
-        before.len() >= 2,
-        "the reboot must project several real status events before the interruption, saw {before:?}"
-    );
-    let bootstrap = &before[0];
-    assert!(
-        before[1..]
-            .iter()
-            .any(|event| { event.stage != bootstrap.stage || event.ready != bootstrap.ready }),
-        "at least one real status change must be observed, saw {before:?}"
-    );
-    let stale = &events[stale_at];
-    let previous = &events[stale_at - 1];
-    assert_eq!(
-        stale.sequence, previous.sequence,
-        "a stale marker repeats the sequence it invalidates"
-    );
-    assert_eq!(stale.generation, previous.generation);
-    assert!(!stale.snapshot, "a stale marker carries no snapshot");
-    (
-        previous
-            .sequence
-            .parse()
-            .unwrap_or_else(|_| panic!("decimal sequence")),
-        previous
-            .generation
-            .parse()
-            .unwrap_or_else(|_| panic!("decimal generation")),
-    )
+async fn reboot_body() {
+    live_stream_body(ownership::Case::Reboot).await;
 }
 
-/// Renders the collected projection metadata as a compact timeline for test
-/// failure messages. Only bounded DTO metadata fields appear; no resource body.
-fn event_timeline(events: &[TalosProbeEventDto]) -> String {
-    events
-        .iter()
-        .map(|event| {
-            format!(
-                "[{:?} snap={} gen={} seq={} stage={:?} ready={:?}]",
-                event.state,
-                event.snapshot,
-                event.generation,
-                event.sequence,
-                event.stage,
-                event.ready
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("")
+async fn cancellation_body() {
+    live_stream_body(ownership::Case::Cancellation).await;
 }
 
 #[tokio::test]
 #[ignore = "requires the allowlisted disposable Talos fixture"]
 async fn live_reboot_asserts_outcome_against_measured_outage() {
-    live_entry(ownership::Case::Reboot, legacy_reboot_body).await;
-}
-
-async fn legacy_reboot_body() {
-    let _serial = LIVE_SERIAL.lock().await;
-    let fixture = fixture();
-    let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
-    let service = HelperService::default();
-    let worker = worker_node(&fixture);
-    let worker_input = store
-        .probe_input(&input.session_id, &worker)
-        .unwrap_or_else(|_| panic!("the worker node must be selectable"));
-    let collector = Collector::default();
-    let session_id = worker_input.session_id.clone();
-    let stream = service.talos_probe(
-        &fixture.helper,
-        Zeroizing::new(worker_input.config.to_vec()),
-        worker_input.endpoints.clone(),
-        worker_input.node.clone(),
-        session_id.clone(),
-        collector.sink(),
-    );
-    tokio::pin!(stream);
-
-    wait_for_first_projection(&mut stream, &collector).await;
-    let reboot_started_at = tokio::time::Instant::now();
-    let reboot = reboot_worker(&fixture, &worker);
-    tokio::pin!(reboot);
-    let mut terminal = None;
-    let mut stale_at = None;
-    let mut outcome_at = None;
-    tokio::select! {
-        result = &mut stream => {
-            outcome_at = Some(tokio::time::Instant::now());
-            terminal = Some(result);
-        }
-        _ = async {
-            (&mut reboot).await;
-            stale_at = Some(collector.wait_for_stale(Duration::from_secs(60)).await);
-        } => {}
-    }
-    if stale_at.is_none() {
-        reboot.await;
-        stale_at = Some(collector.wait_for_stale(Duration::from_secs(60)).await);
-    }
-    let stale_at = stale_at
-        .or_else(|| collector.stale_at.lock().ok().and_then(|value| *value))
-        .unwrap_or_else(|| panic!("the reboot interruption must produce a stale marker"));
-    let stale_after_reboot = stale_at.duration_since(reboot_started_at);
-
-    // A separate service owns the fresh probe so it cannot cancel or replace
-    // the stream whose reboot outcome is being measured.
-    let (fresh_store, fresh_input) =
-        import(&fixture, &fixture.config, &fixture.manifest.context_name);
-    let fresh_worker_input = fresh_store
-        .probe_input(&fresh_input.session_id, &worker)
-        .unwrap_or_else(|_| panic!("the worker node must be selectable for the fresh probe"));
-    let fresh_service = HelperService::default();
-    let fresh_probe = async {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(240);
-        loop {
-            if let Ok(events) = probe(
-                &fresh_service,
-                &fixture,
-                &fresh_worker_input,
-                fresh_worker_input.endpoints.clone(),
-                true,
-            )
-            .await
-                && events.iter().any(|event| {
-                    event.state == TalosProbeState::Healthy
-                        && event.stage.as_deref() == Some("running")
-                })
-            {
-                return tokio::time::Instant::now();
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the rebooted worker must become probeable within four minutes after talosctl reboot completes"
-            );
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    };
-    tokio::pin!(fresh_probe);
-    // The stream's own outcome decides this row: either the reconnect budget
-    // is exhausted (terminal `TALOS_UNAVAILABLE`) or one attempt is served and
-    // the next generation arrives. Live evidence (run 2026-10-13): during a
-    // reboot an attempt succeeds as soon as the node accepts connections, and
-    // the replacement projection then follows the booting node's own runtime,
-    // so only the terminal branch is bounded by the 46.8-second budget while
-    // the replacement branch is bounded by the fixture readiness ceiling.
-    let replacement = collector.wait_for_replacement_snapshot(Duration::from_secs(240));
-    tokio::pin!(replacement);
-    let mut fresh_at = None;
-    let mut replacement_done = false;
-    let mut replacement_snapshot = None;
-    while terminal.is_none() && !replacement_done {
-        tokio::select! {
-            biased;
-            result = &mut stream => {
-                outcome_at = Some(tokio::time::Instant::now());
-                terminal = Some(result);
-            }
-            snapshot = &mut replacement, if !replacement_done => {
-                replacement_done = true;
-                outcome_at = Some(tokio::time::Instant::now());
-                replacement_snapshot = snapshot;
-            }
-            ready_at = &mut fresh_probe, if fresh_at.is_none() => fresh_at = Some(ready_at),
-        }
-    }
-    if fresh_at.is_none() {
-        fresh_at = Some((&mut fresh_probe).await);
-    }
-    let outage =
-        fresh_at.unwrap_or_else(|| panic!("the fresh worker probe must complete")) - stale_at;
-    let outcome_latency = outcome_at
-        .unwrap_or_else(|| panic!("the reboot outcome must have been observed"))
-        - stale_at;
-    let events = collector.snapshot();
-    let (sequence, generation) = assert_live_interruption_shape(&events);
-    match terminal {
-        Some(Ok(())) => panic!(
-            "the reboot stream ended without a terminal outcome; timeline: {}",
-            event_timeline(&events)
-        ),
-        Some(Err(error)) => {
-            assert_eq!(error.code, "TALOS_UNAVAILABLE", "{}", describe(&error));
-            assert!(
-                replacement_snapshot.is_none(),
-                "a terminal reboot outcome must not also carry a replacement snapshot"
-            );
-            println!(
-                "reboot stale marker arrived {stale_after_reboot:?} after reboot start; reconnect budget exhausted {outcome_latency:?} after stale; outage to fresh worker probe: {outage:?}; terminal outcome: {}",
-                describe(&error)
-            );
-        }
-        None => {
-            let snapshot = replacement_snapshot.unwrap_or_else(|| {
-                panic!(
-                    "a replaced reboot generation must have been observed; timeline: {}",
-                    event_timeline(&events)
-                )
-            });
-            // A replacement snapshot proves one attempt was served, which is the
-            // in-budget recovery branch of the policy. The fresh-probe outage may
-            // outlast the reconnection itself because the node's Talos API becomes
-            // reachable before the fresh probe's `running` projection criterion is
-            // met; the reconnection time, not the probe outage, is the decision
-            // quantity for the budget.
-            assert_eq!(
-                snapshot
-                    .generation
-                    .parse::<u64>()
-                    .unwrap_or_else(|_| panic!("decimal generation")),
-                generation + 1
-            );
-            assert_eq!(
-                snapshot
-                    .sequence
-                    .parse::<u64>()
-                    .unwrap_or_else(|_| panic!("decimal sequence")),
-                sequence + 1
-            );
-            assert_eq!(snapshot.session_id, session_id);
-            // The stream is still live here: a terminal result was already
-            // consumed by the loop above, and polling a completed stream panics.
-            assert!(
-                service.stop_talos_probe(&session_id),
-                "the owning session must release the recovered stream"
-            );
-            assert!(
-                stream.await.is_ok(),
-                "the recovered reboot stream must cancel cleanly"
-            );
-            println!(
-                "reboot stale marker arrived {stale_after_reboot:?} after reboot start; replacement snapshot {outcome_latency:?} after stale; outage to fresh worker probe: {outage:?}; recovered under generation {}",
-                snapshot.generation
-            );
-        }
-    }
-
-    wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
-    fresh_service.shutdown().await;
-    drop(fresh_store);
-    service.shutdown().await;
+    live_entry(ownership::Case::Reboot, reboot_body).await;
 }
 
 #[tokio::test]
 #[ignore = "requires the allowlisted disposable Talos fixture"]
 async fn live_cancellation_during_reconnect_ends_promptly() {
-    live_entry(ownership::Case::Cancellation, legacy_cancellation_body).await;
+    live_entry(ownership::Case::Cancellation, cancellation_body).await;
 }
 
-async fn legacy_cancellation_body() {
-    let _serial = LIVE_SERIAL.lock().await;
-    let fixture = fixture();
-    let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
-    let service = HelperService::default();
-    let worker = worker_node(&fixture);
-    let worker_input = store
-        .probe_input(&input.session_id, &worker)
-        .unwrap_or_else(|_| panic!("the worker node must be selectable"));
-    let collector = Collector::default();
-    let session_id = worker_input.session_id.clone();
-    let stream = service.talos_probe(
-        &fixture.helper,
-        Zeroizing::new(worker_input.config.to_vec()),
-        worker_input.endpoints.clone(),
-        worker_input.node.clone(),
-        session_id.clone(),
-        collector.sink(),
-    );
-    tokio::pin!(stream);
-
-    let cancel = async {
-        collector.wait_for_count(1, FIRST_EVENT_DEADLINE).await;
-        reboot_worker(&fixture, &worker).await;
-        collector.wait_for_stale(Duration::from_secs(60)).await;
-        // The helper is now in its backoff or a reconnect attempt: cancelling
-        // must be acknowledged instead of waiting out the policy.
-        let started = tokio::time::Instant::now();
-        assert!(
-            service.stop_talos_probe(&session_id),
-            "the owning session must release its reconnecting stream"
-        );
-        started
-    };
-
-    let started;
-    tokio::select! {
-        _ = &mut stream => {
-            panic!("the stream may not end before the cancellation");
-        }
-        begin = cancel => {
-            started = begin;
-        }
-    }
-    let result = tokio::time::timeout(Duration::from_secs(5), &mut stream)
-        .await
-        .unwrap_or_else(|_| panic!("cancellation must end the stream within five seconds"));
-    assert!(
-        result.is_ok(),
-        "a cancelled stream ends cleanly: {result:?}"
-    );
-    println!(
-        "live cancellation during reconnect acknowledged in {:?}",
-        started.elapsed()
-    );
-
-    wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
-    service.shutdown().await;
-}
-
-/// Runs one stream case against `world` and returns its report. It never
-/// unwinds: a panic in the driven work becomes a report after cleanup, and a
-/// run with unresolved cleanup is never `pass`. `Reboot` and `Cancellation`
-/// are `pending` at `preflight` with `attempts_unobserved` and no action.
+/// Runs one stream case against `world` and returns one report per run. Only
+/// an `unclear` run is repeated, at most twice. It never unwinds: a panic in
+/// the driven work becomes a report after cleanup. A third `unclear` run is
+/// `failed` with `unclear_outage`, and a run with unresolved cleanup is never
+/// `pass`.
+///
+/// Reboot evidence closes 52.000 s after the runner received the marker. The
+/// stream result is buffered; probing and observation go on until then. Receipt
+/// time decides what counts, up to and including 52.000 s, also for something
+/// arriving in the same instant as the timer. Only work-phase probes are
+/// evidence. The logs are frozen and the expectation computed before the
+/// buffered result is read. A running check that never succeeds ends when
+/// the cleanup timer fires, not earlier.
 async fn run_case(
     world: Arc<dyn ownership::CaseWorld>,
     case: ownership::Case,
 ) -> Vec<ownership::RunReport> {
-    vec![ownership::run(world.as_ref(), case).await]
+    run_case_from(world, case, tokio::time::Instant::now()).await
+}
+
+/// [`run_case`] for a first run that started at `started`. Every run, the
+/// first and each repeat, needs `elapsed + 600 s <= 1,800 s` before any
+/// action.
+async fn run_case_from(
+    world: Arc<dyn ownership::CaseWorld>,
+    case: ownership::Case,
+    started: tokio::time::Instant,
+) -> Vec<ownership::RunReport> {
+    ownership::run(world.as_ref(), case, started).await
 }
 
 /// Whether the live adapter can observe reconnect attempts.
@@ -1535,8 +1128,13 @@ async fn enter_live<F: std::future::Future<Output = ()>>(
     Ok(())
 }
 
-fn publish_report(report: &ownership::RunReport) {
-    println!("{}", ownership::report_line(report));
+fn publish_reports(reports: &[ownership::RunReport]) {
+    for report in reports {
+        println!("{}", ownership::report_line(report));
+    }
+    let report = reports
+        .last()
+        .unwrap_or_else(|| panic!("missing stream report"));
     if report.verdict != evidence::Verdict::Pass {
         panic!(
             "{}",
@@ -1555,8 +1153,29 @@ async fn live_entry<F: std::future::Future<Output = ()>>(
         binds_signals: live_binds_signals(),
     };
     if let Err(report) = enter_live(case, capabilities, body).await {
-        publish_report(&report);
+        publish_reports(std::slice::from_ref(&report));
     }
+}
+
+/// Program and arguments of the allowlisted worker reboot.
+fn reboot_command(
+    talosctl: &std::path::Path,
+    talosconfig: &std::path::Path,
+    worker: &str,
+) -> (&'static str, Vec<std::ffi::OsString>) {
+    (
+        "sudo",
+        vec![
+            "-n".into(),
+            "-E".into(),
+            talosctl.into(),
+            "--talosconfig".into(),
+            talosconfig.into(),
+            "--nodes".into(),
+            worker.into(),
+            "reboot".into(),
+        ],
+    )
 }
 
 #[cfg(test)]
