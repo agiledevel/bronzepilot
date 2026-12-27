@@ -136,11 +136,20 @@ Update decision 0013's unverified section and the C4 row.
 
 #### TP04a — Verify fixture guards offline
 
-Check the [dormant kind candidates](verification/fixtures/kind-kubernetes.md),
-both launch refusals, and shared admission, ownership, and request limits with
-synthetic responses. The harness stops its own dispatch and retains reader
-shutdown after an unresolved command. General reader dispatch ordering during
-a competing reconnect remains open under check 12. All live rows stay pending.
+Synthetic checks cover the
+[dormant kind candidates](verification/fixtures/kind-kubernetes.md), both launch
+refusals, and shared admission, ownership, and request limits. Offline check 12
+is complete for two distinct boundaries. Harness-owned dispatch stops at the
+local `Unresolved` latch. Successful cancellation of the intended watch stops
+new reader transport calls and polls at gate closure. The interval between
+those events remains unproved, and a request handed off before gate closure can
+arrive afterward.
+
+Failed cancellation stays `Unproved`. The run and cleanup stay `Unresolved`,
+even if a later local join succeeds. An absent session or unavailable registry
+leaves the join unproved. An overdue join is reported and retained. The
+synthetic evidence leaves live behavior, descendant exit, and restoration
+pending. [Check 12 disposition](https://github.com/agiledevel/bronzepilot/issues/39#issuecomment-8110656678)
 
 #### TP04b — Qualify the Kubernetes versions live
 
