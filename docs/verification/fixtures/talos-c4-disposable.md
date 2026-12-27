@@ -91,6 +91,14 @@ defines the approved scope. The historical host remediation, VPN route shadowing
 host firewall reloads and host cleanup commands never apply to this session.
 Later rows retain their existing approval boundaries.
 
+- The owner separately approved one guest-free contained rehearsal before the
+  single cluster session. The exact rehearsal requires independent review and
+  separate dispatch. Keep external connectivity absent and the host firewall
+  unchanged. It does not clear the cluster launch gate.
+- The owner permits automatic loading only of required, already-installed,
+  signed kernel modules through the reviewed procedure. Modules automatically
+  loaded during the session may remain until reboot. Do not install modules,
+  load them manually or force them to unload.
 - Use verified installed QEMU 11.1.3, the verified Talos v1.14.9 release ISO and
   CNI bundle, and Kubernetes v1.36.8. The three control planes and one worker
   each have two CPUs, 2 GiB RAM and one sparse 10 GiB disk in `/var/tmp/tpc4`.
@@ -105,15 +113,27 @@ Later rows retain their existing approval boundaries.
   and the approved Talos release assets. Verify provenance, descriptors and bytes.
   Serve only the verified image set from a disposable fixture-private registry,
   capped at 1 GiB including overhead. Disable upstream fetch and fallback. Keep
-  the guest uplink absent and external discovery disabled.
+  the guest uplink absent and external discovery disabled. Require the
+  airgap and discovery flags, a private DNS resolver view, digest-pinned
+  installer, guest-only registry CA and all three private mirrors with
+  `skipFallback: true` as specified in the runbook.
 - Use only the [contained sequence](runbook.md#contained-tp02b-sealed-session).
-  Verify ownership and connected routes before every maintenance RPC. The four
-  single-node applies, any necessary once-per-node installation release after
-  local trust and time checks, direct authenticated readiness, and one bootstrap
-  on the first control plane are the only bring-up mutations. Export kubeconfig
-  through Talos once. Verify the inline Kubernetes CA and update only its
-  manifest fingerprint in the later live evidence change, before the first
-  operator-side Kubernetes request.
+  Verify ownership and connected routes before every maintenance RPC. Apply
+  `.2`–`.4` once each and keep the worker in maintenance. Verify local time
+  and registry trust before any authorized installation release, limited to
+  one per verified node. Authenticate all three control planes directly,
+  then bootstrap `.2` once. Only after confirmed bootstrap apply `.5` once
+  and use the same local gates for its installation release. Authenticate
+  all four nodes directly before the single Talos kubeconfig export.
+- Apply the worker-only `KubeClusterConfig` endpoint
+  `https://10.79.0.2:6443` through `--config-patch-worker`, preserving
+  cluster name and credentials. Worker startup depends on `.2:50001` for
+  `trustd` and `.2:6443` for Kubernetes. Keep KubePrism on
+  `127.0.0.1:7445` on every guest. Control-plane endpoints, issuer,
+  kubeconfig server and Kubernetes harness stay on `https://10.79.0.1:6443`.
+  Verify the inline Kubernetes CA and update only its manifest fingerprint
+  in the later live evidence change, before the first operator-side
+  Kubernetes request.
 - Inside the private network namespace, F4 may inspect and reset the same
   endpoint with the existing exact command vectors. Count nonblank, nonheader
   rows from the complete, successful, bounded UTF-8 output of the trusted

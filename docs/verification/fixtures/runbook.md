@@ -42,6 +42,20 @@ pass. Steps 0–7 below describe the earlier host route. For TP02b, perform all
 fixture operations inside the private namespaces. The historical VPN and
 firewall remediation and host cleanup never serve as fallback.
 
+The owner also approved one guest-free contained rehearsal before the single
+cluster run. Run it only after independent review of the exact supervisor,
+cleanup and closed-network proof and after separate dispatch. Use only the
+reviewed namespace setup, observation and teardown, with no external
+connectivity or host firewall change. The rehearsal does not clear the cluster
+launch gate.
+
+For reviewed fixture actions, the owner permits only automatic loading of
+required, already-installed, signed kernel modules. Verify the need and signed
+installed inputs, including `sch_ingress`, `cls_u32`, `act_mirred`,
+`cls_matchall` and `nft_meta_bridge` if used by the reviewed path. Modules
+loaded by the kernel may remain until reboot. Module installation, manual
+loading and forced unloading are outside scope.
+
 1. Reserve the fixture through restoration. Before any mutation, verify the
    reviewed source, QEMU 11.1.3 and the exact binary, library, ROM and OVMF
    inputs, KVM, capacity and fixture-root absence. Establish the reviewed
@@ -69,12 +83,64 @@ firewall remediation and host cleanup never serve as fallback.
    authorized fixture credential files, mode 0600.
 4. With the uplink absent, run the exact supervised `create dev` vector in
    the [TP02b plan](https://github.com/agiledevel/bronzepilot/issues/15#issuecomment-8117490092).
-   Use the staged ISO and explicit CNI paths, an empty CNI bundle URL, and
+   Use the staged ISO and explicit CNI paths, an empty CNI bundle URL,
+   `--airgapped --with-cluster-discovery=false --kubeprism-port=7445` and
    `--skip-injecting-config=true --with-apply-config=false --wait=false --skip-kubeconfig=true`.
-   Require no automatic apply, bootstrap, export or operator RPC. Confirm
-   four owned KVM guests, two CPUs, 2 GiB RAM and one sparse 10 GiB disk each.
-   Check the verified ISO attachment and complete provider state. Require the
-   private bridge to appear within 120 s and create to finish within 10 min.
+   Require no automatic apply, bootstrap, export or operator RPC. Before
+   create, supply a fixture-only resolver view for the QEMU DNS forwarder.
+   Prove containment for UDP and TCP DNS over both address families and
+   reject ambient, external or self-referential upstreams.
+
+   Use `--config-patch="@$R/sealed.yaml"` for the shared settings. Each
+   `RegistryMirrorConfig` has one endpoint with `overridePath: false` and
+   `skipFallback: true` on the mirror.
+
+   | Mirror              | Sole private URL                 |
+   | ------------------- | -------------------------------- |
+   | `factory.talos.dev` | `https://10.79.0.1:5000/factory` |
+   | `ghcr.io`           | `https://10.79.0.1:5000/ghcr`    |
+   | `registry.k8s.io`   | `https://10.79.0.1:5000/k8s`     |
+
+   Serve the resolver's appended `/v2` paths. Require the fixture registry
+   CA in `RegistryTLSConfig` for `10.79.0.1:5000` and guest-only
+   `TrustedRootsConfig`, with TLS verification enabled and the certificate
+   IP SAN matching `10.79.0.1`. Set `TimeSyncConfig` to use only the private
+   time service at `10.79.0.1`, with no timeout fallback. Pin the installer
+   to the selected amd64 image
+   `factory.talos.dev/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:dd83f0d347dc1112cc396cd1307fed051422eb98cb0571fe7b52d9a4c607dbe1`.
+   Require `provisioning.wipe: false` and a held disk selector of `"false"`
+   in the effective `UnattendedInstallConfig`.
+
+   Use `--config-patch-worker="@$R/worker-endpoint.yaml"` with this
+   worker-only document:
+
+   ```yaml
+   apiVersion: v1alpha1
+   kind: KubeClusterConfig
+   clusterName: bronzepilot-c4
+   endpoint: https://10.79.0.2:6443
+   ```
+
+   Compare the rendered worker configuration with its unpatched version.
+   Require the endpoint to be the sole semantic change. Preserve the cluster
+   name, credentials, CA material, tokens, role and shared settings. Keep the
+   control-plane cluster endpoints, service-account issuer, exported
+   kubeconfig server and Kubernetes manifest and harness endpoint at
+   `https://10.79.0.1:6443`. Preserve the Talos admin endpoint list.
+
+   The worker has a single-node startup dependency. Talos derives the
+   `trustd` destination from the worker endpoint, so certificate issuance
+   requires `10.79.0.2:50001` and initial Kubernetes access requires
+   `10.79.0.2:6443`. Keep KubePrism at `127.0.0.1:7445` on each guest,
+   starting with `.2:6443` as its worker upstream. KubePrism does not proxy
+   `trustd`, and the gateway forwards only 6443. Stop if `.2` is unavailable
+   or unverified. [Talos static endpoint controller](https://github.com/siderolabs/talos/blob/v1.14.9/internal/app/machined/pkg/controllers/k8s/static_endpoint.go#L72-L100)
+
+   Confirm four owned KVM guests, two CPUs, 2 GiB RAM and one sparse 10 GiB
+   disk each. Check the verified ISO attachment and complete provider state.
+   Require the private bridge to appear within 120 s and create to finish
+   within 10 min.
+
 5. Before any maintenance RPC, verify each owned QEMU, disk and NIC MAC
    against its unique lease, address and current interface on the approved
    bridge. Check the caller namespace, bridge ifindex, interface master,
@@ -82,16 +148,39 @@ firewall remediation and host cleanup never serve as fallback.
    sealed image delivery, local trust, disabled external discovery and no
    external IPv4, IPv6 or DNS path. Reject alternate fixture routes, including
    the unreachable-target case outside the private bridge.
-6. Recheck that binding immediately before each of the four explicit,
-   journaled, 30-second single-node maintenance applies from the plan.
-   Apply the private control-plane file to `.2`–`.4` and the worker file to
-   `.5` once each. If installation needs a separate release, verify local
-   registry trust and time on the same owned node first and release at most
-   once. Require direct authenticated Talos version and MachineStatus from all
-   four nodes, using each verified IP as both endpoint and target. Bootstrap
-   once on `.2` after authenticated readiness, recheck all four nodes
-   directly, then export once by Talos RPC with `kubeconfig "$R/kubeconfig" --merge=false`
-   to an absent destination. Stop on any uncertainty. No retries or fallback.
+6. Apply `controlplane.yaml` once each to `.2`, `.3` and `.4`, in that
+   order, with the explicit empty guard and single-node maintenance vectors
+   in the plan. Leave `.5` in maintenance. Recheck full ownership and
+   containment immediately before each apply, journal the dispatch, bound it
+   to 30 s, and require confirmed success.
+
+   Before releasing installation on each control plane, verify its direct
+   authenticated Talos identity, pending selector, single blank
+   `/dev/vda`, named private registry trust and resolver, local time exchange,
+   synchronized time and certificate validity. Journal and run the
+   authenticated selector-only release once per node when authorized,
+   changing the match from `"false"` to `disk.dev_path == "/dev/vda"` as in
+   the plan. Restrict install-time content to the pinned installer. After
+   reboot require a new boot identity, rebind the guest and recheck time and
+   trust before normal content. Authenticate the three control planes
+   directly with each IP as both endpoint and target, verifying v1.14.9,
+   role-appropriate MachineStatus and bootstrap readiness. Allow 5 min total
+   for control-plane readiness and 10 s per read.
+
+   Recheck `.2` and journal one bootstrap on `.2`, bounded to 30 s. After
+   confirmed bootstrap, verify `.2` as the worker's startup target, recheck
+   `.5` ownership and apply `worker.yaml` once using the same guarded
+   single-node maintenance method. Follow the same authenticated
+   trust-and-time gate and once-only installation release for `.5`, with
+   post-reboot rebinding. Authenticate all four nodes directly for v1.14.9
+   and MachineStatus using each verified IP as both endpoint and target
+   within 120 s total and 10 s per read.
+
+   Only after those checks, export once by Talos RPC on `.2` using
+   `kubeconfig "$R/kubeconfig" --merge=false` within 30 s. Require the
+   destination to be absent, including symlinks. Stop on any uncertainty.
+   No retries or fallback.
+
 7. Locally require `admin@bronzepilot-c4`, `https://10.79.0.1:6443`, nonempty
    canonical inline CA data and inline client authentication. Reject ambient
    credentials, proxy and insecure overrides. Hash decoded CA bytes and
