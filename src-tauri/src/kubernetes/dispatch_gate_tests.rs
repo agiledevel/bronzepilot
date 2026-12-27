@@ -820,6 +820,48 @@ enum Canceller {
     Returned(Result<bool, KubernetesError>),
 }
 
+/// What the canceller reported around the release of the held step.
+struct Observed {
+    /// The first event, received while the step was held.
+    first: Result<Canceller, std_mpsc::RecvTimeoutError>,
+    /// A further event that arrived before the release.
+    early: Option<Canceller>,
+    /// The return value, wherever in the sequence it arrived.
+    returned: Option<Result<bool, KubernetesError>>,
+}
+
+/// Releases the held step after contention has had its chance to show, and
+/// keeps the canceller's return even when it arrived too early.
+fn observe_cancellation(
+    events: &std_mpsc::Receiver<Canceller>,
+    release: impl FnOnce(),
+) -> Observed {
+    let first = events.recv_timeout(WAIT);
+    let early = events.recv_timeout(EARLY_RETURN_WINDOW).ok();
+    release();
+    let mut returned = [first.as_ref().ok(), early.as_ref()]
+        .into_iter()
+        .flatten()
+        .find_map(|event| match event {
+            Canceller::Returned(result) => Some(*result),
+            Canceller::Contended => None,
+        });
+    let deadline = std::time::Instant::now() + WAIT;
+    while returned.is_none() {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        match events.recv_timeout(remaining) {
+            Ok(Canceller::Returned(result)) => returned = Some(result),
+            Ok(Canceller::Contended) if !remaining.is_zero() => {}
+            _ => break,
+        }
+    }
+    Observed {
+        first,
+        early,
+        returned,
+    }
+}
+
 async fn cancel_waits_for_the_running_step(in_call: bool) {
     let script = Script::default();
     let (latch, entered, release) = latch();
@@ -856,25 +898,22 @@ async fn cancel_waits_for_the_running_step(in_call: bool) {
         })
     };
     // The step is released only once the canceller has reached the held gate.
-    let first = event_signal.recv_timeout(WAIT);
-    let early = event_signal.recv_timeout(EARLY_RETURN_WINDOW).ok();
-    let _ = release.send(());
-    let result = event_signal.recv_timeout(WAIT);
-    assert_ne!(
-        result,
-        Err(std_mpsc::RecvTimeoutError::Timeout),
-        "the canceller did not return: {:?}",
-        script.log()
-    );
+    let observed = observe_cancellation(&event_signal, || {
+        let _ = release.send(());
+    });
+    // Join only a canceller that has reported its return.
+    let Some(returned) = observed.returned else {
+        panic!("the canceller did not return: {:?}", script.log());
+    };
     assert!(canceller.join().is_ok());
     assert_eq!(
-        first,
+        observed.first,
         Ok(Canceller::Contended),
         "cancel returned without contending for the gate: {:?}",
         script.log()
     );
-    assert_eq!(early, None, "cancel returned inside a step");
-    assert_eq!(result, Ok(Canceller::Returned(Ok(true))));
+    assert_eq!(observed.early, None, "cancel returned inside a step");
+    assert_eq!(returned, Ok(true));
 
     let end = watch.end().await;
     assert_clean(&script);
