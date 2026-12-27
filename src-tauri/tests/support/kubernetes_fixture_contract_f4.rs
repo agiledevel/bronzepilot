@@ -1123,6 +1123,8 @@ struct HeldJoin {
     release: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 impl UnresolvedLifecycle for HeldJoin {
+    type Join = std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>;
+
     fn stop_and_cutoff(&mut self, session: &str, subscription: &str) -> ReaderCutoff {
         self.names
             .borrow_mut()
@@ -1134,13 +1136,19 @@ impl UnresolvedLifecycle for HeldJoin {
         assert_eq!(cutoff, self.cutoff);
         self.events.borrow_mut().push("escalate");
     }
-    async fn join(&mut self, session: &str) {
-        self.names.borrow_mut().push(session.to_owned());
-        self.events.borrow_mut().push("join-start");
-        if let Some(release) = self.release.take() {
-            let _ = release.await;
-        }
-        self.events.borrow_mut().push("join-end");
+    fn begin_join(&mut self, session: &str) -> Self::Join {
+        let session = session.to_owned();
+        let names = self.names.clone();
+        let events = self.events.clone();
+        let release = self.release.take();
+        Box::pin(async move {
+            names.borrow_mut().push(session);
+            events.borrow_mut().push("join-start");
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+            events.borrow_mut().push("join-end");
+        })
     }
 }
 
@@ -1359,7 +1367,7 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
     };
     let cutoff = lifecycle.stop_and_cutoff("reader", "watch");
     lifecycle.escalate(cutoff);
-    lifecycle.join("reader").await;
+    lifecycle.begin_join("reader").await;
     assert_eq!(
         *events.borrow(),
         ["stop-cutoff", "escalate", "join-start", "join-end"]
@@ -2269,4 +2277,32 @@ async fn held_runner_fixture_tracks_release_and_dropped_reap() {
     probe.reap.release.notify_one();
     tokio::task::yield_now().await;
     assert!(!probe.reap.finished.get());
+}
+
+#[tokio::test]
+async fn owned_join_future_allows_escalation_while_the_same_join_is_pending() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let names = Rc::new(RefCell::new(Vec::new()));
+    let (release, held) = tokio::sync::oneshot::channel();
+    let mut lifecycle = HeldJoin {
+        events: events.clone(),
+        names: names.clone(),
+        cutoff: ReaderCutoff::Closed,
+        release: Some(held),
+    };
+    let cutoff = lifecycle.stop_and_cutoff("reader-a", "watch-a");
+    let mut join = lifecycle.begin_join("reader-a");
+    assert!(futures_util::poll!(&mut join).is_pending());
+    lifecycle.escalate(cutoff);
+    assert_eq!(*events.borrow(), ["stop-cutoff", "join-start", "escalate"]);
+    assert_eq!(*names.borrow(), ["reader-a/watch-a", "reader-a"]);
+    assert!(
+        release.send(()).is_ok(),
+        "the original join must remain owned"
+    );
+    join.await;
+    assert_eq!(
+        *events.borrow(),
+        ["stop-cutoff", "join-start", "escalate", "join-end"]
+    );
 }

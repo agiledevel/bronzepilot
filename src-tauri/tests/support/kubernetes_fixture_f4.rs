@@ -54,6 +54,9 @@ impl<T: Transport> Client<T> {
 
 /// Lifecycle operations used after a possibly dispatched reset.
 pub(super) trait UnresolvedLifecycle {
+    /// One owned join future, independent of the lifecycle's mutable borrow.
+    type Join: std::future::Future<Output = ()>;
+
     /// Permanently closes dispatch and requests the named reader cutoff once.
     fn stop_and_cutoff(
         &mut self,
@@ -62,8 +65,8 @@ pub(super) trait UnresolvedLifecycle {
     ) -> super::command::ReaderCutoff;
     /// Reports an overdue join without detaching it.
     fn escalate(&mut self, cutoff: super::command::ReaderCutoff);
-    /// Awaits the same owned reader join to completion.
-    async fn join(&mut self, session: &str);
+    /// Starts one owned reader join that can remain pending during escalation.
+    fn begin_join(&mut self, session: &str) -> Self::Join;
 }
 
 /// Settles an uncertain exchange without reopening dispatch or abandoning join.
