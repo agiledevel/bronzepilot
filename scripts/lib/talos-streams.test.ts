@@ -300,6 +300,44 @@ describe("Talos stream suite contract", () => {
     expect(stopsAtSecondCase([], { status: FAILED_EXIT, stdout })).not.toContain(PREFIX);
   });
 
+  /** Real libtest stdout of one failed test with --nocapture, footer included. */
+  function failedOutput(test: string, lines: readonly string[]): string {
+    const printed = lines.map((line) => `${line}\n`).join("");
+    return `\nrunning 1 test\ntest ${test} ... ${printed}FAILED\n\nfailures:\n\nfailures:\n    ${test}\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 14 filtered out; finished in 0.01s\n\n`;
+  }
+
+  it("keeps a review from real failed-test output with its failures footer", () => {
+    const suite = drive((name, test) =>
+      name === "stall_resume"
+        ? { status: FAILED_EXIT, stdout: failedOutput(test, [SECRET, review(name)]) }
+        : undefined,
+    );
+    expect(suite.run()).toEqual({
+      passed: ["stall_exhaustion", "idle", "reboot", "cancellation"],
+      review: ["stall_resume"],
+    });
+    expect(suite.live()).toHaveLength(5);
+  });
+
+  // Each differs from that accepted output in one way only.
+  it.each(["failed", "pending"])("does not read a review after a %s run as a review", (verdict) => {
+    const stdout = failedOutput(CASES[1][1], [
+      SECRET,
+      report("stall_resume", { verdict, cause: "bad_result" }),
+      review("stall_resume", { run: 2 }),
+    ]);
+    expect(stopsAtSecondCase([], { status: FAILED_EXIT, stdout })).not.toContain(PREFIX);
+  });
+
+  it("fails on a review whose summary has one pass beside one failure", () => {
+    const stdout = failedOutput(CASES[1][1], [SECRET, reviewed]).replace(
+      "0 passed; 1 failed",
+      "1 passed; 1 failed",
+    );
+    expect(stdout).toContain("1 passed; 1 failed");
+    expect(stopsAtSecondCase([], { status: FAILED_EXIT, stdout })).not.toContain(PREFIX);
+  });
+
   /** Passing control: the public launcher still refuses the dormant suite. */
   it("keeps --suite streams refused", () => {
     expect(() =>
