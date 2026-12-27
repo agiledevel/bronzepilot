@@ -1119,7 +1119,7 @@ async fn a_successful_command_leaves_the_reader_running() {
 /// is written later, inside the latch, so the interval between the harness's
 /// own stop and the closure is not shown to be quiet.
 mod cutoff {
-    use std::{future::Future, panic::AssertUnwindSafe, path::PathBuf, pin::pin, task::Waker};
+    use std::{future::Future, panic::AssertUnwindSafe, pin::pin, task::Waker};
 
     use bronzepilot::kubernetes::{
         KubernetesError,
@@ -1512,6 +1512,45 @@ mod cutoff {
         assert!(outcome.is_err(), "the start must panic");
     }
 
+    /// Test teardown where no join is possible: drops the actual receiver while
+    /// the transports are still up and waits for the producer's end report.
+    ///
+    /// The report is not a join. It shows that the producer reached its end, not
+    /// that the task, its delivery or its connections are gone; those are left
+    /// to the test runtime.
+    async fn retire(observed: Observed) {
+        let Observed { reader, relay, log } = observed;
+        let Reader {
+            server,
+            sessions,
+            mut receiver,
+            ..
+        } = reader;
+        let mut terminal = std::mem::replace(&mut receiver.terminal, oneshot::channel().1);
+        assert_eq!(
+            terminal.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty),
+            "the producer still runs while the receiver is held"
+        );
+        drop(receiver);
+        let end = tokio::time::timeout(Duration::from_secs(5), terminal)
+            .await
+            .unwrap_or_else(|_| panic!("the producer must end once its receiver is dropped"));
+        assert_eq!(end, Ok(PodWatchEnd::Stopped));
+        let calls = |log: &ObserverLog| {
+            log.events()
+                .iter()
+                .filter(|e| matches!(e, ObserverEvent::Call(_) | ObserverEvent::Poll(_)))
+                .count()
+        };
+        let ended = calls(&log);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(calls(&log), ended, "no call or poll after the end");
+        server.stop().await;
+        relay.stop().await;
+        drop(sessions);
+    }
+
     fn assert_unresolved(api: &Api, failure: &RunFailure, admin_sent: usize) {
         assert_eq!(failure.run.map(|f| f.cause), Some(Cause::Unresolved));
         assert_eq!(failure.cleanup.map(|f| f.cause), Some(Cause::Unresolved));
@@ -1631,7 +1670,7 @@ mod cutoff {
                 );
             }
             Broken::ClosedSession => {}
-            // No join is possible. Dropping the receiver closes the gate.
+            // No join is possible. `retire` ends the producer below.
             Broken::Registry => {
                 assert_eq!(
                     observed
@@ -1640,9 +1679,7 @@ mod cutoff {
                         .cancel_pod_watch(&observed.reader.session_id, "any"),
                     Err(KubernetesError::RegistryUnavailable)
                 );
-                let (_sender, messages) = tokio::sync::mpsc::channel(1);
-                let receiver = &mut observed.reader.receiver;
-                drop(std::mem::replace(&mut receiver.messages, messages));
+                assert_eq!(end, None, "no join, so no end at the return");
             }
         }
         // Every request that was sent has arrived.
@@ -1654,7 +1691,11 @@ mod cutoff {
             received: received(&observed.reader.server),
             end,
         };
-        observed.stop().await;
+        if broken == Broken::Registry {
+            retire(observed).await;
+        } else {
+            observed.stop().await;
+        }
         ran
     }
 
@@ -1717,7 +1758,7 @@ mod cutoff {
             reader.sessions.close(&reader.session_id).await,
             Err(KubernetesError::RegistryUnavailable)
         );
-        observed.stop().await;
+        retire(observed).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1852,30 +1893,87 @@ mod cutoff {
         observed.stop().await;
     }
 
-    /// Ends the stub if the harness left it running.
-    struct Stub(PathBuf);
+    /// What the operating system says about a process ID.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Process {
+        /// Running, or ended and not yet reaped.
+        Exists,
+        /// No such process: it was reaped.
+        Gone,
+        /// The question could not be answered. Never counts as reaped.
+        Unknown,
+    }
 
-    impl Stub {
-        fn pid(&self) -> Option<u32> {
-            std::fs::read_to_string(&self.0).ok()?.trim().parse().ok()
-        }
-
-        /// Also true for a zombie: the process was not reaped.
-        fn exists(&self) -> bool {
-            self.pid()
-                .is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists())
+    /// POSIX `kill -0`, which signals nothing.
+    fn process(pid: u32) -> Process {
+        let asked = std::process::Command::new("/bin/sh")
+            .args(["-c", "kill -0 \"$1\"", "sh", &pid.to_string()])
+            .env_clear()
+            .env("LC_ALL", "C")
+            .output();
+        match asked {
+            Ok(output) if output.status.success() => Process::Exists,
+            Ok(output) if String::from_utf8_lossy(&output.stderr).contains("No such process") => {
+                Process::Gone
+            }
+            _ => Process::Unknown,
         }
     }
 
-    impl Drop for Stub {
-        fn drop(&mut self) {
-            if self.exists()
-                && let Some(pid) = self.pid()
-            {
-                let _ = std::process::Command::new("/bin/kill")
-                    .arg(pid.to_string())
-                    .status();
-            }
+    /// The probe on children this test owns: it must see an unreaped one, or it
+    /// proves nothing about reaping.
+    #[test]
+    fn control_the_process_probe_tells_running_unreaped_and_reaped_apart() {
+        use std::{io::Read, process::Stdio};
+        let spawn = |script| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap_or_else(|_| panic!("a control child must start"))
+        };
+        let mut running = spawn("read line");
+        assert_eq!(process(running.id()), Process::Exists);
+        drop(running.stdin.take());
+        assert!(running.wait().is_ok());
+        assert_eq!(process(running.id()), Process::Gone);
+
+        let mut ended = spawn("exit 0");
+        let mut output = Vec::new();
+        let read = ended.stdout.take().map(|mut o| o.read_to_end(&mut output));
+        assert!(matches!(read, Some(Ok(_))));
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(process(ended.id()), Process::Exists, "ended, not reaped");
+        assert!(ended.wait().is_ok());
+        assert_eq!(process(ended.id()), Process::Gone);
+    }
+
+    /// A command that runs while its directory exists, for 20 s at most. No
+    /// cleanup sends a signal: removing the directory ends a left-over one.
+    struct Stub(tempfile::TempDir);
+
+    impl Stub {
+        fn new() -> Self {
+            let directory = scratch();
+            std::fs::write(directory.path().join("alive"), [])
+                .unwrap_or_else(|_| panic!("the stub needs its run file"));
+            Self(directory)
+        }
+
+        fn script(&self) -> String {
+            format!(
+                "cd '{}' || exit 1; echo $$ > pid; i=0; \
+                 while [ -e alive ] && [ $i -lt 200 ]; do /bin/sleep 0.1; i=$((i+1)); done",
+                self.0.path().display()
+            )
+        }
+
+        fn process(&self) -> Process {
+            std::fs::read_to_string(self.0.path().join("pid"))
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+                .map_or(Process::Unknown, process)
         }
     }
 
@@ -1886,10 +1984,11 @@ mod cutoff {
         let mut observed = observed().await;
         observed.reader.settle(Reconnect::Established).await;
         let (release, finished) = held_delivery(&observed.reader);
+        let stub = Stub::new();
         let directory = scratch();
-        let stub = Stub(directory.path().join("pid"));
         let marker = directory.path().join("reset-ran");
-        let inspect = format!("echo $$ > '{}'; exec /bin/sleep 20", stub.0.display());
+        let inspect = stub.script();
+        let at_latch = Cell::new(Process::Unknown);
         let api = Api::new();
         let latched = AtomicBool::new(false);
         let probe = Cell::new(None);
@@ -1898,6 +1997,7 @@ mod cutoff {
             let latch = |_| {
                 observed.log.cut();
                 probe.set(observed.probe());
+                at_latch.set(stub.process());
                 latched.store(true, Ordering::SeqCst);
                 panic!("{PANIC}");
             };
@@ -1913,7 +2013,7 @@ mod cutoff {
         });
         let caught = async {
             let outcome = AssertUnwindSafe(run).catch_unwind().await;
-            (outcome, finished.load(Ordering::SeqCst), stub.exists())
+            (outcome, finished.load(Ordering::SeqCst), stub.process())
         };
         let releaser = async {
             tokio::time::timeout(Duration::from_secs(10), async {
@@ -1926,7 +2026,7 @@ mod cutoff {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let _ = release.send(());
         };
-        let ((outcome, joined, running), ()) = tokio::join!(caught, releaser);
+        let ((outcome, joined, at_panic), ()) = tokio::join!(caught, releaser);
         let payload = match outcome {
             Ok(_) => panic!("the panic must come through"),
             Err(payload) => payload,
@@ -1935,8 +2035,12 @@ mod cutoff {
             payload.downcast_ref::<String>().map(String::as_str),
             Some(PANIC)
         );
-        assert!(stub.pid().is_some(), "the stub ran");
-        assert!(!running, "the command was not ended and reaped");
+        assert_eq!(at_latch.get(), Process::Exists, "the stub ran at the latch");
+        assert_eq!(
+            at_panic,
+            Process::Gone,
+            "the command was not ended and reaped"
+        );
         assert!(joined, "the panic came through before the reader join");
         assert_eq!(
             observed.reader.receiver.terminal.try_recv(),
