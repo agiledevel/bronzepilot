@@ -859,6 +859,13 @@ async fn cancel_waits_for_the_running_step(in_call: bool) {
     let first = event_signal.recv_timeout(WAIT);
     let early = event_signal.recv_timeout(EARLY_RETURN_WINDOW).ok();
     let _ = release.send(());
+    let result = event_signal.recv_timeout(WAIT);
+    assert_ne!(
+        result,
+        Err(std_mpsc::RecvTimeoutError::Timeout),
+        "the canceller did not return: {:?}",
+        script.log()
+    );
     assert!(canceller.join().is_ok());
     assert_eq!(
         first,
@@ -867,10 +874,7 @@ async fn cancel_waits_for_the_running_step(in_call: bool) {
         script.log()
     );
     assert_eq!(early, None, "cancel returned inside a step");
-    assert_eq!(
-        event_signal.recv_timeout(WAIT),
-        Ok(Canceller::Returned(Ok(true)))
-    );
+    assert_eq!(result, Ok(Canceller::Returned(Ok(true))));
 
     let end = watch.end().await;
     assert_clean(&script);
@@ -1129,12 +1133,22 @@ async fn waits_for_producer_and_delivery<T>(
     script: &Script,
     store: &KubernetesSessionStore,
     mut first: Held,
-    second: Held,
+    mut second: Held,
     mut call: Pin<&mut impl Future<Output = T>>,
     delivery: tokio::sync::oneshot::Sender<()>,
     producer: (std_mpsc::Receiver<()>, std_mpsc::Sender<()>),
 ) -> T {
     let (entered, release) = producer;
+    // End the second producer before the call starts, so it cannot delay it.
+    second.watch.cancel(store, &second.session);
+    assert_eq!(second.watch.end().await, Some(PodWatchEnd::Stopped));
+    timeout(WAIT, async {
+        while store.free_watch_slots() != MAX_KUBERNETES_WATCHES - 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("only the first producer should hold a slot"));
     assert!(is_pending(&mut call));
     entered
         .recv_timeout(WAIT)
@@ -1148,7 +1162,9 @@ async fn waits_for_producer_and_delivery<T>(
     .await
     .unwrap_or_else(|_| panic!("both delivery tasks should end"));
 
-    // Every delivery has ended, so only the held producer can keep the call.
+    // Every delivery and the second producer have ended, so only the held first
+    // producer can keep the call.
+    assert_eq!(store.free_watch_slots(), MAX_KUBERNETES_WATCHES - 1);
     assert!(is_pending(&mut call), "the producer join was not kept");
     assert!(first.watch.receiver.terminal.try_recv().is_err());
     assert!(store.free_watch_slots() < MAX_KUBERNETES_WATCHES);
@@ -1553,11 +1569,12 @@ async fn a_watch_request_without_a_gate_is_refused() {
 // 10. The real client against the loopback TLS server, with the observer.
 // ---------------------------------------------------------------------------
 
-/// Returns every request the server ever read from connections opened so far.
+/// Returns the requests read on the connections the fixture accepted.
 ///
-/// A sentinel request is accepted after every earlier connection, and the log is
-/// read only after all connections have ended, so no receipt can still follow.
-/// The caller must have closed its sessions first.
+/// The log is read after a sentinel request was served and every accepted
+/// connection has ended. A connection the fixture has yet to accept is not
+/// counted and is outside this boundary. The caller must have closed its
+/// sessions first.
 async fn receipts_through_termination(server: &SyntheticApiserver) -> Vec<RecordedRequest> {
     let sentinel = build_test_client(&server.kubeconfig("synthetic", "cluster"))
         .unwrap_or_else(|_| panic!("sentinel client should build"));
@@ -1608,7 +1625,9 @@ async fn every_received_request_matches_an_attempt_called_before_the_cut() {
         .dispatch_probe(&session, &watch.id)
         .unwrap_or_else(|error| panic!("probe should read: {error:?}"));
     assert_eq!(store.stop_pod_watch(&session, &watch.id).await, Ok(true));
-
+    assert_eq!(store.close(&session).await, Ok(true));
+    let requests = receipts_through_termination(&server).await;
+    // Read after the same boundary, so a late call or poll cannot escape.
     let events = log.events();
     let cut = events
         .iter()
@@ -1628,9 +1647,8 @@ async fn every_received_request_matches_an_attempt_called_before_the_cut() {
             .any(|event| matches!(event, ObserverEvent::Call(_) | ObserverEvent::Poll(_))),
         "{events:?}"
     );
-    assert_eq!(store.close(&session).await, Ok(true));
     let mut received = Vec::new();
-    for request in receipts_through_termination(&server).await {
+    for request in requests {
         let attempt = request
             .path
             .split(['?', '&'])
