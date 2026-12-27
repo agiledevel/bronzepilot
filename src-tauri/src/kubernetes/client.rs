@@ -5,10 +5,11 @@ use std::time::Duration;
 use kube::client::ClientBuilder;
 use kube::config::{AuthInfo, Config};
 use secrecy::SecretString;
+use tower::layer::layer_fn;
 
 use super::KubernetesError;
+use super::dispatch_gate::watch_stack;
 use super::session::REQUEST_DEADLINE;
-use super::watch_transport::WatchResponseLimitLayer;
 use crate::storage::{KubeconfigError, KubeconfigIdentity, select_kubeconfig};
 
 /// Connect deadline for one API server connection, shorter than the attempt.
@@ -45,7 +46,10 @@ const CONNECT_DEADLINE: Duration = Duration::from_secs(10);
 /// select a supported credential, and [`KubernetesError::ClientUnavailable`]
 /// when the transport cannot be constructed. No partial client is returned.
 pub(super) fn build_client(source: &[u8]) -> Result<kube::Client, KubernetesError> {
-    build_client_with_timeouts(source, Some(REQUEST_DEADLINE), Some(REQUEST_DEADLINE), None)
+    let config = client_config(source, Some(REQUEST_DEADLINE), Some(REQUEST_DEADLINE))?;
+    let builder =
+        ClientBuilder::try_from(config).map_err(|_| KubernetesError::ClientUnavailable)?;
+    Ok(builder.build())
 }
 
 /// Builds the same validated client for a long-lived watch stream.
@@ -57,39 +61,45 @@ pub(super) fn build_client(source: &[u8]) -> Result<kube::Client, KubernetesErro
 /// wrapper caps each newline-delimited event before kube's JSON decoder while
 /// leaving the established stream open during quiet periods.
 pub(super) fn build_watch_client(source: &[u8]) -> Result<kube::Client, KubernetesError> {
-    build_client_with_timeouts(
-        source,
-        None,
-        Some(Duration::from_secs(5)),
-        Some(REQUEST_DEADLINE),
-    )
+    build_watch_client_with_deadline(source, REQUEST_DEADLINE)
 }
 
 /// Builds the watch client with the observer between its gate and transport.
-///
-/// Contract stub for #41: the observer is not wired yet.
 #[cfg(any(test, feature = "native-test"))]
 pub(super) fn build_observed_watch_client(
     source: &[u8],
-    _log: super::dispatch_observer::ObserverLog,
+    log: super::dispatch_observer::ObserverLog,
 ) -> Result<kube::Client, KubernetesError> {
-    build_watch_client(source)
+    let builder = ClientBuilder::try_from(watch_config(source)?)
+        .map_err(|_| KubernetesError::ClientUnavailable)?;
+    Ok(builder
+        .with_layer(&super::dispatch_observer::DispatchObserverLayer::new(log))
+        .with_layer(&layer_fn(|transport| {
+            watch_stack(transport, REQUEST_DEADLINE)
+        }))
+        .build())
 }
 
-#[cfg(test)]
 pub(super) fn build_watch_client_with_deadline(
     source: &[u8],
     deadline: Duration,
 ) -> Result<kube::Client, KubernetesError> {
-    build_client_with_timeouts(source, None, Some(Duration::from_secs(5)), Some(deadline))
+    let builder = ClientBuilder::try_from(watch_config(source)?)
+        .map_err(|_| KubernetesError::ClientUnavailable)?;
+    Ok(builder
+        .with_layer(&layer_fn(|transport| watch_stack(transport, deadline)))
+        .build())
 }
 
-fn build_client_with_timeouts(
+fn watch_config(source: &[u8]) -> Result<Config, KubernetesError> {
+    client_config(source, None, Some(Duration::from_secs(5)))
+}
+
+fn client_config(
     source: &[u8],
     read_timeout: Option<Duration>,
     write_timeout: Option<Duration>,
-    response_deadline: Option<Duration>,
-) -> Result<kube::Client, KubernetesError> {
+) -> Result<Config, KubernetesError> {
     let selected = select_kubeconfig(source).map_err(selection_error)?;
     let cluster_url = selected
         .server
@@ -112,14 +122,7 @@ fn build_client_with_timeouts(
     config.read_timeout = read_timeout;
     config.write_timeout = write_timeout;
 
-    let builder =
-        ClientBuilder::try_from(config).map_err(|_| KubernetesError::ClientUnavailable)?;
-    match response_deadline {
-        Some(deadline) => Ok(builder
-            .with_layer(&WatchResponseLimitLayer::new(deadline))
-            .build()),
-        None => Ok(builder.build()),
-    }
+    Ok(config)
 }
 
 /// Maps a kubeconfig selection failure onto the client error surface.

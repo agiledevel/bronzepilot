@@ -13,10 +13,12 @@ use secrecy::ExposeSecret;
 
 use super::KubernetesError;
 use super::client::{build_client, build_watch_client};
+use super::dispatch_gate::{CloseOnDrop, scoped};
 use super::{
     list::{PodSnapshot, collect_pods},
     watch::{
-        MAX_KUBERNETES_WATCHES, PodWatchReceiver, WATCH_QUEUE_MESSAGES, WatchRun, run_pod_watch,
+        MAX_KUBERNETES_WATCHES, PodWatchReceiver, WATCH_QUEUE_MESSAGES, WatchCancellation,
+        WatchRun, run_watch,
     },
 };
 use crate::storage::{CredentialStorageMode, ResolvedCredential};
@@ -86,11 +88,20 @@ struct ClientSession {
 }
 
 struct OwnedWatchTask {
-    cancellation: tokio::sync::watch::Sender<bool>,
+    cancellation: WatchCancellation,
     task: tokio::task::JoinHandle<()>,
     receiver: Option<PodWatchReceiver>,
     delivery: Option<tokio::task::JoinHandle<()>>,
     pending_ack: Option<(u64, tokio::sync::oneshot::Sender<()>)>,
+}
+
+impl OwnedWatchTask {
+    async fn join(self) {
+        let _ = self.task.await;
+        if let Some(delivery) = self.delivery {
+            let _ = delivery.await;
+        }
+    }
 }
 
 impl KubernetesSessionStore {
@@ -126,6 +137,14 @@ impl KubernetesSessionStore {
     /// the adapter's client builder, or [`KubernetesError::RegistryUnavailable`]
     /// when the registry lock was poisoned by an earlier panic.
     pub fn open(&self, credential: &ResolvedCredential) -> Result<OwnedSession, KubernetesError> {
+        self.open_with_watch_builder(credential, build_watch_client)
+    }
+
+    fn open_with_watch_builder(
+        &self,
+        credential: &ResolvedCredential,
+        build_watch: impl FnOnce(&[u8]) -> Result<kube::Client, KubernetesError>,
+    ) -> Result<OwnedSession, KubernetesError> {
         let mut sessions = self
             .sessions
             .lock()
@@ -134,7 +153,7 @@ impl KubernetesSessionStore {
             return Err(KubernetesError::SessionLimit);
         }
         let client = build_client(credential.source.expose_secret())?;
-        let watch_client = build_watch_client(credential.source.expose_secret())?;
+        let watch_client = build_watch(credential.source.expose_secret())?;
         // The identifier space is 64 bits wide, so exhaustion cannot occur in a
         // process lifetime; it is still reported as an unavailable registry
         // rather than as a session-limit condition, because a failing counter is
@@ -305,8 +324,9 @@ impl KubernetesSessionStore {
             .map_err(|_| KubernetesError::RegistryUnavailable)?;
         let subscription_id = format!("kube-watch-{id}");
         let (sender, messages) = tokio::sync::mpsc::channel(WATCH_QUEUE_MESSAGES);
-        let (cancel_sender, cancellation) = tokio::sync::watch::channel(false);
-        let receiver_cancellation = cancel_sender.clone();
+        let (cancel_watch, cancellation) = WatchCancellation::new();
+        let gate = cancel_watch.gate.clone();
+        let close_on_exit = CloseOnDrop(gate.clone());
         let (terminal_sender, terminal) = tokio::sync::oneshot::channel();
         let queue_bytes = Arc::new(AtomicUsize::new(0));
         let client = session.watch_client.clone();
@@ -316,30 +336,34 @@ impl KubernetesSessionStore {
         let field_selector = field_selector.map(str::to_owned);
         let task = tokio::spawn(async move {
             let _permit = permit;
-            let end = run_pod_watch(WatchRun {
-                client,
-                namespace,
-                label_selector,
-                field_selector,
-                projection_bytes,
-                cancellation,
-                messages: sender,
-                queue_bytes,
-            })
+            let end = scoped(
+                gate,
+                run_watch(WatchRun {
+                    client,
+                    namespace,
+                    label_selector,
+                    field_selector,
+                    projection_bytes,
+                    cancellation,
+                    messages: sender,
+                    queue_bytes,
+                }),
+            )
             .await;
+            drop(close_on_exit);
             let _ = terminal_sender.send(end);
         });
         let receiver = PodWatchReceiver {
             subscription_id,
             messages,
             terminal,
-            cancellation: receiver_cancellation,
+            cancellation: cancel_watch.clone(),
         };
         let subscription_id = receiver.subscription_id.clone();
         session.watches.insert(
             subscription_id.clone(),
             OwnedWatchTask {
-                cancellation: cancel_sender,
+                cancellation: cancel_watch,
                 task,
                 receiver: Some(receiver),
                 delivery: None,
@@ -445,7 +469,8 @@ impl KubernetesSessionStore {
         Ok(sender.send(()).is_ok())
     }
 
-    /// Requests cancellation without joining, for a delivery task that must not await itself.
+    /// Closes dispatch before returning and signals cancellation without joining.
+    /// A delivery task may call this without waiting for itself.
     pub fn cancel_pod_watch(
         &self,
         session_id: &str,
@@ -461,7 +486,7 @@ impl KubernetesSessionStore {
             .watches
             .get(subscription_id)
             .ok_or(KubernetesError::WatchUnknown)?;
-        watch.cancellation.send_replace(true);
+        watch.cancellation.cancel();
         Ok(true)
     }
 
@@ -471,7 +496,7 @@ impl KubernetesSessionStore {
         session_id: &str,
         subscription_id: &str,
     ) -> Result<bool, KubernetesError> {
-        let mut task = {
+        let task = {
             let mut sessions = self
                 .sessions
                 .lock()
@@ -479,14 +504,13 @@ impl KubernetesSessionStore {
             let Some(session) = sessions.get_mut(session_id) else {
                 return Err(KubernetesError::SessionUnknown);
             };
+            if let Some(watch) = session.watches.get(subscription_id) {
+                watch.cancellation.cancel();
+            }
             session.watches.remove(subscription_id)
         };
-        if let Some(task) = task.take() {
-            task.cancellation.send_replace(true);
-            let _ = task.task.await;
-            if let Some(delivery) = task.delivery {
-                let _ = delivery.await;
-            }
+        if let Some(task) = task {
+            task.join().await;
             Ok(true)
         } else {
             Ok(false)
@@ -500,42 +524,44 @@ impl KubernetesSessionStore {
     /// Returns [`KubernetesError::RegistryUnavailable`] when the registry lock
     /// was poisoned by an earlier panic.
     pub async fn close(&self, session_id: &str) -> Result<bool, KubernetesError> {
-        let mut session = {
+        let session = {
             let mut sessions = self
                 .sessions
                 .lock()
                 .map_err(|_| KubernetesError::RegistryUnavailable)?;
+            if let Some(session) = sessions.get(session_id) {
+                for watch in session.watches.values() {
+                    watch.cancellation.cancel();
+                }
+            }
             sessions.remove(session_id)
         };
-        let Some(mut session) = session.take() else {
+        let Some(session) = session else {
             return Ok(false);
         };
-        for (_, watch) in std::mem::take(&mut session.watches) {
-            watch.cancellation.send_replace(true);
-            let _ = watch.task.await;
-            if let Some(delivery) = watch.delivery {
-                let _ = delivery.await;
-            }
+        for (_, watch) in session.watches {
+            watch.join().await;
         }
         Ok(true)
     }
 
     /// Cancels and joins every session-owned watch during application shutdown.
     pub async fn shutdown(&self) -> Result<(), KubernetesError> {
-        let mut sessions = {
+        let sessions = {
             let mut registry = self
                 .sessions
                 .lock()
                 .map_err(|_| KubernetesError::RegistryUnavailable)?;
+            for session in registry.values() {
+                for watch in session.watches.values() {
+                    watch.cancellation.cancel();
+                }
+            }
             std::mem::take(&mut *registry)
         };
-        for (_, mut session) in std::mem::take(&mut sessions) {
-            for (_, watch) in std::mem::take(&mut session.watches) {
-                watch.cancellation.send_replace(true);
-                let _ = watch.task.await;
-                if let Some(delivery) = watch.delivery {
-                    let _ = delivery.await;
-                }
+        for (_, session) in sessions {
+            for (_, watch) in session.watches {
+                watch.join().await;
             }
         }
         Ok(())
@@ -580,21 +606,14 @@ impl KubernetesSessionStore {
         credential: &ResolvedCredential,
         log: super::dispatch_observer::ObserverLog,
     ) -> Result<OwnedSession, KubernetesError> {
-        let watch_client =
-            super::client::build_observed_watch_client(credential.source.expose_secret(), log)?;
-        let owned = self.open(credential)?;
-        self.sessions
-            .lock()
-            .map_err(|_| KubernetesError::RegistryUnavailable)?
-            .get_mut(&owned.session_id)
-            .ok_or(KubernetesError::SessionUnknown)?
-            .watch_client = watch_client;
-        Ok(owned)
+        self.open_with_watch_builder(credential, |source| {
+            super::client::build_observed_watch_client(source, log)
+        })
     }
 
     /// Reads one watch's gate state, to corroborate an observer log.
     ///
-    /// Test builds only. Contract stub for #41: it reports a fresh gate.
+    /// Test builds only.
     ///
     /// # Errors
     ///
@@ -603,10 +622,10 @@ impl KubernetesSessionStore {
     #[cfg(any(test, feature = "native-test"))]
     pub fn dispatch_probe(
         &self,
-        _session_id: &str,
-        _subscription_id: &str,
+        session_id: &str,
+        subscription_id: &str,
     ) -> Result<super::dispatch_observer::DispatchProbe, KubernetesError> {
-        Ok(super::dispatch_observer::DispatchProbe::default())
+        Ok(self.watch_gate(session_id, subscription_id)?.probe())
     }
 
     /// Opens a session over an injected client, for scripted-transport tests.
@@ -633,15 +652,23 @@ impl KubernetesSessionStore {
     }
 
     /// Returns a clone of one watch's gate.
-    ///
-    /// Contract stub for #41: it returns a gate that no watch uses.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-test"))]
     pub(super) fn watch_gate(
         &self,
-        _session_id: &str,
-        _subscription_id: &str,
+        session_id: &str,
+        subscription_id: &str,
     ) -> Result<super::dispatch_gate::DispatchGate, KubernetesError> {
-        Ok(super::dispatch_gate::DispatchGate::new())
+        let sessions = self
+            .sessions
+            .lock()
+            .map_err(|_| KubernetesError::RegistryUnavailable)?;
+        let task = sessions
+            .get(session_id)
+            .ok_or(KubernetesError::SessionUnknown)?
+            .watches
+            .get(subscription_id)
+            .ok_or(KubernetesError::WatchUnknown)?;
+        Ok(task.cancellation.gate.clone())
     }
 
     /// Reports the number of free watch slots.

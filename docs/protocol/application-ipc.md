@@ -133,7 +133,8 @@ three consecutive relists without an applied event, the view becomes stale and
 requires an explicit reconnect. Watches request a 290-second server lifetime.
 Session close, explicit stop, application
 shutdown, and renderer channel loss cancel and join owned tasks; cancellation
-is bounded by the watcher request and acknowledgement limits. The watch
+closes the dispatch gate before signalling the watch, so only attempts handed
+to a connection before the cutoff can still arrive at the server. The watch
 transport applies a 15-second deadline through response headers, including
 connection, request write, and server response establishment. It leaves the
 body open without an idle read timeout so a quiet watch remains active; see the
