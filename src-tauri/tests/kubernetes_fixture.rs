@@ -9,6 +9,8 @@
 
 #[path = "support/kubernetes_fixture_admission.rs"]
 mod admission;
+#[path = "support/kubernetes_fixture_command.rs"]
+mod command;
 #[path = "support/kubernetes_fixture_contract.rs"]
 mod contract;
 #[path = "support/kubernetes_fixture_ownership.rs"]

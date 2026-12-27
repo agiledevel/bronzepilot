@@ -29,6 +29,7 @@ use super::{
     EXPECTED_NAMESPACE, EXPECTED_POD_COUNT, EXPECTED_POD_PREFIX, EXPECTED_ROLE,
     EXPECTED_ROLE_BINDING, EXPECTED_SERVICE_ACCOUNT, RESUMED_WATCH_POD_NAME, WATCH_POD_NAME,
     admission::AdmittedFixture,
+    command::{CommandLimits, ReaderWatch},
 };
 
 const POD_PAGE_LIMIT: u32 = 500;
@@ -43,6 +44,9 @@ pub(super) struct Limits {
     pub(super) cleanup: Duration,
     /// Share of the cleanup that may wait for the namespace to disappear.
     pub(super) namespace_gone: Duration,
+    /// Absolute limit of one create, delete, status update or token request,
+    /// from dispatch through the response body.
+    pub(super) request: Duration,
 }
 
 impl Limits {
@@ -51,6 +55,7 @@ impl Limits {
         setup: Duration::from_secs(300),
         cleanup: Duration::from_secs(120),
         namespace_gone: Duration::from_secs(60),
+        request: Duration::from_secs(30),
     };
 }
 
@@ -81,6 +86,7 @@ pub(super) enum Step {
     DeleteServiceAccount,
     DeleteNamespace,
     NamespaceGone,
+    SocketCommand,
 }
 
 /// Why it failed.
@@ -102,6 +108,8 @@ pub(super) enum Cause {
     Cancelled,
     /// The caller's check failed.
     Failed,
+    /// A command ended uncertainly; nothing further was sent.
+    Unresolved,
 }
 
 /// One failure by step name, without server text, UIDs or credentials.
@@ -185,6 +193,21 @@ impl OwnedFixture {
     /// waits: a create or delete must never be passed here.
     pub(super) async fn wait<T>(&self, future: impl Future<Output = T>) -> Result<T, Failure> {
         self.wait_step(Step::Check, future).await
+    }
+
+    /// Runs the socket inspection and, only when it shows an active socket, the
+    /// reset. After an uncertain end it cancels and joins the reader's watch and
+    /// session and sends no further request.
+    ///
+    /// Contract stub: the implementer fills it.
+    pub(super) async fn interrupt_sockets(
+        &mut self,
+        _inspect: tokio::process::Command,
+        _reset: tokio::process::Command,
+        _limits: CommandLimits,
+        _reader: ReaderWatch<'_>,
+    ) -> Result<(), Failure> {
+        Err(Failure::new(Step::SocketCommand, Cause::Failed))
     }
 
     /// Removes the 201 list Pods, after the read-only ownership check.

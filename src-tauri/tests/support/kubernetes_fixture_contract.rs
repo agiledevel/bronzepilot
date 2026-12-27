@@ -27,6 +27,10 @@ use super::ownership::{
     Cause, Failure, Limits, OwnedFixture, RunControl, RunFailure, Step, WatchPod, run_owned,
 };
 
+#[cfg(unix)]
+#[path = "kubernetes_fixture_contract_command.rs"]
+mod command;
+
 const C4_MANIFEST: &str = "tests/fixtures/talos-c4.json";
 const C4_REVIEWED: &str = include_str!("../../../tests/fixtures/talos-c4.json");
 const NAMESPACE: &str = "bronzepilot-list-probe";
@@ -93,7 +97,30 @@ enum Fault {
     Terminating,
     /// Answer the list with a continuation token.
     Continued,
+    /// Apply the effect and never answer.
+    Stall,
+    /// Apply the effect, then send a body that never ends, one byte at a time.
+    Trickle,
+    /// Apply the effect, then send a fast body far beyond any reply's size.
+    Flood,
+    /// Apply the effect and answer after the caller's limit.
+    Late(Duration),
 }
+
+/// How the body of an answer is delivered.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Shape {
+    #[default]
+    Whole,
+    Stall,
+    Trickle,
+    Flood,
+    Late,
+}
+
+/// The most a flooding answer offers, and the most a bounded reader may take.
+const FLOOD_BYTES: usize = 64 * 1024 * 1024;
+const RETAINED_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 struct Recorded {
@@ -101,6 +128,7 @@ struct Recorded {
     path: String,
     query: String,
     delete_uid: Option<String>,
+    delete_grace: Option<u64>,
     status: u16,
 }
 
@@ -119,6 +147,7 @@ struct State {
     continue_after_children: bool,
     continued_after_children: usize,
     namespace_delete_at: Option<std::time::Instant>,
+    flooded: usize,
 }
 
 impl State {
@@ -256,7 +285,7 @@ impl Api {
         method: &str,
         uri: &http::Uri,
         body: &[u8],
-    ) -> (Option<(u16, Value)>, Duration) {
+    ) -> (Option<(u16, Value)>, Duration, Shape) {
         let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         let mut state = self.state();
         let request_path = uri.path().to_owned();
@@ -280,6 +309,7 @@ impl Api {
             .map(|index| state.rules.remove(index).2);
         let mut delay = Duration::ZERO;
         let mut lose = false;
+        let mut shape = Shape::Whole;
         match &fault {
             Some(Fault::Refuse) => {
                 let recorded = state.record(Recorded {
@@ -287,11 +317,19 @@ impl Api {
                     path,
                     query,
                     delete_uid: None,
+                    delete_grace: None,
                     status: 403,
                 });
-                return (recorded.then(|| status(403)), delay);
+                return (recorded.then(|| status(403)), delay, shape);
             }
             Some(Fault::Lose) => lose = true,
+            Some(Fault::Stall) => shape = Shape::Stall,
+            Some(Fault::Trickle) => shape = Shape::Trickle,
+            Some(Fault::Flood) => shape = Shape::Flood,
+            Some(Fault::Late(duration)) => {
+                delay = *duration;
+                shape = Shape::Late;
+            }
             Some(Fault::Delay(duration)) => delay = *duration,
             Some(Fault::Cancel(sender)) => {
                 let _ = sender.send(true);
@@ -306,6 +344,7 @@ impl Api {
             _ => {}
         }
         let delete_uid = body["preconditions"]["uid"].as_str().map(str::to_owned);
+        let delete_grace = body["gracePeriodSeconds"].as_u64();
         let collection = path == PODS_PATH && method == "GET";
         let response = if method == "GET" && path == "/version" {
             (200, state.version.clone().unwrap_or(Value::Null))
@@ -402,12 +441,14 @@ impl Api {
             path,
             query,
             delete_uid,
+            delete_grace,
             status: response.0,
         });
-        if !delay.is_zero() {
+        // A late answer is meant to be abandoned, so it is not counted.
+        if !delay.is_zero() && shape != Shape::Late {
             state.delayed += 1;
         }
-        ((!lose && recorded).then_some(response), delay)
+        ((!lose && recorded).then_some(response), delay, shape)
     }
 }
 
@@ -417,7 +458,7 @@ struct Service {
 }
 
 impl tower::Service<http::Request<kube::client::Body>> for Service {
-    type Response = http::Response<kube::client::Body>;
+    type Response = http::Response<TestBody>;
     type Error = std::io::Error;
     type Future = BoxFuture<'static, Result<Self::Response, Self::Error>>;
 
@@ -433,21 +474,67 @@ impl tower::Service<http::Request<kube::client::Body>> for Service {
                 .collect_bytes()
                 .await
                 .map_err(|_| std::io::Error::other("unreadable request body"))?;
-            let (response, delay) = api.handle(parts.method.as_str(), &parts.uri, &bytes);
+            let (response, delay, shape) = api.handle(parts.method.as_str(), &parts.uri, &bytes);
+            if shape == Shape::Stall {
+                std::future::pending::<()>().await;
+            }
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
                 // Reached only if the caller kept polling the request.
-                api.state().delayed_completed += 1;
+                if shape != Shape::Late {
+                    api.state().delayed_completed += 1;
+                }
             }
             let (code, value) =
                 response.ok_or_else(|| std::io::Error::other("synthetic lost response"))?;
             http::Response::builder()
                 .status(code)
                 .header("content-type", "application/json")
-                .body(kube::client::Body::from(value.to_string().into_bytes()))
+                .body(match shape {
+                    Shape::Trickle => TestBody::Trickle(Box::pin(tokio::time::sleep(DRIP))),
+                    Shape::Flood => TestBody::Flood(api.clone()),
+                    _ => TestBody::Whole(Some(value.to_string().into())),
+                })
                 .map_err(std::io::Error::other)
         }
         .boxed()
+    }
+}
+
+const DRIP: Duration = Duration::from_millis(20);
+
+enum TestBody {
+    Whole(Option<bytes::Bytes>),
+    Trickle(std::pin::Pin<Box<tokio::time::Sleep>>),
+    Flood(Api),
+}
+
+impl http_body::Body for TestBody {
+    type Data = bytes::Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let frame = |bytes| Some(Ok(http_body::Frame::data(bytes)));
+        match self.get_mut() {
+            Self::Whole(body) => Poll::Ready(body.take().and_then(frame)),
+            Self::Trickle(sleep) => {
+                std::task::ready!(Future::poll(sleep.as_mut(), context));
+                sleep.as_mut().reset(tokio::time::Instant::now() + DRIP);
+                Poll::Ready(frame(bytes::Bytes::from_static(b" ")))
+            }
+            Self::Flood(api) => {
+                let mut state = api.state();
+                if state.flooded >= FLOOD_BYTES {
+                    return Poll::Ready(None);
+                }
+                state.flooded += 64 * 1024;
+                context.waker().wake_by_ref();
+                Poll::Ready(frame(bytes::Bytes::from(vec![b' '; 64 * 1024])))
+            }
+        }
     }
 }
 
@@ -725,6 +812,7 @@ fn limits() -> Limits {
         setup: Duration::from_secs(20),
         cleanup: Duration::from_secs(20),
         namespace_gone: Duration::from_secs(5),
+        request: Duration::from_secs(20),
     }
 }
 
@@ -852,6 +940,27 @@ mod api_control {
     }
 
     #[tokio::test]
+    async fn unfinished_answers_stay_unfinished_and_a_late_one_succeeds() {
+        for fault in [Fault::Stall, Fault::Trickle] {
+            let api = Api::new();
+            let (client, _alive) = api.client();
+            api.on("GET", "*", fault);
+            let answer =
+                tokio::time::timeout(Duration::from_millis(300), client.apiserver_version());
+            assert!(answer.await.is_err());
+        }
+        let api = Api::new();
+        let (client, _alive) = api.client();
+        api.state().version = Some(version_body(&kind_profile(0, "unused")));
+        api.on("GET", "*", Fault::Late(Duration::from_millis(100)));
+        assert!(client.apiserver_version().await.is_ok());
+        assert_eq!(api.late(), (0, 0), "a late answer is not counted");
+        api.on("GET", "*", Fault::Flood);
+        assert!(client.apiserver_version().await.is_err());
+        assert_eq!(api.state().flooded, FLOOD_BYTES);
+    }
+
+    #[tokio::test]
     async fn only_an_awaited_late_answer_counts_as_completed() {
         let api = Api::new();
         let (client, _alive) = api.client();
@@ -964,6 +1073,7 @@ mod api_control {
         assert_eq!(Limits::LIVE.setup, Duration::from_secs(300));
         assert_eq!(Limits::LIVE.cleanup, Duration::from_secs(120));
         assert_eq!(Limits::LIVE.namespace_gone, Duration::from_secs(60));
+        assert_eq!(Limits::LIVE.request, Duration::from_secs(30));
     }
 }
 
@@ -1095,6 +1205,35 @@ mod wiring {
                 "the live harness must call {call}"
             );
         }
+    }
+
+    /// The source without any white space, so that formatting cannot matter.
+    fn compact() -> String {
+        LIVE_SOURCE.split_whitespace().collect()
+    }
+
+    #[test]
+    fn both_socket_commands_keep_their_exact_arguments() {
+        let source = compact();
+        for arguments in [
+            r#""-n","ss","-H","-nt","state","established","dst","10.79.0.1","dport","=",":6443""#,
+            r#""-n","ss","-K","state","established","dst","10.79.0.1","dport","=",":6443""#,
+        ] {
+            assert_eq!(source.matches(arguments).count(), 1, "{arguments}");
+        }
+        assert!(source.contains(r#"new("sudo")"#));
+        assert!(source.contains(".interrupt_sockets("));
+        assert!(source.contains("CommandLimits::LIVE"));
+    }
+
+    #[test]
+    fn the_live_harness_makes_no_blocking_process_call_or_unbounded_shutdown() {
+        let source = compact();
+        for call in ["std::process::", ".output()", ".status()"] {
+            assert!(!source.contains(call), "{call}");
+        }
+        // The final session shutdown runs under its own five-second limit.
+        assert!(source.contains("from_secs(5),sessions.shutdown()"));
     }
 
     #[test]
@@ -2081,6 +2220,232 @@ mod teardown {
             assert_eq!(result.is_err(), check_fails);
             released(&probe).await;
             api.assert_sound();
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Check 11: every mutation has an absolute limit
+// ---------------------------------------------------------------------------
+
+mod ceiling {
+    use super::*;
+
+    /// The injected request limit; every other limit stays far above it.
+    const REQUEST: Duration = Duration::from_secs(1);
+    /// A run that has not ended by now was not bounded by the request limit.
+    const BOUND: Duration = Duration::from_secs(12);
+
+    fn short() -> Limits {
+        Limits {
+            request: REQUEST,
+            ..limits()
+        }
+    }
+
+    fn faults() -> [(&'static str, Fault); 3] {
+        [
+            ("stall", Fault::Stall),
+            ("trickle", Fault::Trickle),
+            ("late success", Fault::Late(Duration::from_secs(3))),
+        ]
+    }
+
+    async fn bounded<C>(api: &Api, limits: Limits, case: &str, check: C) -> RunFailure
+    where
+        C: AsyncFnOnce(&mut OwnedFixture) -> Result<(), Failure>,
+    {
+        let (_sender, receiver) = watch::channel(false);
+        let run = run_with(api, limits, receiver, check);
+        failed(
+            tokio::time::timeout(BOUND, run)
+                .await
+                .unwrap_or_else(|_| panic!("{case}: the request limit did not end the run")),
+        )
+    }
+
+    fn lost(step: Step) -> Option<Failure> {
+        Some(Failure {
+            step,
+            cause: Cause::ResponseLost,
+        })
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_create_is_lost_and_nothing_is_deleted() {
+        for (path, step) in [
+            (NAMESPACE_PATH.to_owned(), Step::CreateNamespace),
+            (list_pod(3), Step::CreatePod),
+        ] {
+            for (name, fault) in faults() {
+                let case = format!("{name} {path}");
+                let api = Api::new();
+                api.on("POST", path.clone(), fault);
+                let failure = bounded(&api, short(), &case, pass).await;
+                assert_eq!(failure.run, lost(step), "{case}");
+                nothing_deleted(&api, &failure);
+                assert!(api.exists(&path), "{case}: the effect stays unknown");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn after_an_unfinished_create_in_the_check_nothing_changes() {
+        for (name, fault) in faults() {
+            let api = Api::new();
+            api.on("POST", pod_path("watch-probe-primary"), fault);
+            let failure = bounded(&api, short(), name, async |fixture| {
+                let first = fixture.create_watch_pod(WatchPod::Primary).await;
+                assert_eq!(first.err(), lost(Step::CreatePod), "{name}");
+                let created = api.count("POST");
+                assert!(fixture.create_watch_pod(WatchPod::Resumed).await.is_err());
+                assert!(fixture.remove_list_pods().await.is_err());
+                assert_eq!(api.count("DELETE"), 0, "{name}");
+                assert_eq!(api.count("POST"), created, "{name}");
+                Err(check_failure())
+            })
+            .await;
+            nothing_deleted(&api, &failure);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_status_update_is_lost_and_nothing_changes_after_it() {
+        for (name, fault) in faults() {
+            let api = Api::new();
+            api.on("PUT", pod_path("watch-probe-primary"), fault);
+            let failure = bounded(&api, short(), name, async |fixture| {
+                fixture.create_watch_pod(WatchPod::Primary).await?;
+                let update = fixture.mark_watch_pod_running(WatchPod::Primary).await;
+                assert_eq!(update.err(), lost(Step::UpdateWatchPod), "{name}");
+                let created = api.count("POST");
+                assert!(fixture.create_watch_pod(WatchPod::Resumed).await.is_err());
+                assert!(fixture.delete_watch_pod(WatchPod::Primary).await.is_err());
+                assert!(fixture.remove_list_pods().await.is_err());
+                assert_eq!(api.count("POST"), created, "{name}");
+                update
+            })
+            .await;
+            assert_eq!(api.count("PUT"), 1, "{name}");
+            nothing_deleted(&api, &failure);
+        }
+    }
+
+    #[tokio::test]
+    async fn exactly_one_unfinished_delete_is_attempted() {
+        for during_check in [false, true] {
+            for (name, fault) in faults() {
+                let case = format!("{name}, during check: {during_check}");
+                let api = Api::new();
+                api.on("DELETE", "*", fault);
+                let failure = bounded(&api, short(), &case, async |fixture| {
+                    if !during_check {
+                        return Ok(());
+                    }
+                    let removal = fixture.remove_list_pods().await;
+                    let created = api.count("POST");
+                    assert!(fixture.create_watch_pod(WatchPod::Primary).await.is_err());
+                    assert_eq!(api.count("POST"), created, "{name}");
+                    removal
+                })
+                .await;
+                assert!(
+                    has_cause(&failure, Cause::ResponseLost),
+                    "{case}: {failure}"
+                );
+                assert_eq!(api.count("DELETE"), 1, "{case}");
+                assert!(api.exists(NAMESPACE_PATH), "{case}");
+                assert!(!failure.remaining.is_empty(), "{case}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lost_token_response_still_cleans_up() {
+        for (name, fault) in faults() {
+            let api = Api::new();
+            api.on("POST", token_path(), fault);
+            let failure = bounded(&api, short(), name, pass).await;
+            assert_eq!(failure.run, lost(Step::RequestToken), "{name}");
+            assert_eq!(failure.cleanup, None, "{name}: {failure}");
+            assert_eq!(api.object_count(), 0, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_endless_fast_body_is_not_retained() {
+        let api = Api::new();
+        api.on("POST", NAMESPACE_PATH, Fault::Flood);
+        let limits = Limits {
+            request: Duration::from_secs(5),
+            ..limits()
+        };
+        let failure = bounded(&api, limits, "flood", pass).await;
+        assert_eq!(failure.run, lost(Step::CreateNamespace));
+        let taken = api.state().flooded;
+        assert!(taken <= RETAINED_BYTES, "read {taken} bytes of one reply");
+        nothing_deleted(&api, &failure);
+    }
+
+    #[tokio::test]
+    async fn control_stalled_reads_end_under_the_phase_limits() {
+        for path in [NAMESPACE_PATH, PODS_PATH] {
+            let api = Api::new();
+            api.on("GET", path, Fault::Stall);
+            let limits = Limits {
+                setup: Duration::from_secs(3),
+                cleanup: Duration::from_secs(3),
+                ..limits()
+            };
+            let failure = bounded(&api, limits, path, pass).await;
+            assert!(
+                has_cause(&failure, Cause::DeadlineExpired),
+                "{path}: {failure}"
+            );
+            assert_eq!(api.count("DELETE"), 0);
+        }
+    }
+
+    // Check 13, on the serialized requests of the real deletion paths.
+    #[tokio::test]
+    async fn only_the_watch_delete_keeps_the_default_grace_period() {
+        for removed_in_check in [true, false] {
+            let api = Api::new();
+            let primary = pod_path("watch-probe-primary");
+            succeeded(
+                run(&api, async |fixture| {
+                    if removed_in_check {
+                        fixture.remove_list_pods().await?;
+                    }
+                    fixture.create_watch_pod(WatchPod::Primary).await?;
+                    fixture.delete_watch_pod(WatchPod::Primary).await?;
+                    // Left for cleanup.
+                    fixture.create_watch_pod(WatchPod::Primary).await?;
+                    fixture.create_watch_pod(WatchPod::Resumed).await?;
+                    Ok(())
+                })
+                .await,
+            );
+            let deletes: Vec<Recorded> = api
+                .requests()
+                .into_iter()
+                .filter(|request| request.method == "DELETE" && request.status == 200)
+                .collect();
+            assert!(deletes.iter().all(|request| request.delete_uid.is_some()));
+            let watch: Vec<Option<u64>> = deletes
+                .iter()
+                .filter(|request| request.path == primary)
+                .map(|request| request.delete_grace)
+                .collect();
+            assert_eq!(watch, [None, Some(0)], "watch case, then cleanup");
+            let others: Vec<&Recorded> = deletes
+                .iter()
+                .filter(|request| {
+                    request.path.starts_with(&format!("{PODS_PATH}/")) && request.path != primary
+                })
+                .collect();
+            assert_eq!(others.len(), 202);
+            assert!(others.iter().all(|request| request.delete_grace == Some(0)));
         }
     }
 }
