@@ -567,6 +567,89 @@ impl KubernetesSessionStore {
             .ok_or(KubernetesError::SessionUnknown)
     }
 
+    /// Opens a session whose watch requests are recorded in `log`.
+    ///
+    /// Test builds only.
+    ///
+    /// # Errors
+    ///
+    /// The same errors as [`KubernetesSessionStore::open`].
+    #[cfg(any(test, feature = "native-test"))]
+    pub fn open_observed(
+        &self,
+        credential: &ResolvedCredential,
+        log: super::dispatch_observer::ObserverLog,
+    ) -> Result<OwnedSession, KubernetesError> {
+        let watch_client =
+            super::client::build_observed_watch_client(credential.source.expose_secret(), log)?;
+        let owned = self.open(credential)?;
+        self.sessions
+            .lock()
+            .map_err(|_| KubernetesError::RegistryUnavailable)?
+            .get_mut(&owned.session_id)
+            .ok_or(KubernetesError::SessionUnknown)?
+            .watch_client = watch_client;
+        Ok(owned)
+    }
+
+    /// Reads one watch's gate state, to corroborate an observer log.
+    ///
+    /// Test builds only. Contract stub for #41: it reports a fresh gate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KubernetesError::RegistryUnavailable`] when the registry lock
+    /// cannot be acquired, and the unknown-session or unknown-watch errors.
+    #[cfg(any(test, feature = "native-test"))]
+    pub fn dispatch_probe(
+        &self,
+        _session_id: &str,
+        _subscription_id: &str,
+    ) -> Result<super::dispatch_observer::DispatchProbe, KubernetesError> {
+        Ok(super::dispatch_observer::DispatchProbe::default())
+    }
+
+    /// Opens a session over an injected client, for scripted-transport tests.
+    #[cfg(test)]
+    pub(super) fn open_with_watch_client(
+        &self,
+        watch_client: kube::Client,
+    ) -> Result<String, KubernetesError> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let session_id = format!("kube-session-{id}");
+        self.sessions
+            .lock()
+            .map_err(|_| KubernetesError::RegistryUnavailable)?
+            .insert(
+                session_id.clone(),
+                ClientSession {
+                    client: watch_client.clone(),
+                    watch_client,
+                    projection_bytes: Arc::new(AtomicUsize::new(0)),
+                    watches: BTreeMap::new(),
+                },
+            );
+        Ok(session_id)
+    }
+
+    /// Returns a clone of one watch's gate.
+    ///
+    /// Contract stub for #41: it returns a gate that no watch uses.
+    #[cfg(test)]
+    pub(super) fn watch_gate(
+        &self,
+        _session_id: &str,
+        _subscription_id: &str,
+    ) -> Result<super::dispatch_gate::DispatchGate, KubernetesError> {
+        Ok(super::dispatch_gate::DispatchGate::new())
+    }
+
+    /// Reports the number of free watch slots.
+    #[cfg(test)]
+    pub(super) fn free_watch_slots(&self) -> usize {
+        self.watch_admission.available_permits()
+    }
+
     /// Reports the number of owned sessions.
     #[cfg(test)]
     pub(super) fn session_count(&self) -> Result<usize, KubernetesError> {

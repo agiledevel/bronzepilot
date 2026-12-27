@@ -65,6 +65,17 @@ pub(super) fn build_watch_client(source: &[u8]) -> Result<kube::Client, Kubernet
     )
 }
 
+/// Builds the watch client with the observer between its gate and transport.
+///
+/// Contract stub for #41: the observer is not wired yet.
+#[cfg(any(test, feature = "native-test"))]
+pub(super) fn build_observed_watch_client(
+    source: &[u8],
+    _log: super::dispatch_observer::ObserverLog,
+) -> Result<kube::Client, KubernetesError> {
+    build_watch_client(source)
+}
+
 #[cfg(test)]
 pub(super) fn build_watch_client_with_deadline(
     source: &[u8],

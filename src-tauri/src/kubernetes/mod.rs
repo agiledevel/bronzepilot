@@ -14,6 +14,11 @@
 //! for the boundary, the limits, and their verification.
 
 mod client;
+mod dispatch_gate;
+#[cfg(test)]
+mod dispatch_gate_tests;
+#[cfg(any(test, feature = "native-test"))]
+pub mod dispatch_observer;
 mod error;
 mod list;
 mod session;
