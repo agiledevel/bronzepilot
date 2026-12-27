@@ -211,8 +211,10 @@ pub struct RebootChild {
 
 /// Sends the exit that a wait observed: its success, or nothing when the wait
 /// failed, which closes the channel.
-pub fn report_exit(_waited: std::io::Result<bool>, _exited: oneshot::Sender<bool>) {
-    panic!("unfilled #40: report_exit")
+pub fn report_exit(waited: std::io::Result<bool>, exited: oneshot::Sender<bool>) {
+    if let Ok(success) = waited {
+        let _ = exited.send(success);
+    }
 }
 
 /// A started stream.
@@ -318,6 +320,7 @@ struct CaseOwner<'a> {
     stream_started: bool,
     reboot: Option<OwnedReboot>,
     probe: ProbeDuty,
+    release_failure: Option<Cause>,
     scheduling_delay: Duration,
 }
 
@@ -575,6 +578,8 @@ struct Capture {
     advanced: usize,
     end: Option<Ended>,
     projections_open: bool,
+    reboot: bool,
+    projection_cutoff: Option<Duration>,
 }
 
 impl Capture {
@@ -595,10 +600,17 @@ impl Capture {
                         self.projections_open = false;
                         continue;
                     };
+                    let at = self.origin.elapsed();
+                    if self.projection_cutoff.is_some_and(|cutoff| at > cutoff) {
+                        return Ok(());
+                    }
                     if self.events.len() >= MAX_EVENTS {
                         return Err(Cause::BadResult);
                     }
-                    self.events.push(Received { at: self.origin.elapsed(), event });
+                    if self.reboot && event.state == TalosProbeState::Stale {
+                        self.projection_cutoff.get_or_insert(at + REBOOT_HORIZON);
+                    }
+                    self.events.push(Received { at, event });
                     return Ok(());
                 }
                 ended = &mut self.handle.end, if self.end.is_none() => {
@@ -660,6 +672,26 @@ impl Capture {
         Ok(())
     }
 
+    async fn release_reboot(&mut self, world: &dyn CaseWorld) -> Result<(), Cause> {
+        // This receiver describes the actual stream, even after evidence freezes.
+        if self.end.is_some()
+            || !matches!(
+                self.handle.end.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            )
+        {
+            return Err(Cause::ActionFailed);
+        }
+        let limit = Instant::now() + Duration::from_secs(5);
+        if !world.stop_stream() {
+            return Err(Cause::ActionFailed);
+        }
+        match timeout_at(limit + TICK, &mut self.handle.end).await {
+            Ok(Ok(End::Clean | End::Cancelled)) if Instant::now() <= limit => Ok(()),
+            _ => Err(Cause::BadResult),
+        }
+    }
+
     async fn stop(&mut self, owner: &mut CaseOwner<'_>) -> Result<(), Cause> {
         let requested = self.origin.elapsed();
         if !owner.world.stop_stream() {
@@ -695,6 +727,8 @@ async fn work(
         advanced: 0,
         end: None,
         projections_open: true,
+        reboot: case == Case::Reboot,
+        projection_cutoff: None,
     };
     stream
         .advance(
@@ -812,9 +846,28 @@ pub(super) fn preflight(case: Case, capabilities: Capabilities) -> Option<RunRep
 }
 
 /// Drives the approved synthetic cases with separate work and cleanup limits.
-pub(super) async fn run(world: &dyn CaseWorld, case: Case) -> Vec<RunReport> {
-    let mut reports = Vec::new();
+pub(super) async fn run(world: &dyn CaseWorld, case: Case, started: Instant) -> Vec<RunReport> {
+    let mut reports: Vec<RunReport> = Vec::new();
     for number in 1..=3 {
+        if started.elapsed() > Duration::from_secs(1_200) {
+            if let Some(last) = reports.last_mut() {
+                last.verdict = Verdict::Failed;
+            } else {
+                reports.push(RunReport {
+                    case,
+                    run: 1,
+                    verdict: Verdict::Failed,
+                    stage: Stage::Preflight,
+                    cause: Cause::WorkTimeout,
+                    cleanup: Cleanup {
+                        state: CleanupState::Resolved,
+                        failures: Vec::new(),
+                    },
+                    millis: BTreeMap::new(),
+                });
+            }
+            break;
+        }
         let mut report = run_once(world, case).await;
         report.run = number;
         let repeat =
@@ -839,6 +892,7 @@ async fn run_once(world: &dyn CaseWorld, case: Case) -> RunReport {
         stream_started: false,
         reboot: None,
         probe: ProbeDuty::Idle,
+        release_failure: None,
         scheduling_delay: Duration::ZERO,
     };
     let (work_limit, cleanup_limit) = match case {
@@ -893,6 +947,11 @@ async fn run_once(world: &dyn CaseWorld, case: Case) -> RunReport {
             BTreeMap::new(),
         ),
     };
+    if let Some(failure) = owner.release_failure {
+        verdict = Verdict::Failed;
+        stage = Stage::Work;
+        cause = failure;
+    }
     evidence::measure(&mut millis, "scheduling_delay", owner.scheduling_delay);
     let failures = owner
         .cleanup(Instant::now() + Duration::from_secs(cleanup_limit))
@@ -923,35 +982,53 @@ const TICK: Duration = Duration::from_millis(1);
 
 struct OwnedReboot {
     started: Instant,
-    exit: oneshot::Receiver<bool>,
-    observed_exit: Option<Result<bool, ()>>,
-    drain: tokio::task::JoinHandle<std::io::Result<()>>,
+    exit: oneshot::Receiver<(Instant, bool)>,
+    observed_exit: Option<Result<(Instant, bool), ()>>,
+    drain: tokio::task::JoinHandle<bool>,
 }
 
 impl OwnedReboot {
     fn start(world: &dyn CaseWorld) -> Self {
         let started = Instant::now();
         let RebootChild { mut stderr, exited } = world.start_reboot();
+        let (observed, exit) = oneshot::channel();
         let drain = tokio::spawn(async move {
-            let mut retained = [0; 8192];
-            let mut len = 0;
-            let mut discard = [0; 4096];
-            loop {
-                let read = if len < retained.len() {
-                    let read = stderr.read(&mut retained[len..]).await?;
-                    len += read;
-                    read
-                } else {
-                    stderr.read(&mut discard).await?
-                };
-                if read == 0 {
-                    return Ok(());
+            let read = async {
+                let mut retained = [0; 8192];
+                let mut len = 0;
+                let mut discard = [0; 4096];
+                loop {
+                    let count = if len < retained.len() {
+                        let count = stderr.read(&mut retained[len..]).await?;
+                        len += count;
+                        count
+                    } else {
+                        stderr.read(&mut discard).await?
+                    };
+                    if count == 0 {
+                        return std::io::Result::Ok(());
+                    }
                 }
+            };
+            tokio::pin!(read);
+            let mut exited = exited;
+            let (result, drained) = tokio::select! {
+                biased;
+                result = &mut exited => (result, None),
+                drained = &mut read => (exited.await, Some(drained.is_ok())),
+            };
+            let Ok(success) = result else { return false };
+            let exited_at = Instant::now();
+            let drain_limit = exited_at + Duration::from_secs(1);
+            let _ = observed.send((exited_at, success));
+            match drained {
+                Some(drained) => drained,
+                None => matches!(timeout_at(drain_limit, read).await, Ok(Ok(()))),
             }
         });
         Self {
             started,
-            exit: exited,
+            exit,
             observed_exit: None,
             drain,
         }
@@ -962,8 +1039,8 @@ impl OwnedReboot {
             return false;
         }
         match self.exit.try_recv() {
-            Ok(success) => {
-                self.observed_exit = Some(Ok(success));
+            Ok(exit) => {
+                self.observed_exit = Some(Ok(exit));
                 false
             }
             Err(oneshot::error::TryRecvError::Empty) => true,
@@ -978,22 +1055,17 @@ impl OwnedReboot {
         let limit = deadline.min(self.started + Duration::from_secs(300));
         let exited = match self.observed_exit {
             Some(result) => result.ok(),
-            None => timeout_at(limit, &mut self.exit)
+            None => timeout_at(limit + TICK, &mut self.exit)
                 .await
                 .ok()
                 .and_then(Result::ok),
         };
-        let Some(success) = exited else {
+        let Some((_, success)) = exited.filter(|(at, _)| *at <= limit) else {
             failures.push(Cause::RebootClientRunning);
             return false;
         };
-        let drain_limit = deadline.min(Instant::now() + Duration::from_secs(1));
-        if !success
-            || !matches!(
-                timeout_at(drain_limit, &mut self.drain).await,
-                Ok(Ok(Ok(())))
-            )
-        {
+        let drained = matches!(timeout_at(deadline, &mut self.drain).await, Ok(Ok(true)));
+        if !success || !drained {
             failures.push(Cause::RebootFailed);
         }
         true
@@ -1009,23 +1081,40 @@ impl Drop for OwnedReboot {
 enum ProbeDuty {
     Idle,
     Active,
+    Closing(oneshot::Receiver<()>, Instant),
     Unconfirmed,
 }
 
 impl ProbeDuty {
     async fn close(&mut self, world: &dyn CaseWorld, deadline: Instant) -> bool {
-        if service_closed(deadline, || world.shutdown_probe()).await {
-            *self = Self::Idle;
-            true
-        } else {
+        if matches!(self, Self::Active) {
+            // Publish the shutdown duty before polling its receipt.
             *self = Self::Unconfirmed;
-            false
+            let limit = Instant::now() + SHUTDOWN_LIMIT;
+            *self = Self::Closing(world.shutdown_probe(), limit);
         }
+        let Self::Closing(receipt, limit) = self else {
+            return false;
+        };
+        let limit = deadline.min(*limit);
+        let confirmed =
+            matches!(timeout_at(limit, receipt).await, Ok(Ok(()))) && Instant::now() <= limit;
+        *self = if confirmed {
+            Self::Idle
+        } else {
+            Self::Unconfirmed
+        };
+        confirmed
     }
 
     async fn cleanup(&mut self, world: &dyn CaseWorld, deadline: Instant) -> Vec<Cause> {
-        if matches!(self, Self::Active) {
-            self.close(world, deadline).await;
+        if matches!(self, Self::Active | Self::Closing(..)) {
+            let shutdown = AssertUnwindSafe(self.close(world, deadline))
+                .catch_unwind()
+                .await;
+            if !matches!(shutdown, Ok(true)) {
+                *self = Self::Unconfirmed;
+            }
         }
         if matches!(self, Self::Unconfirmed) {
             vec![Cause::ProbeShutdownTimeout]
@@ -1225,7 +1314,7 @@ async fn reboot_work(
         if matches!(verdict, Verdict::Pass | Verdict::Unclear | Verdict::Pending)
             && timeline.end.is_none()
         {
-            stream.stop(owner).await?;
+            owner.release_failure = stream.release_reboot(owner.world).await.err();
         }
         verdict
     };

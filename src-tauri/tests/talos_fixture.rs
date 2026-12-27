@@ -895,40 +895,42 @@ impl ownership::CaseWorld for LiveWorld {
 
     fn start_reboot(&self) -> ownership::RebootChild {
         let (reply, exited) = oneshot::channel();
-        let stderr: Box<dyn tokio::io::AsyncRead + Send + Unpin> = if let Some(worker) =
-            &self.reboot_target
-        {
-            let (program, args) = reboot_command(
-                &reference(TALOSCTL_ENV),
-                &reference(TALOSCONFIG_ENV),
-                worker,
-            );
-            match tokio::process::Command::new(program)
-                .args(args)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-            {
-                Ok(mut child) => {
-                    let stderr = child.stderr.take();
-                    tokio::spawn(async move {
-                        let _ = reply.send(child.wait().await.is_ok_and(|status| status.success()));
-                    });
-                    match stderr {
-                        Some(stderr) => Box::new(stderr),
-                        None => Box::new(tokio::io::empty()),
+        let stderr: Box<dyn tokio::io::AsyncRead + Send + Unpin> =
+            if let Some(worker) = &self.reboot_target {
+                let (program, args) = reboot_command(
+                    &reference(TALOSCTL_ENV),
+                    &reference(TALOSCONFIG_ENV),
+                    worker,
+                );
+                match tokio::process::Command::new(program)
+                    .args(args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                {
+                    Ok(mut child) => {
+                        let stderr = child.stderr.take();
+                        tokio::spawn(async move {
+                            ownership::report_exit(
+                                child.wait().await.map(|status| status.success()),
+                                reply,
+                            );
+                        });
+                        match stderr {
+                            Some(stderr) => Box::new(stderr),
+                            None => Box::new(tokio::io::empty()),
+                        }
+                    }
+                    Err(_) => {
+                        let _ = reply.send(false);
+                        Box::new(tokio::io::empty())
                     }
                 }
-                Err(_) => {
-                    let _ = reply.send(false);
-                    Box::new(tokio::io::empty())
-                }
-            }
-        } else {
-            let _ = reply.send(false);
-            Box::new(tokio::io::empty())
-        };
+            } else {
+                let _ = reply.send(false);
+                Box::new(tokio::io::empty())
+            };
         ownership::RebootChild { stderr, exited }
     }
 
@@ -1091,18 +1093,18 @@ async fn run_case(
     world: Arc<dyn ownership::CaseWorld>,
     case: ownership::Case,
 ) -> Vec<ownership::RunReport> {
-    ownership::run(world.as_ref(), case).await
+    run_case_from(world, case, tokio::time::Instant::now()).await
 }
 
-/// [`run_case`] for a first run that started at `_started`. Every run, the
+/// [`run_case`] for a first run that started at `started`. Every run, the
 /// first and each repeat, needs `elapsed + 600 s <= 1,800 s` before any
 /// action.
 async fn run_case_from(
-    _world: Arc<dyn ownership::CaseWorld>,
-    _case: ownership::Case,
-    _started: tokio::time::Instant,
+    world: Arc<dyn ownership::CaseWorld>,
+    case: ownership::Case,
+    started: tokio::time::Instant,
 ) -> Vec<ownership::RunReport> {
-    panic!("unfilled #40: run_case_from")
+    ownership::run(world.as_ref(), case, started).await
 }
 
 /// Whether the live adapter can observe reconnect attempts.
