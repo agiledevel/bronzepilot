@@ -15,8 +15,8 @@ use k8s_openapi::api::{
 };
 use kube::{
     Api, Client, Resource,
-    api::{DeleteParams, ListParams, ObjectMeta, PostParams, Preconditions},
-    core::NamespaceResourceScope,
+    api::{DeleteParams, GetParams, ListParams, ObjectMeta, PostParams, Preconditions},
+    core::{NamespaceResourceScope, ObjectList, Request},
 };
 use serde::de::DeserializeOwned;
 use tokio::{
@@ -29,7 +29,8 @@ use super::{
     EXPECTED_NAMESPACE, EXPECTED_POD_COUNT, EXPECTED_POD_PREFIX, EXPECTED_ROLE,
     EXPECTED_ROLE_BINDING, EXPECTED_SERVICE_ACCOUNT, RESUMED_WATCH_POD_NAME, WATCH_POD_NAME,
     admission::AdmittedFixture,
-    command::{CommandLimits, ReaderWatch},
+    command::{CommandLimits, CommandOutcome, ReaderWatch, retain_join, run_command},
+    request::{FixtureRequest, REQUEST_LIMIT, RequestError, decode, request},
 };
 
 const POD_PAGE_LIMIT: u32 = 500;
@@ -55,7 +56,7 @@ impl Limits {
         setup: Duration::from_secs(300),
         cleanup: Duration::from_secs(120),
         namespace_gone: Duration::from_secs(60),
-        request: Duration::from_secs(30),
+        request: REQUEST_LIMIT,
     };
 }
 
@@ -180,7 +181,8 @@ pub(super) struct OwnedFixture {
     reader_token: Zeroizing<String>,
     deadline: Instant,
     cancel: Option<watch::Receiver<bool>>,
-    stopped_deleting: Option<Failure>,
+    stopped: Option<Failure>,
+    request_limit: Duration,
 }
 
 impl OwnedFixture {
@@ -199,15 +201,88 @@ impl OwnedFixture {
     /// reset. After an uncertain end it cancels and joins the reader's watch and
     /// session and sends no further request.
     ///
-    /// Contract stub: the implementer fills it.
+    /// Reader reconnect ordering is not established by the retained local join.
     pub(super) async fn interrupt_sockets(
         &mut self,
-        _inspect: tokio::process::Command,
-        _reset: tokio::process::Command,
-        _limits: CommandLimits,
-        _reader: ReaderWatch<'_>,
+        inspect: tokio::process::Command,
+        reset: tokio::process::Command,
+        limits: CommandLimits,
+        reader: ReaderWatch<'_>,
     ) -> Result<(), Failure> {
-        Err(Failure::new(Step::SocketCommand, Cause::Failed))
+        let step = Step::SocketCommand;
+        let output = self.socket_command(inspect, limits, &reader).await?;
+        let active = std::str::from_utf8(&output).is_ok_and(|text| {
+            text.lines()
+                .any(|line| !line.trim().is_empty() && !line.starts_with("Netid "))
+        });
+        if !active {
+            return Err(Failure::new(step, Cause::Failed));
+        }
+        self.socket_command(reset, limits, &reader).await?;
+        Ok(())
+    }
+
+    async fn socket_command(
+        &mut self,
+        command: tokio::process::Command,
+        limits: CommandLimits,
+        reader: &ReaderWatch<'_>,
+    ) -> Result<Vec<u8>, Failure> {
+        let step = Step::SocketCommand;
+        self.checkpoint(step)?;
+        let unresolved = Failure::new(step, Cause::Unresolved);
+        let outcome = run_command(command, limits, || {
+            self.stopped = Some(unresolved);
+            let _ = reader
+                .sessions
+                .cancel_pod_watch(reader.session_id, reader.subscription_id);
+            (reader.latched)();
+        })
+        .await;
+        if outcome == CommandOutcome::Uncertain {
+            let _ = retain_join(
+                Duration::from_secs(5),
+                reader.sessions.close(reader.session_id),
+                || {
+                    (reader.overdue)(&unresolved);
+                },
+            )
+            .await;
+            return Err(unresolved);
+        }
+        self.checkpoint(step)?;
+        match outcome {
+            CommandOutcome::Completed(output) => Ok(output),
+            _ => Err(Failure::new(step, Cause::Failed)),
+        }
+    }
+
+    /// Lists only kind and names from the in-memory ownership ledger.
+    pub(super) fn remaining_names(&self) -> Vec<String> {
+        self.records
+            .keys()
+            .map(|(kind, name)| format!("{kind}/{name}"))
+            .collect()
+    }
+
+    /// Reports an overdue reader join under the setup limit and keeps waiting
+    /// on the owned future. The deadline never detaches a session task.
+    pub(super) async fn join_reader<T>(&self, join: impl Future<Output = T>) -> Result<T, Failure> {
+        let mut overdue = false;
+        let result = retain_join(
+            self.deadline.saturating_duration_since(Instant::now()),
+            join,
+            || {
+                overdue = true;
+                eprintln!("fixture reader join overdue; operator escalation required");
+            },
+        )
+        .await;
+        if overdue {
+            return Err(Failure::new(Step::Check, Cause::DeadlineExpired));
+        }
+        self.checkpoint(Step::Check)?;
+        Ok(result)
     }
 
     /// Removes the 201 list Pods, after the read-only ownership check.
@@ -230,9 +305,8 @@ impl OwnedFixture {
         let observed = async {
             self.require_namespace(step).await?;
             let current = self
-                .wait_step(step, pods.get_opt(pod.name()))
+                .read_named(&pods, pod.name(), step)
                 .await?
-                .map_err(|error| request_failure(step, &error))?
                 .ok_or(Failure::new(step, Cause::OwnershipChanged))?;
             self.verify_observed(&current, pod.name(), step)?;
             if current
@@ -253,21 +327,25 @@ impl OwnedFixture {
         });
         self.checkpoint(step)?;
         // The fetched UID and resourceVersion travel with the update.
-        if let Err(error) = pods
-            .replace_status(pod.name(), &PostParams::default(), &current)
+        let body = encode(&current, step)?;
+        let write = Request::new(pods.resource_url()).replace_subresource(
+            "status",
+            pod.name(),
+            &PostParams::default(),
+            body,
+        );
+        let result = self
+            .send(write, step)
             .await
-        {
-            let failure = request_failure(step, &error);
-            self.stopped_deleting = Some(failure);
-            return Err(failure);
-        }
+            .and_then(|body| decode::<Pod>(&body).map_err(|error| request_failure(step, error)));
+        self.guard_deletes(result)?;
         self.checkpoint(step)
     }
 
     /// Deletes one watch Pod, after the read-only ownership check.
     pub(super) async fn delete_watch_pod(&mut self, pod: WatchPod) -> Result<(), Failure> {
         self.preflight().await?;
-        self.delete(&self.api::<Pod>(), pod.name(), Step::DeletePod, Some(0))
+        self.delete(&self.api::<Pod>(), pod.name(), Step::DeletePod, None)
             .await
     }
 
@@ -279,6 +357,9 @@ impl OwnedFixture {
     }
 
     fn checkpoint(&self, step: Step) -> Result<(), Failure> {
+        if let Some(stopped) = self.stopped {
+            return Err(stopped);
+        }
         if self.cancel.as_ref().is_some_and(|cancel| *cancel.borrow()) {
             return Err(Failure::new(step, Cause::Cancelled));
         }
@@ -311,6 +392,31 @@ impl OwnedFixture {
         result.map_err(|_| Failure::new(step, Cause::DeadlineExpired))
     }
 
+    async fn send(&self, input: FixtureRequest, step: Step) -> Result<Zeroizing<Vec<u8>>, Failure> {
+        request(&self.client, input, self.request_limit)
+            .await
+            .map_err(|error| request_failure(step, error))
+    }
+
+    async fn read_named<K: Resource + DeserializeOwned>(
+        &self,
+        api: &Api<K>,
+        name: &str,
+        step: Step,
+    ) -> Result<Option<K>, Failure> {
+        let input = Request::new(api.resource_url()).get(name, &GetParams::default());
+        match self
+            .wait_step(step, request(&self.client, input, self.request_limit))
+            .await?
+        {
+            Ok(body) => decode(&body)
+                .map(Some)
+                .map_err(|error| request_failure(step, error)),
+            Err(RequestError::Status(404)) => Ok(None),
+            Err(error) => Err(request_failure(step, error)),
+        }
+    }
+
     async fn create<K>(&mut self, api: &Api<K>, object: K, step: Step) -> Result<String, Failure>
     where
         K: Resource<DynamicType = ()> + Clone + fmt::Debug + DeserializeOwned + serde::Serialize,
@@ -331,6 +437,8 @@ impl OwnedFixture {
             }
             _ => {}
         }
+        let write =
+            Request::new(api.resource_url()).create(&PostParams::default(), encode(&object, step)?);
         let previous = self.records.insert(
             key.clone(),
             Record {
@@ -338,28 +446,35 @@ impl OwnedFixture {
                 delete_answered: false,
             },
         );
-        let created = match api.create(&PostParams::default(), &object).await {
-            Ok(created) => created,
-            Err(error) => {
-                let failure = request_failure(step, &error);
-                if matches!(failure.cause, Cause::Refused | Cause::Conflict) {
-                    if let Some(previous) = previous {
-                        self.records.insert(key, previous);
-                    } else {
-                        self.records.remove(&key);
-                    }
+        let created = self
+            .send(write, step)
+            .await
+            .and_then(|body| decode::<K>(&body).map_err(|error| request_failure(step, error)));
+        let uid = match created.and_then(|created| {
+            created
+                .meta()
+                .uid
+                .as_ref()
+                .filter(|uid| {
+                    !uid.is_empty()
+                        && uid.len() <= 64
+                        && created.meta().name.as_deref() == Some(name)
+                })
+                .cloned()
+                .ok_or(Failure::new(step, Cause::ResponseLost))
+        }) {
+            Ok(uid) => uid,
+            Err(failure) => {
+                if failure.cause == Cause::ResponseLost {
+                    self.stopped = Some(failure);
+                } else if let Some(previous) = previous {
+                    self.records.insert(key, previous);
+                } else {
+                    self.records.remove(&key);
                 }
                 return Err(failure);
             }
         };
-        let uid = created
-            .meta()
-            .uid
-            .as_ref()
-            .filter(|uid| {
-                !uid.is_empty() && uid.len() <= 64 && created.meta().name.as_deref() == Some(name)
-            })
-            .ok_or(Failure::new(step, Cause::ResponseLost))?;
         self.records.insert(
             key,
             Record {
@@ -382,7 +497,8 @@ impl OwnedFixture {
         K: Resource<DynamicType = ()> + Clone + fmt::Debug + DeserializeOwned,
     {
         self.checkpoint(step)?;
-        let Some(record) = self.records.get_mut(&object_key::<K>(name)) else {
+        let key = object_key::<K>(name);
+        let Some(record) = self.records.get(&key) else {
             return Ok(());
         };
         if record.delete_answered {
@@ -400,16 +516,18 @@ impl OwnedFixture {
             }),
             ..Default::default()
         };
-        match api.delete(name, &params).await {
-            Ok(_) => {}
-            Err(kube::Error::Api(status)) if status.code == 404 => {}
+        let write = Request::new(api.resource_url()).delete(name, &params);
+        match request(&self.client, write, self.request_limit).await {
+            Ok(_) | Err(RequestError::Status(404)) => {}
             Err(error) => {
-                let failure = request_failure(step, &error);
-                self.stopped_deleting = Some(failure);
+                let failure = request_failure(step, error);
+                self.stopped = Some(failure);
                 return Err(failure);
             }
         }
-        record.delete_answered = true;
+        if let Some(record) = self.records.get_mut(&key) {
+            record.delete_answered = true;
+        }
         self.checkpoint(step)
     }
 
@@ -436,9 +554,8 @@ impl OwnedFixture {
     async fn require_namespace(&self, step: Step) -> Result<(), Failure> {
         let namespaces = Api::<Namespace>::all(self.client.clone());
         let namespace = self
-            .wait_step(step, namespaces.get_opt(EXPECTED_NAMESPACE))
+            .read_named(&namespaces, EXPECTED_NAMESPACE, step)
             .await?
-            .map_err(|error| request_failure(step, &error))?
             .ok_or(Failure::new(step, Cause::OwnershipChanged))?;
         self.verify_observed(&namespace, EXPECTED_NAMESPACE, step)
     }
@@ -448,11 +565,7 @@ impl OwnedFixture {
         K: Resource<DynamicType = ()> + Clone + fmt::Debug + DeserializeOwned,
     {
         let step = Step::Preflight;
-        if let Some(object) = self
-            .wait_step(step, api.get_opt(name))
-            .await?
-            .map_err(|error| request_failure(step, &error))?
-        {
+        if let Some(object) = self.read_named(&api, name, step).await? {
             self.verify_observed(&object, name, step)?;
         }
         Ok(())
@@ -471,10 +584,9 @@ impl OwnedFixture {
             .await?;
         let pods = self.api::<Pod>();
         let params = ListParams::default().limit(POD_PAGE_LIMIT);
-        let list = self
-            .wait_step(step, pods.list(&params))
-            .await?
-            .map_err(|error| request_failure(step, &error))?;
+        let input = Request::new(pods.resource_url()).list(&params);
+        let bytes = self.wait_step(step, self.send(input, step)).await??;
+        let list: ObjectList<Pod> = decode(&bytes).map_err(|error| request_failure(step, error))?;
         if list.items.len() > POD_PAGE_LIMIT as usize
             || list
                 .metadata
@@ -495,7 +607,7 @@ impl OwnedFixture {
     }
 
     async fn preflight(&mut self) -> Result<(), Failure> {
-        if let Some(stopped) = self.stopped_deleting {
+        if let Some(stopped) = self.stopped {
             return Err(stopped);
         }
         let result = self.scan().await;
@@ -506,7 +618,7 @@ impl OwnedFixture {
         if let Err(failure) = &result
             && !matches!(failure.cause, Cause::Cancelled | Cause::DeadlineExpired)
         {
-            self.stopped_deleting = Some(*failure);
+            self.stopped = Some(*failure);
         }
         result
     }
@@ -534,9 +646,8 @@ impl OwnedFixture {
         let namespaces = Api::<Namespace>::all(self.client.clone());
         let step = Step::NamespaceCheck;
         if self
-            .wait_step(step, namespaces.get_opt(EXPECTED_NAMESPACE))
+            .read_named(&namespaces, EXPECTED_NAMESPACE, step)
             .await?
-            .map_err(|error| request_failure(step, &error))?
             .is_some()
         {
             return Err(Failure::new(step, Cause::Existing));
@@ -608,16 +719,14 @@ impl OwnedFixture {
             ..Default::default()
         };
         self.checkpoint(step)?;
-        let response: TokenRequest = self
-            .api::<ServiceAccount>()
-            .create_subresource(
-                "token",
-                EXPECTED_SERVICE_ACCOUNT,
-                &PostParams::default(),
-                &request,
-            )
-            .await
-            .map_err(|error| request_failure(step, &error))?;
+        let write = Request::new(self.api::<ServiceAccount>().resource_url()).create_subresource(
+            "token",
+            EXPECTED_SERVICE_ACCOUNT,
+            &PostParams::default(),
+            encode(&request, step)?,
+        );
+        let body = self.send(write, step).await?;
+        let response: TokenRequest = decode(&body).map_err(|error| request_failure(step, error))?;
         self.reader_token = response
             .status
             .and_then(|status| status.token)
@@ -661,9 +770,8 @@ impl OwnedFixture {
         let step = Step::NamespaceGone;
         loop {
             let current = self
-                .wait_step(step, namespaces.get_opt(EXPECTED_NAMESPACE))
-                .await?
-                .map_err(|error| request_failure(step, &error))?;
+                .read_named(&namespaces, EXPECTED_NAMESPACE, step)
+                .await?;
             let Some(namespace) = current else {
                 self.records.clear();
                 return Ok(());
@@ -679,20 +787,18 @@ fn object_key<K: Resource<DynamicType = ()>>(name: &str) -> (String, String) {
     (K::kind(&()).into_owned(), name.to_owned())
 }
 
-fn request_failure(step: Step, error: &kube::Error) -> Failure {
+fn request_failure(step: Step, error: RequestError) -> Failure {
     let cause = match error {
-        kube::Error::Api(status) if status.code == 409 => Cause::Conflict,
-        kube::Error::Api(status)
-            if matches!(
-                status.code,
-                400 | 401 | 403 | 404 | 405 | 413 | 415 | 422 | 429
-            ) =>
-        {
-            Cause::Refused
-        }
+        RequestError::Status(409) => Cause::Conflict,
+        RequestError::Status(400 | 401 | 403 | 404 | 405 | 413 | 415 | 422 | 429) => Cause::Refused,
+        RequestError::NotSent => Cause::Failed,
         _ => Cause::ResponseLost,
     };
-    Failure { step, cause }
+    Failure::new(step, cause)
+}
+
+fn encode(value: &impl serde::Serialize, step: Step) -> Result<Vec<u8>, Failure> {
+    serde_json::to_vec(value).map_err(|_| Failure::new(step, Cause::Failed))
 }
 
 fn named(name: &str) -> ObjectMeta {
@@ -748,7 +854,8 @@ where
         reader_token: Zeroizing::new(String::new()),
         deadline: Instant::now() + control.limits.setup,
         cancel: Some(control.cancel),
-        stopped_deleting: None,
+        stopped: None,
+        request_limit: control.limits.request,
     };
     let run = match owned.setup().await {
         Ok(()) => AssertUnwindSafe(check(&mut owned))
@@ -758,6 +865,7 @@ where
             .and_then(|()| owned.checkpoint(Step::Check)),
         Err(failure) => Err(failure),
     };
+    let run = owned.stopped.map_or(run, Err);
     let cleanup = owned.cleanup(control.limits).await;
     if run.is_ok() && cleanup.is_ok() {
         Ok(())
@@ -765,11 +873,7 @@ where
         Err(RunFailure {
             run: run.err(),
             cleanup: cleanup.err(),
-            remaining: owned
-                .records
-                .keys()
-                .map(|(kind, name)| format!("{kind}/{name}"))
-                .collect(),
+            remaining: owned.remaining_names(),
         })
     }
 }

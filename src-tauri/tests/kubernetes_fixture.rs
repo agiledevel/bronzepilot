@@ -15,12 +15,13 @@ mod command;
 mod contract;
 #[path = "support/kubernetes_fixture_ownership.rs"]
 mod ownership;
+#[path = "support/kubernetes_fixture_request.rs"]
+mod request;
 
 use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -29,13 +30,16 @@ use bronzepilot::{
     storage::{StorageRuntime, validate_kubeconfig},
 };
 use secrecy::{SecretBox, SecretString};
+use tokio::process::Command;
 use zeroize::Zeroizing;
 
 use admission::{
     AdmissionError, FixtureConnection, FixtureConnector, ServerVersion, admit, c4_profile,
     validate_manifest,
 };
+use command::{CommandLimits, ReaderWatch, retain_join};
 use ownership::{Failure, Limits, OwnedFixture, RunControl, WatchPod, run_owned};
+use request::{REQUEST_LIMIT, decode, request};
 
 const EXPECTED_ENDPOINT: &str = "https://10.79.0.1:6443";
 const EXPECTED_VERSION: &str = "v1.36.8";
@@ -103,8 +107,14 @@ async fn live_fixture_sets_up_restricted_reader_and_cleans_up_by_uid() {
         async |owned| run_live_checks(owned, &sessions, ca).await,
     )
     .await;
-    let closed = sessions.shutdown().await;
+    let mut overdue = false;
+    let closed = retain_join(Duration::from_secs(5), sessions.shutdown(), || {
+        overdue = true;
+        eprintln!("fixture session shutdown overdue; operator escalation required");
+    })
+    .await;
     result.unwrap_or_else(|failure| panic!("{failure}"));
+    assert!(!overdue, "fixture shutdown exceeded its reporting deadline");
     assert_eq!(closed, Ok(()));
     println!(
         "fixture admin setup, restricted paginated Pod list, and UID-anchored cleanup passed: Kubernetes {} at the allowlisted endpoint",
@@ -146,16 +156,18 @@ impl FixtureConnector for LiveConnector {
 
 impl FixtureConnection for LiveConnection {
     async fn version(&self) -> Result<ServerVersion, AdmissionError> {
-        let version = self
+        // Keep the client private to the connector until admission compares the version.
+        let client = self
             .sessions
-            .apiserver_version(&self.session_id)
+            .client_for_fixture_harness(&self.session_id)
+            .map_err(|_| AdmissionError::Connect)?;
+        let input = http::Request::get("/version")
+            .body(Vec::new())
+            .map_err(kube::core::request::Error::BuildRequest);
+        let body = request(&client, input, REQUEST_LIMIT)
             .await
             .map_err(|_| AdmissionError::Connect)?;
-        Ok(ServerVersion {
-            git_version: version.version,
-            major: version.major,
-            minor: version.minor,
-        })
+        decode(&body).map_err(|_| AdmissionError::Connect)
     }
 
     fn into_client(self) -> Result<kube::Client, AdmissionError> {
@@ -245,7 +257,12 @@ async fn run_live_checks(
         snapshot.complete,
         !snapshot.resource_version.is_empty()
     );
-    assert_eq!(sessions.close(&reader_session.session_id).await, Ok(true));
+    assert_eq!(
+        owned
+            .join_reader(sessions.close(&reader_session.session_id))
+            .await?,
+        Ok(true)
+    );
     Ok(())
 }
 
@@ -297,7 +314,15 @@ async fn run_live_watch_case(
     })).await?;
     println!("live watch: add, status change, delete, and same-name recreation passed");
 
-    interrupt_fixture_watch();
+    let (inspect, reset) = fixture_socket_commands();
+    let remaining = owned.remaining_names();
+    owned.interrupt_sockets(inspect, reset, CommandLimits::LIVE, ReaderWatch {
+        sessions,
+        session_id: reader_session_id,
+        subscription_id: &subscription_id,
+        latched: &|| eprintln!("fixture socket command unresolved; cleanup unresolved; remaining={remaining:?}"),
+        overdue: &|failure| eprintln!("fixture reader join overdue: {failure:?}; operator escalation required"),
+    }).await?;
     let resumed_uid = owned.create_watch_pod(WatchPod::Resumed).await?;
     owned
         .wait(wait_for_resumed_watch_pod(
@@ -307,62 +332,48 @@ async fn run_live_watch_case(
         ))
         .await?;
     assert_eq!(
-        sessions
-            .stop_pod_watch(reader_session_id, &subscription_id)
-            .await,
+        sessions.cancel_pod_watch(reader_session_id, &subscription_id),
+        Ok(true)
+    );
+    assert_eq!(
+        owned
+            .join_reader(sessions.stop_pod_watch(reader_session_id, &subscription_id))
+            .await?,
         Ok(true)
     );
     println!("live watch: recovered after endpoint socket reset and delivered the resumed Pod UID");
     Ok(())
 }
 
-fn interrupt_fixture_watch() {
-    let matches = Command::new("sudo")
-        .args([
-            "-n",
-            "ss",
-            "-H",
-            "-nt",
-            "state",
-            "established",
-            "dst",
-            "10.79.0.1",
-            "dport",
-            "=",
-            ":6443",
-        ])
-        .output()
-        .unwrap_or_else(|_| panic!("fixture watch socket inspection must succeed"));
-    assert!(matches.status.success());
-    let active_sockets = String::from_utf8_lossy(&matches.stdout)
-        .lines()
-        .filter(|line| !line.starts_with("Netid "))
-        .count();
-    assert!(
-        active_sockets > 0,
-        "an established fixture API socket must be active before interruption"
-    );
-
-    let reset = Command::new("sudo")
-        .args([
-            "-n",
-            "ss",
-            "-K",
-            "state",
-            "established",
-            "dst",
-            "10.79.0.1",
-            "dport",
-            "=",
-            ":6443",
-        ])
-        .output()
-        .unwrap_or_else(|_| panic!("fixture watch socket reset must run"));
-    assert!(
-        reset.status.success(),
-        "only the established fixture API socket may be reset"
-    );
-    println!("live watch: reset an established connection to 10.79.0.1:6443");
+fn fixture_socket_commands() -> (Command, Command) {
+    let mut inspect = Command::new("sudo");
+    inspect.args([
+        "-n",
+        "ss",
+        "-H",
+        "-nt",
+        "state",
+        "established",
+        "dst",
+        "10.79.0.1",
+        "dport",
+        "=",
+        ":6443",
+    ]);
+    let mut reset = Command::new("sudo");
+    reset.args([
+        "-n",
+        "ss",
+        "-K",
+        "state",
+        "established",
+        "dst",
+        "10.79.0.1",
+        "dport",
+        "=",
+        ":6443",
+    ]);
+    (inspect, reset)
 }
 
 async fn wait_for_resumed_watch_pod(

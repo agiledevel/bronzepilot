@@ -60,7 +60,7 @@ Start in the evidence record at its [checkpoint table](verification/milestone-1.
 | 1    | TP16             | TP02a, then TP02b           | The interface work and the Talos update share no files                                               |
 | 2    | TP11             | TP05                        | TP11 changes the helper pipes, so it comes before live stream evidence                               |
 | 3    | TP13             | TP03 with TP12              | One issue and one fixture session cover both live rows                                               |
-| 4    | TP08a, harness   | TP04                        | Kubernetes 1.36 needs the fixture that step 3 releases                                               |
+| 4    | TP08a, harness   | TP04b                       | Kubernetes 1.36 needs the fixture that step 3 releases                                               |
 | 5    | TP06             | TP15a, then TP07 after TP06 | TP06 tests the application with every earlier change. Packages are scanned once they install and run |
 | 6    | TP08b, final run | —                           | Budgets are measured on the final package                                                            |
 | 7    | TP09             | —                           | Collects every result for the owner                                                                  |
@@ -73,7 +73,8 @@ TP15b follows TP07 when the owner can push the tag. TP14 and then TP10 wait for 
 | TP02a | Talos and Kubernetes fixture pins, guarded bootstrap and baseline harness verified deterministically | TP01                              | SOL                                | —                                     |
 | TP02b | Refreshed Talos and Kubernetes fixture qualified live and host restoration proved                    | TP02a                             | SOL                                | Talos fixture                         |
 | TP03  | Stalled Talos streams proved on a live node                                                          | TP02b, TP11                       | SOL                                | Talos fixture                         |
-| TP04  | Kubernetes 1.35, 1.36 and 1.37 qualified                                                             | TP02b                             | SOL                                | Docker daemon; Talos fixture for 1.36 |
+| TP04a | Dormant kind pins, refusal, admission and ownership checked offline                                  | TP01                              | SOL                                | —                                     |
+| TP04b | Kubernetes 1.35, 1.36 and 1.37 qualified live                                                        | TP04a, TP02b                      | SOL                                | Docker daemon; Talos fixture for 1.36 |
 | TP05  | Clean Ubuntu 22.04 and Fedora desktop guests                                                         | TP01                              | SOL                                | KVM                                   |
 | TP06  | Installed AppImage, DEB and RPM qualified                                                            | TP02b, TP03–TP05, TP11–TP13, TP16 | SOL                                | KVM, Talos fixture                    |
 | TP07  | Final Linux artifacts scanned and checked                                                            | TP06                              | Haiku                              | —                                     |
@@ -133,11 +134,22 @@ Update decision 0013's unverified section and the C4 row.
 
 ### TP04 — Qualify the Kubernetes versions
 
+#### TP04a — Verify fixture guards offline
+
+Check the [dormant kind candidates](verification/fixtures/kind-kubernetes.md),
+both launch refusals, and shared admission, ownership, and request limits with
+synthetic responses. The harness stops its own dispatch and retains reader
+shutdown after an unresolved command. General reader dispatch ordering during
+a competing reconnect remains open under check 12. All live rows stay pending.
+
+#### TP04b — Qualify the Kubernetes versions live
+
 Kubernetes 1.36 runs inside the Talos fixture, so that part waits until TP03 and TP12 release it. 1.35, 1.36 and 1.37 run on kind clusters named `bronzepilot-*` on the existing Docker daemon, with node images pinned by digest from primary sources. They prove Kubernetes behavior only. With 1.36 on kind too, the Kubernetes rows of milestone 2 do not need the Talos fixture. Name the clusters and their permitted actions in an allowlist first. Never touch existing containers. If a tool needs a firewall, zone or bridge change, stop and ask.
 
 For each version: a real paginated list; an allowed and a restricted read; add, change, delete and recreate through the watch; prompt cancellation; recovery after a disconnect. Once: a wrong identity, a wrong server version and a wrong manifest are rejected, and cleanup succeeds after a partial setup and after a failed test. A version that cannot be provisioned stays pending with the missing resource named. Run the fixtures from an explicit workflow or locally, never as a required check ([decision 0016](decisions/0016-ci-test-tiering.md)).
 
-A server that reports an unexpected version has no test today; add one that fails when the version is ignored.
+Confirm the unexpected-version refusal on a real disposable server after the
+synthetic version comparisons in TP04a.
 
 ### TP05 — Clean Linux guests
 

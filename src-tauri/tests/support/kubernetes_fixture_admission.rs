@@ -70,9 +70,10 @@ pub(super) enum AdmissionError {
 }
 
 /// The three compared fields of `GET /version`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub(super) struct ServerVersion {
     /// `gitVersion`.
+    #[serde(rename = "gitVersion")]
     pub(super) git_version: String,
     /// `major`.
     pub(super) major: String,

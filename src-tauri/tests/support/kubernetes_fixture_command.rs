@@ -4,14 +4,21 @@
 //! standard output and error, one time limit including pipe handling and one
 //! bounded attempt to end and reap. An end is certain only when the command
 //! could not start or exited by itself within its limit with complete output.
-//!
-//! Contract stub: the implementer fills the functions.
 
 use super::ownership::Failure;
-use std::{io, process::ExitStatus, time::Duration};
+use std::{
+    cell::Cell,
+    io,
+    process::{ExitStatus, Stdio},
+    time::Duration,
+};
 
 use bronzepilot::kubernetes::KubernetesSessionStore;
-use tokio::{io::AsyncRead, process::Command};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::{Child, Command},
+    time::timeout,
+};
 
 /// Limits of one socket command.
 #[derive(Clone, Copy, Debug)]
@@ -39,12 +46,10 @@ pub(super) enum CommandOutcome {
     /// Exit status zero and the complete standard output.
     Completed(Vec<u8>),
     /// Certain end without success: not started, or exited by itself with a
-    /// non-zero status or more output than allowed.
+    /// non-zero status and complete output.
     Failed,
     /// Anything else. Its effect, and any descendant, is unknown.
     Uncertain,
-    /// Contract stub only.
-    Unfilled,
 }
 
 /// The process operations of one spawned command, injectable for faults.
@@ -82,18 +87,123 @@ pub(super) struct ReaderWatch<'a> {
 /// Supervises one spawn result. `on_uncertain` runs once, as soon as the end is
 /// uncertain and before any attempt to end or reap the child.
 pub(super) async fn supervise<C: ChildProcess>(
-    _spawned: io::Result<C>,
-    _limits: CommandLimits,
-    _on_uncertain: impl FnOnce(),
+    spawned: io::Result<C>,
+    limits: CommandLimits,
+    on_uncertain: impl FnOnce(),
 ) -> CommandOutcome {
-    CommandOutcome::Unfilled
+    let Ok(mut child) = spawned else {
+        return CommandOutcome::Failed;
+    };
+    let remaining = Cell::new(limits.output);
+    let end = timeout(limits.run, async {
+        let mut pipes = child.take_output().into_iter();
+        let stdout = pipes.next();
+        let stderr = pipes.next();
+        if pipes.next().is_some() {
+            return Err(io::Error::other("unexpected command pipes"));
+        }
+        let exit = async {
+            let status = child.wait().await?;
+            status
+                .code()
+                .ok_or_else(|| io::Error::other("abnormal command exit"))
+        };
+        let (code, output, _) = tokio::try_join!(
+            exit,
+            read_pipe(stdout, &remaining, true),
+            read_pipe(stderr, &remaining, false),
+        )?;
+        Ok::<_, io::Error>((code, output))
+    })
+    .await;
+    match end {
+        Ok(Ok((0, output))) => CommandOutcome::Completed(output),
+        Ok(Ok(_)) => CommandOutcome::Failed,
+        _ => {
+            on_uncertain();
+            let _ = child.start_kill();
+            let _ = timeout(limits.reap, child.wait()).await;
+            CommandOutcome::Uncertain
+        }
+    }
+}
+
+async fn read_pipe(
+    pipe: Option<Box<dyn AsyncRead + Unpin>>,
+    remaining: &Cell<usize>,
+    retain: bool,
+) -> io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let mut buffer = [0; 8192];
+        loop {
+            let cap = remaining.get().saturating_add(1).min(buffer.len());
+            let count = pipe.read(&mut buffer[..cap]).await?;
+            if count == 0 {
+                break;
+            }
+            let left = remaining
+                .get()
+                .checked_sub(count)
+                .ok_or_else(|| io::Error::other("command output limit exceeded"))?;
+            remaining.set(left);
+            if retain {
+                output.extend_from_slice(&buffer[..count]);
+            }
+        }
+    }
+    Ok(output)
+}
+
+impl ChildProcess for Child {
+    fn take_output(&mut self) -> Vec<Box<dyn AsyncRead + Unpin>> {
+        let stdout = self
+            .stdout
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn AsyncRead + Unpin>);
+        let stderr = self
+            .stderr
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn AsyncRead + Unpin>);
+        stdout.into_iter().chain(stderr).collect()
+    }
+
+    async fn wait(&mut self) -> io::Result<ExitStatus> {
+        Child::wait(self).await
+    }
+
+    fn start_kill(&mut self) -> io::Result<()> {
+        Child::start_kill(self)
+    }
 }
 
 /// Closes standard input, captures both pipes, spawns and supervises.
 pub(super) async fn run_command(
-    _command: Command,
-    _limits: CommandLimits,
-    _on_uncertain: impl FnOnce(),
+    mut command: Command,
+    limits: CommandLimits,
+    on_uncertain: impl FnOnce(),
 ) -> CommandOutcome {
-    CommandOutcome::Unfilled
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(false)
+        .spawn();
+    supervise(child, limits, on_uncertain).await
+}
+
+/// Reports an overdue local join and retains the same future until it completes.
+pub(super) async fn retain_join<F: Future>(
+    limit: Duration,
+    join: F,
+    overdue: impl FnOnce(),
+) -> F::Output {
+    tokio::pin!(join);
+    match timeout(limit, join.as_mut()).await {
+        Ok(result) => result,
+        Err(_) => {
+            overdue();
+            join.await
+        }
+    }
 }

@@ -398,8 +398,8 @@ Cleanup authority is limited to deleting those exact 201 generated Pod names,
 the named RoleBinding, Role, and ServiceAccount in the allowlisted namespace,
 and finally the namespace only if its UID still matches the UID recorded at
 creation. The harness verifies that the namespace is gone. It never cleans up a
-namespace it did not create, one whose UID changed, or an object outside these
-exact names. The runbook's fixture destroy-and-restore procedure remains
+namespace it did not create or one whose UID changed. Explicit object deletes
+are limited to these exact names. The runbook's fixture destroy-and-restore procedure remains
 mandatory whether setup, a list read, or cleanup succeeds or fails.
 
 ### F3 preflight and namespace lifecycle (2026-10-13)
@@ -594,6 +594,24 @@ UID-preconditioned deletion of the namespace created by that test. No Talos
 configuration or cluster resource is changed. The normal fixture destroy and
 host restoration steps remain mandatory. This authority does not include any
 other Kubernetes cluster or namespace.
+
+### F3 and F4 ownership checks and exclusive use
+
+Read-only ownership checks may get the one allowed namespace, the named
+ServiceAccount, Role, and RoleBinding, and list Pods in that namespace on one
+page with a limit of 500. The harness checks before each delete phase and
+rescans before the namespace delete. A replaced or foreign object, an
+incomplete read, an uncertain write, or a UID conflict stops deletion.
+
+Every explicit delete carries the recorded UID. Deleting the owned namespace
+also removes everything inside it, including controller-created objects and
+arrivals after the last scan. The read checks do not exclude concurrent
+writers atomically. Before dispatch, confirm and record that the allowlisted
+C4 fixture was provisioned for this session and will be destroyed in it, that
+the session has the sole fixture reservation, that nobody else has or uses the
+admin credential, and that the fixture contains nothing worth keeping. Any
+uncertainty about these conditions prevents dispatch. This clarification uses
+the existing namespace deletion authority.
 
 Three scratch-manifest rejection invocations (wrong fixture ID, expected server
 version, and CA fingerprint) each exited before the Rust test process started.
