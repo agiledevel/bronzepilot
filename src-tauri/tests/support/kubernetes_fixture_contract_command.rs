@@ -1518,6 +1518,9 @@ mod cutoff {
     /// The report is not a join. It shows that the producer reached its end, not
     /// that the task, its delivery or its connections are gone; those are left
     /// to the test runtime.
+    ///
+    /// The reader must be settled first. A producer that still has an event to
+    /// queue can find the queue closed and end with `QueueOverflow`.
     async fn retire(observed: Observed) {
         let Observed { reader, relay, log } = observed;
         let Reader {
@@ -1745,7 +1748,8 @@ mod cutoff {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn control_f_a_poisoned_registry_refuses_cancel_and_join() {
-        let observed = observed().await;
+        let mut observed = observed().await;
+        observed.reader.settle(Reconnect::Established).await;
         let reader = &observed.reader;
         poison(&reader.sessions, &reader.session_id);
         assert_eq!(
