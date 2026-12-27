@@ -169,6 +169,21 @@ fn stall_exhaustion_rejects_contradicting_streams() {
     let mut flood = vec![base[0].clone(); MAX_EVENTS];
     flood.push(base[1].clone());
     assert_eq!(judge(&flood, Some(&end)), Verdict::Failed);
+
+    // The cap alone: every projection here is valid and only their number
+    // differs. The counts are fixed, so a changed limit does not move them.
+    for (current, verdict) in [(263, Verdict::Pass), (264, Verdict::Failed)] {
+        let mut events = vec![at(0, data(0, 1, true, "running"))];
+        events
+            .extend((1..current).map(|sequence| at(sequence, data(sequence, 1, false, "running"))));
+        events.push(at(current - 1 + 40_000, stale(current - 1, 1)));
+        let end = unavailable(current - 1 + 80_000);
+        assert_eq!(
+            judge(&events, Some(&end)),
+            verdict,
+            "{current} current projections and the marker"
+        );
+    }
 }
 
 #[test]
