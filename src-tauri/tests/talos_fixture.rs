@@ -130,6 +130,10 @@ fn reference(name: &str) -> PathBuf {
 fn validate_identity(manifest: &FixtureManifest) {
     assert_eq!(manifest.schema_version, 1, "only manifest v1 is accepted");
     assert_eq!(
+        manifest.state_dir, "/var/tmp/tpc4/state",
+        "the state directory must match the allowlisted fixture path"
+    );
+    assert_eq!(
         manifest.fixture_id, FIXTURE_ID,
         "the manifest must name the allowlisted fixture"
     );

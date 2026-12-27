@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     future::pending,
+    io::{self, Write},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     time::Duration,
 };
@@ -227,30 +228,43 @@ impl OwnedFixture {
         limits: CommandLimits,
         reader: ReaderWatch<'_>,
     ) -> Result<(), Failure> {
-        let step = Step::SocketCommand;
+        let mut record_count = |count: &str| {
+            let mut output = io::stderr().lock();
+            writeln!(output, "Fixture established socket count: {count}")
+                .and_then(|()| output.flush())
+                .map_err(|_| ())
+        };
+        self.interrupt_sockets_recording(inspect, reset, limits, reader, &mut record_count)
+            .await
+    }
+
+    /// Records the count from a completed inspection before permitting a reset.
+    /// Command settlement and uncertain reader shutdown stay in the same path.
+    pub(super) async fn interrupt_sockets_recording(
+        &mut self,
+        inspect: tokio::process::Command,
+        reset: tokio::process::Command,
+        limits: CommandLimits,
+        reader: ReaderWatch<'_>,
+        report_count: &mut dyn FnMut(&str) -> Result<(), ()>,
+    ) -> Result<(), Failure> {
+        let failed = || Failure::new(Step::SocketCommand, Cause::Failed);
         let output = self.socket_command(inspect, limits, &reader).await?;
-        let active = std::str::from_utf8(&output).is_ok_and(|text| {
-            text.lines()
-                .any(|line| !line.trim().is_empty() && !line.starts_with("Netid "))
-        });
-        if !active {
-            return Err(Failure::new(step, Cause::Failed));
+        let inspection = std::str::from_utf8(&output).map_err(|_| failed())?;
+        let count = inspection
+            .lines()
+            .filter(|line| {
+                line.split_ascii_whitespace()
+                    .next()
+                    .is_some_and(|field| !matches!(field, "Netid" | "State"))
+            })
+            .count();
+        report_count(&count.to_string()).map_err(|()| failed())?;
+        if count == 0 {
+            return Err(failed());
         }
         self.socket_command(reset, limits, &reader).await?;
         Ok(())
-    }
-
-    /// Contract stub: report the decimal inspection count before a reset.
-    /// A reporting failure must stop the reset; command settlement remains owned here.
-    pub(super) async fn interrupt_sockets_recording(
-        &mut self,
-        _inspect: tokio::process::Command,
-        _reset: tokio::process::Command,
-        _limits: CommandLimits,
-        _reader: ReaderWatch<'_>,
-        _report: &mut dyn FnMut(&str) -> Result<(), ()>,
-    ) -> Result<(), Failure> {
-        Err(Failure::new(Step::SocketCommand, Cause::Failed))
     }
 
     async fn socket_command(

@@ -72,23 +72,60 @@ unusable for the renamed fixture. [TP02b (#15)](https://github.com/agiledevel/br
 must record the SHA-256 of the new fixture's decoded inline CA before any
 Kubernetes request.
 
-The TP02b read-only preflights are the CLI SHA-256, `version --client` and
-`config contexts` on the existing empty scratch guard, then the runbook's host
-baseline and recorded restoration comparisons. Before harness dispatch, inspect
-the four explicit fixture credential files locally for permissions, selected
-contexts, endpoints and node lists. The admin Talos file may request `version`
-on the four allowlisted nodes. Check the Kubernetes admin context
-`admin@bronzepilot-c4`, API endpoint `https://10.79.0.1:6443` and SHA-256 of
-the decoded inline CA locally. The Kubernetes harness alone requests
-`/version` before setup. For F4, the harness counts established sockets with
-`sudo -n ss -H -nt state established dst 10.79.0.1 dport = :6443` before
-the existing scoped reset.
+For TP02b, use the [one-session contained amendment](#tp02b-one-session-contained-amendment)
+and its matching runbook. The host procedure recorded below does not apply to
+TP02b.
 
 If the bridge gets another name, bind nothing and add no forwarding rule. Destroy
 the fixture and complete the restoration checklist at once. A row may add a
 read-only action here itself, before it runs. Any other new action, host change
 or row needs the owner again; the specification of each later milestone asks for
 what it needs.
+
+### TP02b one-session contained amendment
+
+**Launch held.** The owner approved one contained direct-KVM session after
+independent review, proven cleanup and proof that the fixture cannot reach the
+host, LAN or VPN. The [sealed TP02b plan](https://github.com/agiledevel/bronzepilot/issues/15#issuecomment-8117490092)
+defines the approved scope. The historical host remediation, VPN route shadowing,
+host firewall reloads and host cleanup commands never apply to this session.
+Later rows retain their existing approval boundaries.
+
+- Use verified installed QEMU 11.1.3, the verified Talos v1.14.9 release ISO and
+  CNI bundle, and Kubernetes v1.36.8. The three control planes and one worker
+  each have two CPUs, 2 GiB RAM and one sparse 10 GiB disk in `/var/tmp/tpc4`.
+  Require KVM throughout.
+- Keep the guests, harness, bridge, firewall and registry inside the temporary
+  private PID, mount and network boundary. Retain the C4 name, bridge, addresses
+  and harness identity above. Require the exact state directory
+  `/var/tmp/tpc4/state`. Keep synthetic credentials and the existing empty
+  Talos configuration guard inside the owned root.
+- The separate unprivileged acquisition may use HTTPS to the official registries
+  and public authentication and delivery endpoints for the [11 pinned images](https://github.com/agiledevel/bronzepilot/issues/15#issuecomment-8117490092)
+  and the approved Talos release assets. Verify provenance, descriptors and bytes.
+  Serve only the verified image set from a disposable fixture-private registry,
+  capped at 1 GiB including overhead. Disable upstream fetch and fallback. Keep
+  the guest uplink absent and external discovery disabled.
+- Use only the [contained sequence](runbook.md#contained-tp02b-sealed-session).
+  Verify ownership and connected routes before every maintenance RPC. The four
+  single-node applies, any necessary once-per-node installation release after
+  local trust and time checks, direct authenticated readiness, and one bootstrap
+  on the first control plane are the only bring-up mutations. Export kubeconfig
+  through Talos once. Verify the inline Kubernetes CA and update only its
+  manifest fingerprint in the later live evidence change, before the first
+  operator-side Kubernetes request.
+- Inside the private network namespace, F4 may inspect and reset the same
+  endpoint with the existing exact command vectors. Count nonblank, nonheader
+  rows from the complete, successful, bounded UTF-8 output of the trusted
+  `ss -H -nt` inspection. Record and flush the integer before dispatch. Zero or
+  recording failure stops reset. A positive count authorizes one reset within
+  exclusive fixture endpoint scope. The accepted race means the count does not
+  establish how many sockets were reset. Raw rows stay private and unreported.
+- Clearance requires the exact private supervisor and its containment, sealed
+  registry, ownership, failure recovery and teardown evidence, independent SOL
+  review, and ASTRA launch countersignature. Enforce the supervisor's wall
+  deadline even if the harness blocks while writing or flushing stderr. No
+  retained fixture, new CA measurement or live qualification is claimed here.
 
 ### Client configuration scope (owner decision, 2026-10-13)
 

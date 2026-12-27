@@ -1,38 +1,133 @@
 # Talos fixture runbook
 
-The procedure for one session on the disposable Talos fixture. The [allowlist](talos-c4-disposable.md) is the authority for what may touch the fixture and the host. **If a command here differs from the allowlist, the allowlist wins**; fix this file in the same change. The allowlist also keeps accounts of early failed attempts with "do not retry" statements; its later remediation and restoration sections supersede those.
+The procedure for one session on the disposable Talos fixture. The [allowlist](talos-c4-disposable.md) is the authority for what may touch the fixture and the host. **If a command here differs from the allowlist, the allowlist wins**; fix this file in the same change. For TP02b use the [contained specification](#contained-tp02b-sealed-session). The historical steps preserve the earlier host procedure.
 
 Record the session on the active issue, and accepted results in the matching file under `docs/verification/`.
 
 ## What the fixture is
 
-| Field                 | Value                                                                     |
-| --------------------- | ------------------------------------------------------------------------- |
-| Fixture ID            | `bronzepilot-c4` (the only ID the harness accepts)                        |
-| Provisioner           | Local QEMU through the pinned `talosctl` v1.14.9                          |
-| Talos / Kubernetes    | v1.14.9 / v1.36.8                                                         |
-| Topology              | 3 control planes and 1 worker                                             |
-| Network               | `10.79.0.0/24` on bridge `talos6a747b9b`, gateway `10.79.0.1`             |
-| Talos API endpoints   | `10.79.0.2`, `10.79.0.3`, `10.79.0.4` (control planes)                    |
-| Nodes                 | `10.79.0.2` to `10.79.0.5`; the worker `10.79.0.5` is not an API endpoint |
-| Unassigned address    | `10.79.0.250`, used only by failure cases                                 |
-| Kubernetes API        | `https://10.79.0.1:6443` on the 2026-10-12 run; confirm it each time      |
-| State and credentials | Everything under `/tmp/tpc4`, removed at the end of the session           |
-| Manifest              | [`tests/fixtures/talos-c4.json`](../../../tests/fixtures/talos-c4.json)   |
+| Field                 | Value                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| Fixture ID            | `bronzepilot-c4` (the only ID the harness accepts)                                      |
+| Provisioner           | Local QEMU through the pinned `talosctl` v1.14.9                                        |
+| Talos / Kubernetes    | v1.14.9 / v1.36.8                                                                       |
+| Topology              | 3 control planes and 1 worker                                                           |
+| Network               | `10.79.0.0/24` on bridge `talos6a747b9b`, gateway `10.79.0.1`                           |
+| Talos API endpoints   | `10.79.0.2`, `10.79.0.3`, `10.79.0.4` (control planes)                                  |
+| Nodes                 | `10.79.0.2` to `10.79.0.5`; the worker `10.79.0.5` is outside the harness endpoint list |
+| Unassigned address    | `10.79.0.250`, used only by failure cases                                               |
+| Kubernetes API        | `https://10.79.0.1:6443` on the 2026-10-12 run; confirm it each time                    |
+| State and credentials | TP02b uses `/var/tmp/tpc4`, removed after proven restoration                            |
+| Manifest              | [`tests/fixtures/talos-c4.json`](../../../tests/fixtures/talos-c4.json)                 |
 
 The fixture holds only synthetic credentials that Talos generates. It is created and destroyed inside one session. Nothing is left running between sessions.
 
-The checked manifest's `kubernetes.certificateAuthoritySha256` is inherited from the previous fixture and unusable for the renamed fixture. Live qualification requires [TP02b (#15)](https://github.com/agiledevel/bronzepilot/issues/15) to record the new fixture's CA fingerprint before any Kubernetes request. See [step 6](#step-6-run-the-baseline-harnesses).
+The checked manifest's `kubernetes.certificateAuthoritySha256` is inherited from the previous fixture and unusable for the renamed fixture. Live qualification requires [TP02b (#15)](https://github.com/agiledevel/bronzepilot/issues/15) to record the new fixture's CA fingerprint before any Kubernetes request. See the [contained TP02b sequence](#contained-tp02b-sealed-session).
 
 ## Rules
 
 - Touch only this fixture. Never contact, inspect, or change any other Docker, libvirt, Talos, or Kubernetes cluster, including the owner's `Win11 Jump` virtual machine.
-- Change host firewall and network configuration only by the remediation block below, and remove it before the session ends. The F4 allowlist also permits one exact fixture-endpoint TCP socket reset as a live watch interruption; it leaves host configuration unchanged.
+- For TP02b, keep all bridge, firewall and socket operations inside the private network namespace. The historical procedure below records prior host actions.
 - For TP02b, issue the two role-scoped client configurations and run the four read and stream cases. The later rows that qualify worker reboot and worker QEMU `SIGSTOP` or `SIGCONT` use the separate F1 scope.
 - Kubernetes actions are authorized only once the allowlist names them.
-- **Never let `talosctl` load the host's ambient configuration.** The host has an owner configuration at `~/.talos/config` whose contexts point at owner clusters. Set the guard in step 1 before any `talosctl` command, and give every command that contacts a server an explicit `--talosconfig /tmp/tpc4/...` file. The commands without that flag are the local `version --client` and `config contexts` checks, plus `cluster create` and `cluster destroy` in the forms below. Unset ambient `KUBECONFIG` before bootstrap.
+- **Never let `talosctl` load the host's ambient configuration.** The host has an owner configuration at `~/.talos/config` whose contexts point at owner clusters. Set the existing empty guard before the first `talosctl` command. Use an explicit fixture Talos configuration for every server request, including the guard for the approved maintenance applies. Clear ambient `KUBECONFIG` before bootstrap.
 - **Amend the allowlist before an action it does not yet authorize, never afterwards.**
 - If any step is denied by the session's permission policy, stop, restore what you have changed, and record it. Do not work around a denial.
+
+## Contained TP02b sealed session
+
+**Launch held.** Use this one-session specification only after the
+[contained allowlist’s review and clearance gates](talos-c4-disposable.md#tp02b-one-session-contained-amendment)
+pass. Steps 0–7 below describe the earlier host route. For TP02b, perform all
+fixture operations inside the private namespaces. The historical VPN and
+firewall remediation and host cleanup never serve as fallback.
+
+1. Reserve the fixture through restoration. Before any mutation, verify the
+   reviewed source, QEMU 11.1.3 and the exact binary, library, ROM and OVMF
+   inputs, KVM, capacity and fixture-root absence. Establish the reviewed
+   supervisor, private mount propagation and PID 1 reaping. Bring up the
+   default-deny private firewall before traffic. Keep host control sockets,
+   credentials, inherited network descriptors and the host network outside
+   the fixture. Verify the effective rules after CNI activity.
+2. Stage only independently verified inputs. The official v1.14.9
+   `metal-amd64.iso` is 365,244,416 bytes with SHA-256
+   `925a5a76633d9012f80a35d031c1a3dc0ac5fd106e8b21adc9c5ea9b36edb6aa`.
+   The `talosctl-cni-bundle-amd64.tar.gz` is 5,811,273 bytes with SHA-256
+   `57d2219c5c8c3c8e6abd42901a2d57fe45d42cd29500b8d8134cd7bf7fe496ad`.
+   Verify staged copies and allow only regular `bridge`, `firewall`,
+   `static`, and `tc-redirect-tap` archive members. Reject links, duplicates,
+   traversal and expansion over 64 MiB. Keep the 11-image registry private,
+   read-only for guest delivery, capped at 1 GiB including overhead, and
+   unable to fetch upstream. Prove that the pinned images remain available
+   through install and restart. [Official Talos release](https://github.com/siderolabs/talos/releases/tag/v1.14.9)
+3. Exclusively create `R=/var/tmp/tpc4` and record its owner, inode, device
+   and mount identity. Before invoking the verified CLI, set
+   `TALOSCONFIG="$R/guard/talosconfig"` to the existing empty guard,
+   `TALOS_HOME="$R/talos-home"` and `TMPDIR="$R/tmp"`. Clear ambient
+   Kubernetes selection and other configuration overrides. Use `umask 077`
+   and the owned root as the working directory. Keep only the four explicitly
+   authorized fixture credential files, mode 0600.
+4. With the uplink absent, run the exact supervised `create dev` vector in
+   the [TP02b plan](https://github.com/agiledevel/bronzepilot/issues/15#issuecomment-8117490092).
+   Use the staged ISO and explicit CNI paths, an empty CNI bundle URL, and
+   `--skip-injecting-config=true --with-apply-config=false --wait=false --skip-kubeconfig=true`.
+   Require no automatic apply, bootstrap, export or operator RPC. Confirm
+   four owned KVM guests, two CPUs, 2 GiB RAM and one sparse 10 GiB disk each.
+   Check the verified ISO attachment and complete provider state. Require the
+   private bridge to appear within 120 s and create to finish within 10 min.
+5. Before any maintenance RPC, verify each owned QEMU, disk and NIC MAC
+   against its unique lease, address and current interface on the approved
+   bridge. Check the caller namespace, bridge ifindex, interface master,
+   connected route and source `10.79.0.1` for `.2` through `.5`. Require
+   sealed image delivery, local trust, disabled external discovery and no
+   external IPv4, IPv6 or DNS path. Reject alternate fixture routes, including
+   the unreachable-target case outside the private bridge.
+6. Recheck that binding immediately before each of the four explicit,
+   journaled, 30-second single-node maintenance applies from the plan.
+   Apply the private control-plane file to `.2`–`.4` and the worker file to
+   `.5` once each. If installation needs a separate release, verify local
+   registry trust and time on the same owned node first and release at most
+   once. Require direct authenticated Talos version and MachineStatus from all
+   four nodes, using each verified IP as both endpoint and target. Bootstrap
+   once on `.2` after authenticated readiness, recheck all four nodes
+   directly, then export once by Talos RPC with `kubeconfig "$R/kubeconfig" --merge=false`
+   to an absent destination. Stop on any uncertainty. No retries or fallback.
+7. Locally require `admin@bronzepilot-c4`, `https://10.79.0.1:6443`, nonempty
+   canonical inline CA data and inline client authentication. Reject ambient
+   credentials, proxy and insecure overrides. Hash decoded CA bytes and
+   permit only the fingerprint field to change in the later live manifest
+   update. Read the result back and rebuild the Kubernetes harness to embed
+   it. Issue the two approved role identities and run the four Talos
+   baseline cases. The Kubernetes harness alone makes the first operator-side
+   request to `/version` before setup. Require v1.36.8, the 201-Pod list,
+   recovered watch, resumed UID and UID-guarded cleanup.
+8. Keep the exact F4 inspection and reset within the fixture namespace.
+   Count nonblank, nonheader rows of complete, successful, bounded UTF-8
+   output from trusted `ss -H -nt`. Record and flush only the decimal count
+   before reset. Zero and reporting failure stop dispatch. For a positive
+   count the harness may run the single scoped reset. The accepted race
+   leaves the reset's affected count unproved. Keep the existing 10 s
+   command runtime, 5 s reap and 64 KiB aggregate output bounds, unresolved
+   latch, and retained reader join. If writing or flushing stderr blocks,
+   those child-command limits do not bound the report. Require the outer
+   supervisor to bound the overall harness process even in that case.
+9. Stop new work by minute 60 and enforce the 75-minute session budget.
+   On failure or cancellation, preserve isolation, stop dispatch and settle
+   owned writers. TERM the proven operation and allow 15 s, then terminate
+   only proven survivors and bound reaping to 15 s. With complete validated
+   state, destroy the named fixture once inside its namespaces within 120 s,
+   omitting `--force`. With incomplete state, exercise only reviewed
+   ownership-specific recovery. Keep independent safe cleanup going.
+   Confirm that all owned processes, including PID 1 and the registry,
+   exited and were reaped. Release private namespace pins and mounts deepest
+   first, close handles and remove the verified root last. Require no
+   surviving holders, propagated mounts or host network and firewall changes.
+   Retain the recovery record and reservation on ambiguity.
+
+### Earlier host procedure
+
+The following steps retain the historical procedure and its anchors. They grant
+no TP02b host or fixture actions.
 
 ## Step 0: the VPN route
 
