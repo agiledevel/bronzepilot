@@ -91,10 +91,9 @@ defines the approved scope. The historical host remediation, VPN route shadowing
 host firewall reloads and host cleanup commands never apply to this session.
 Later rows retain their existing approval boundaries.
 
-- The owner separately approved one guest-free contained rehearsal before the
-  single cluster session. The exact rehearsal requires independent review and
-  separate dispatch. Keep external connectivity absent and the host firewall
-  unchanged. It does not clear the cluster launch gate.
+- The separately dispatched R5 guest-free rehearsal passed and spent the sole
+  rehearsal authorization. The cluster attempt remains unused and held. Keep
+  external connectivity absent and the host firewall unchanged.
 - The owner permits automatic loading only of required, already-installed,
   signed kernel modules through the reviewed procedure. Modules automatically
   loaded during the session may remain until reboot. Do not install modules,
@@ -134,13 +133,21 @@ Later rows retain their existing approval boundaries.
   Verify the inline Kubernetes CA and update only its manifest fingerprint
   in the later live evidence change, before the first operator-side
   Kubernetes request.
-- Inside the private network namespace, F4 may inspect and reset the same
-  endpoint with the existing exact command vectors. Count nonblank, nonheader
-  rows from the complete, successful, bounded UTF-8 output of the trusted
-  `ss -H -nt` inspection. Record and flush the integer before dispatch. Zero or
-  recording failure stops reset. A positive count authorizes one reset within
-  exclusive fixture endpoint scope. The accepted race means the count does not
-  establish how many sockets were reset. Raw rows stay private and unreported.
+- The owner authorized one supervisor-owned helper for the two fixed `ss`
+  operations against `10.79.0.1:6443` in the fixture network namespace. The
+  Kubernetes harness stays unprivileged with `no_new_privs` and `nosuid` and
+  uses one private connection. There is no in-fixture `sudo`, general executor,
+  host policy change, or extra attempt. See the [F4 authority decision](../../decisions/0028-contained-c4-socket-authority.md)
+  and [contained runbook](runbook.md#contained-tp02b-sealed-session) for the contract.
+- The helper and harness must each record and flush the same positive count
+  of nonblank, nonheader rows from the complete, successful, bounded UTF-8
+  `ss -H -nt` inspection. The helper independently captures the harness
+  report. A matching single-use commit and timely request EOF are required
+  before durable intent and one reset. Failure to prove inspection or reset
+  settlement stops harness requests including Kubernetes cleanup, cuts off
+  the reader, and retains the same join. Two bounded supervisor evidence
+  records have reserved capacity independent of stderr. The accepted race
+  leaves the number of sockets reset unproved. Raw rows stay private.
 - Clearance requires the exact private supervisor and its containment, sealed
   registry, ownership, failure recovery and teardown evidence, independent SOL
   review, and ASTRA launch countersignature. Enforce the supervisor's wall
@@ -628,6 +635,9 @@ boundary, `complete=true`, and a non-empty resource version. The harness printed
 `fixture namespace gone: true` after UID-anchored cleanup.
 
 ### F4 Pod watch qualification (authorized 2026-10-13)
+
+This section records the earlier procedure. The [contained TP02b amendment](#tp02b-one-session-contained-amendment)
+supersedes its in-fixture privilege mechanism for TP02b.
 
 For F4 only, the same disposable fixture and namespace may be used to verify
 the Rust-owned Kubernetes Pod watch. The admin fixture identity may create the

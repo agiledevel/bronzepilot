@@ -39,6 +39,11 @@ use super::{
     command::{
         CommandLimits, CommandOutcome, ReaderCutoff, ReaderWatch, report, retain_join, run_command,
     },
+    f4::{
+        self, Client as F4Client, CountReporter, TerminalOutcome, Transport, TransportError,
+        UnresolvedLifecycle,
+    },
+    f4_gate::count_rows,
     request::{FixtureRequest, REQUEST_LIMIT, RequestError, decode, request},
 };
 
@@ -203,6 +208,43 @@ pub(super) struct OwnedFixture {
     request_limit: Duration,
 }
 
+struct F4Cutoff<'a, 'r, L, T> {
+    reader: &'a ReaderWatch<'r>,
+    lifecycle: &'a mut L,
+    transport: &'a mut T,
+    panic: Option<Box<dyn std::any::Any + Send>>,
+}
+
+impl<L: UnresolvedLifecycle, T: Transport> UnresolvedLifecycle for F4Cutoff<'_, '_, L, T> {
+    type Join = L::Join;
+
+    fn stop_and_cutoff(&mut self, session: &str, subscription: &str) -> ReaderCutoff {
+        let cutoff = self.lifecycle.stop_and_cutoff(session, subscription);
+        self.panic = catch_unwind(AssertUnwindSafe(|| (self.reader.latched)(cutoff))).err();
+        cutoff
+    }
+
+    fn escalate(&mut self, cutoff: ReaderCutoff) {
+        self.lifecycle.escalate(cutoff);
+        (self.reader.overdue)(&Failure::new(Step::SocketCommand, Cause::Unresolved));
+    }
+
+    fn emit_evidence(&mut self, record: f4::EvidenceRecord) -> Result<(), ()> {
+        self.lifecycle.emit_evidence(record)
+    }
+
+    fn evidence_lost(&mut self) {
+        self.lifecycle.evidence_lost();
+    }
+
+    fn begin_join(&mut self, session: &str) -> Self::Join {
+        // Closure may itself supply request EOF. Publish cutoff first so the
+        // private supervisor can observe it before any dispatch on that EOF.
+        self.transport.close();
+        self.lifecycle.begin_join(session)
+    }
+}
+
 impl OwnedFixture {
     /// The short-lived reader token. Sensitive: never print it.
     pub(super) fn reader_token(&self) -> &str {
@@ -250,21 +292,145 @@ impl OwnedFixture {
     ) -> Result<(), Failure> {
         let failed = || Failure::new(Step::SocketCommand, Cause::Failed);
         let output = self.socket_command(inspect, limits, &reader).await?;
-        let inspection = std::str::from_utf8(&output).map_err(|_| failed())?;
-        let count = inspection
-            .lines()
-            .filter(|line| {
-                line.split_ascii_whitespace()
-                    .next()
-                    .is_some_and(|field| !matches!(field, "Netid" | "State"))
-            })
-            .count();
+        let count = count_rows(&output).map_err(|_| failed())?;
         report_count(&count.to_string()).map_err(|()| failed())?;
         if count == 0 {
             return Err(failed());
         }
         self.socket_command(reset, limits, &reader).await?;
         Ok(())
+    }
+
+    /// Runs the one connection-scoped exchange under the owned fixture gate.
+    /// A possible reset with unproved settlement stops this fixture permanently.
+    pub(super) async fn interrupt_sockets_f4<T, R, L>(
+        &mut self,
+        client: &mut F4Client<T>,
+        limits: CommandLimits,
+        reader: ReaderWatch<'_>,
+        reporter: &mut R,
+        lifecycle: &mut L,
+    ) -> Result<(), Failure>
+    where
+        T: Transport,
+        R: CountReporter,
+        L: UnresolvedLifecycle,
+    {
+        let step = Step::SocketCommand;
+        self.checkpoint(step)?;
+        let failed = || Failure::new(step, Cause::Failed);
+        lifecycle.reserve_evidence(2, 96).map_err(|()| failed())?;
+        self.checkpoint(step)?;
+        let inspection_start = Instant::now();
+        // The helper measures from confirmed inspection completion. Without a
+        // timestamp in COUNTED, the harness uses the earlier send-side bound.
+        let receipt_deadline = self.deadline.min(inspection_start + f4::RECEIPT_LIMIT);
+        let inspected = AssertUnwindSafe(self.wait_step_until(
+            step,
+            inspection_start + limits.run,
+            client.inspect(),
+        ))
+        .catch_unwind()
+        .await;
+        let (count, commit) = match inspected {
+            Ok(Ok(Ok(value))) => value,
+            Ok(Ok(Err(TransportError::Refused))) => {
+                client.transport.close();
+                return Err(failed());
+            }
+            _ => {
+                return Err(self
+                    .settle_f4_failure(client, &reader, lifecycle, None)
+                    .await);
+            }
+        };
+        let counted = count.to_string();
+        let reporting = AssertUnwindSafe(self.wait_step_until(
+            step,
+            receipt_deadline,
+            reporter.record(&counted),
+        ))
+        .catch_unwind()
+        .await;
+        match reporting {
+            Ok(Ok(Ok(()))) if count != 0 => {}
+            outcome => {
+                client.transport.close();
+                reporter.cancel_and_join().await;
+                return match outcome {
+                    Err(payload) => resume_unwind(payload),
+                    Ok(Err(failure)) => Err(failure),
+                    Ok(Ok(_)) => Err(failed()),
+                };
+            }
+        }
+        let guard = f4::DispatchGuard {
+            deadline: receipt_deadline,
+            cancel: self.cancel.clone(),
+        };
+        let exchange = AssertUnwindSafe(async {
+            match self
+                .wait_step_until(
+                    step,
+                    receipt_deadline,
+                    client.transport.send_commit(&commit, &guard),
+                )
+                .await
+            {
+                Ok(Ok(())) => {}
+                // A transport is allowed to give a definite refusal only when it
+                // can prove non-start, independently of write or EOF failure.
+                Ok(Err(TransportError::Refused)) => return Err(TransportError::Refused),
+                _ => return Err(TransportError::Unresolved),
+            }
+            let terminal = self
+                .wait_step_until(
+                    step,
+                    (Instant::now() + f4::RECEIPT_LIMIT.min(limits.run)).min(guard.deadline),
+                    client.transport.finish(&guard),
+                )
+                .await
+                .map_err(|_| TransportError::Unresolved)??;
+            f4::terminal_outcome(terminal)
+        })
+        .catch_unwind()
+        .await;
+        match exchange {
+            Ok(Ok(TerminalOutcome::Settled)) => {
+                client.transport.close();
+                return Ok(());
+            }
+            Ok(Ok(TerminalOutcome::ProvedNonStart) | Err(TransportError::Refused)) => {
+                client.transport.close();
+                return Err(failed());
+            }
+            _ => {}
+        }
+        Err(self
+            .settle_f4_failure(client, &reader, lifecycle, exchange.err())
+            .await)
+    }
+
+    async fn settle_f4_failure<T: Transport, L: UnresolvedLifecycle>(
+        &mut self,
+        client: &mut F4Client<T>,
+        reader: &ReaderWatch<'_>,
+        lifecycle: &mut L,
+        panic: Option<Box<dyn std::any::Any + Send>>,
+    ) -> Failure {
+        let unresolved = Failure::new(Step::SocketCommand, Cause::Unresolved);
+        self.stopped = Some(unresolved);
+        let mut cutoff = F4Cutoff {
+            reader,
+            lifecycle,
+            transport: &mut client.transport,
+            panic: None,
+        };
+        let _ = f4::settle_unresolved(&mut cutoff, reader.session_id, reader.subscription_id).await;
+        if let Some(payload) = panic.or(cutoff.panic) {
+            resume_unwind(payload);
+        }
+        unresolved
     }
 
     async fn socket_command(
@@ -444,8 +610,36 @@ impl OwnedFixture {
         step: Step,
         future: impl Future<Output = T>,
     ) -> Result<T, Failure> {
+        self.wait_step_inner(step, self.deadline, future).await
+    }
+
+    async fn wait_step_until<T>(
+        &self,
+        step: Step,
+        deadline: Instant,
+        future: impl Future<Output = T>,
+    ) -> Result<T, Failure> {
         self.checkpoint(step)?;
-        let wait = timeout_at(self.deadline, future);
+        let deadline = self.deadline.min(deadline);
+        if Instant::now() >= deadline {
+            return Err(Failure::new(step, Cause::DeadlineExpired));
+        }
+        let result = self.wait_step_inner(step, deadline, future).await?;
+        self.checkpoint(step)?;
+        if Instant::now() >= deadline {
+            return Err(Failure::new(step, Cause::DeadlineExpired));
+        }
+        Ok(result)
+    }
+
+    async fn wait_step_inner<T>(
+        &self,
+        step: Step,
+        deadline: Instant,
+        future: impl Future<Output = T>,
+    ) -> Result<T, Failure> {
+        self.checkpoint(step)?;
+        let wait = timeout_at(deadline, future);
         let result = if let Some(mut cancel) = self.cancel.clone() {
             tokio::select! {
                 biased;

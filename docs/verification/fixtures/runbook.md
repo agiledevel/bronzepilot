@@ -42,12 +42,10 @@ pass. Steps 0–7 below describe the earlier host route. For TP02b, perform all
 fixture operations inside the private namespaces. The historical VPN and
 firewall remediation and host cleanup never serve as fallback.
 
-The owner also approved one guest-free contained rehearsal before the single
-cluster run. Run it only after independent review of the exact supervisor,
-cleanup and closed-network proof and after separate dispatch. Use only the
-reviewed namespace setup, observation and teardown, with no external
-connectivity or host firewall change. The rehearsal does not clear the cluster
-launch gate.
+The independently reviewed and separately dispatched R5 guest-free rehearsal
+passed. That rehearsal authorization is spent. The cluster attempt is unused
+and held pending independent review of the exact supervisor, containment,
+cleanup and F4.5 deployment evidence.
 
 For reviewed fixture actions, the owner permits only automatic loading of
 required, already-installed, signed kernel modules. Verify the need and signed
@@ -190,16 +188,41 @@ loading and forced unloading are outside scope.
    baseline cases. The Kubernetes harness alone makes the first operator-side
    request to `/version` before setup. Require v1.36.8, the 201-Pod list,
    recovered watch, resumed UID and UID-guarded cleanup.
-8. Keep the exact F4 inspection and reset within the fixture namespace.
-   Count nonblank, nonheader rows of complete, successful, bounded UTF-8
-   output from trusted `ss -H -nt`. Record and flush only the decimal count
-   before reset. Zero and reporting failure stop dispatch. For a positive
-   count the harness may run the single scoped reset. The accepted race
-   leaves the reset's affected count unproved. Keep the existing 10 s
-   command runtime, 5 s reap and 64 KiB aggregate output bounds, unresolved
-   latch, and retained reader join. If writing or flushing stderr blocks,
-   those child-command limits do not bound the report. Require the outer
-   supervisor to bound the overall harness process even in that case.
+8. Keep both F4 operations inside the fixture namespace. The supervisor-owned
+   helper alone selects the verified `/usr/sbin/ss` and these two argument
+   vectors, with closed stdin, fixed environment and verified loader closure.
+
+   ```text
+   -H -nt state established dst 10.79.0.1 dport = :6443
+   -K state established dst 10.79.0.1 dport = :6443
+   ```
+
+   Keep the harness unprivileged. Arm one connection tied to the approved
+   run, invocation, peer identities, watch phase and proven fixture. Refuse
+   substitution, conflicting routes or lost ownership. Inspect once. The
+   helper counts nonblank, nonheader rows and records and flushes the decimal
+   count, including zero. The harness must flush the same count and the
+   supervisor must independently capture that exact report. Zero, mismatch or
+   incomplete evidence prevents reset. Require the exact positive one-use
+   commit and timely EOF with no extra bytes. Recheck authority and deadline,
+   durably journal the consumed intent, then recheck again before dispatch.
+   Resume the watch only after a complete authenticated success and response
+   EOF. The accepted race leaves the number of sockets reset unproved.
+
+   Keep 10 s for each operation including transport and output, 64 KiB
+   aggregate capture, 5 s reap, a receipt of at most 5 s from inspection
+   completion and settlement of at most 5 s from consumption. The harness
+   uses the earlier inspection-start deadline to avoid renewing a delayed
+   receipt. Keep the earliest owned and session limits and enforce them at
+   each commit write, shutdown and helper dispatch. An implicit close is also subject
+   to independent helper EOF, deadline and cancellation checks. On unproved
+   inspection or reset settlement, stop all harness Kubernetes requests,
+   preserve the owned-object ledger, cancel the named reader once and retain
+   its original join. Deliver the cutoff and a five-second overdue record
+   through reserved supervisor-owned one-way evidence independent of stderr.
+   Escalate missing evidence without abandoning the join or replaying the
+   exchange. See [F4 authority and verification](../../decisions/0028-contained-c4-socket-authority.md).
+
 9. Stop new work by minute 60 and enforce the 75-minute session budget.
    On failure or cancellation, preserve isolation, stop dispatch and settle
    owned writers. TERM the proven operation and allow 15 s, then terminate
