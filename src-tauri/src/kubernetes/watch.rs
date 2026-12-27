@@ -19,7 +19,10 @@ use kube::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-use super::list;
+use super::{
+    dispatch_gate::{DispatchGate, is_dispatch_closed},
+    list,
+};
 
 /// Maximum number of watch subscriptions across all Kubernetes sessions.
 pub const MAX_KUBERNETES_WATCHES: usize = 7;
@@ -79,19 +82,44 @@ pub struct PodWatchReceiver {
     pub messages: mpsc::Receiver<PodWatchMessage>,
     /// Reports why the producer ended, including overflow when a full queue cannot carry a marker.
     pub terminal: oneshot::Receiver<PodWatchEnd>,
-    pub(super) cancellation: tokio::sync::watch::Sender<bool>,
+    pub(super) cancellation: WatchCancellation,
 }
 
 impl PodWatchReceiver {
     /// Creates a cancellation observer for a native channel delivery task.
     pub(crate) fn cancellation_receiver(&self) -> tokio::sync::watch::Receiver<bool> {
-        self.cancellation.subscribe()
+        self.cancellation.signal.subscribe()
     }
 }
 
 impl Drop for PodWatchReceiver {
     fn drop(&mut self) {
-        self.cancellation.send_replace(true);
+        self.cancellation.cancel();
+    }
+}
+
+/// Closes transport dispatch before notifying the producer and delivery task.
+#[derive(Clone)]
+pub(super) struct WatchCancellation {
+    pub(super) gate: DispatchGate,
+    signal: tokio::sync::watch::Sender<bool>,
+}
+
+impl WatchCancellation {
+    pub(super) fn new() -> (Self, tokio::sync::watch::Receiver<bool>) {
+        let (signal, receiver) = tokio::sync::watch::channel(false);
+        (
+            Self {
+                gate: DispatchGate::new(),
+                signal,
+            },
+            receiver,
+        )
+    }
+
+    pub(super) fn cancel(&self) {
+        self.gate.close();
+        self.signal.send_replace(true);
     }
 }
 
@@ -122,8 +150,13 @@ pub(super) struct WatchRun {
     pub queue_bytes: Arc<AtomicUsize>,
 }
 
-/// Starts one bounded kube watcher and translates recovery events into projections.
+#[cfg(test)]
 pub(super) async fn run_pod_watch(run: WatchRun) -> PodWatchEnd {
+    super::dispatch_gate::scoped(DispatchGate::new(), run_watch(run)).await
+}
+
+/// Runs a bounded kube watcher in its dispatch scope and projects recovery events.
+pub(super) async fn run_watch(run: WatchRun) -> PodWatchEnd {
     let WatchRun {
         client,
         namespace,
@@ -159,6 +192,7 @@ pub(super) async fn run_pod_watch(run: WatchRun) -> PodWatchEnd {
     let mut end = PodWatchEnd::Stopped;
     loop {
         let item = tokio::select! {
+            biased;
             _ = cancellation.changed() => break,
             _ = &mut snapshot_timer, if snapshot_building => {
                 end = PodWatchEnd::Stale;
@@ -180,6 +214,7 @@ pub(super) async fn run_pod_watch(run: WatchRun) -> PodWatchEnd {
         };
 
         match item {
+            Err(error) if is_dispatch_closed(&error) => break,
             Err(error) => {
                 match classify_watch_error(&error) {
                     WatchErrorClass::Relist => continue,
@@ -212,6 +247,7 @@ pub(super) async fn run_pod_watch(run: WatchRun) -> PodWatchEnd {
                 }
                 let delay = RETRY_DELAYS[failures - 1];
                 tokio::select! {
+                    biased;
                     _ = cancellation.changed() => break,
                     _ = tokio::time::sleep(delay) => {}
                 }
