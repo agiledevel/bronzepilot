@@ -32,7 +32,7 @@ use tokio::{
 };
 
 use super::super::command::{
-    ChildProcess, CommandLimits, CommandOutcome, ReaderWatch, run_command, supervise,
+    ChildProcess, CommandLimits, CommandOutcome, ReaderCutoff, ReaderWatch, run_command, supervise,
 };
 use super::super::ownership::{Cause, Failure, Limits, OwnedFixture, RunFailure, Step, WatchPod};
 use super::{Api, failed, limits, run_with, succeeded};
@@ -343,7 +343,7 @@ fn no_reader(sessions: &KubernetesSessionStore) -> ReaderWatch<'_> {
         sessions,
         session_id: "none",
         subscription_id: "none",
-        latched: &|| {},
+        latched: &|_| {},
         overdue: &|_| {},
     }
 }
@@ -568,7 +568,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn watch<'a>(&'a self, latched: &'a dyn Fn()) -> ReaderWatch<'a> {
+    fn watch<'a>(&'a self, latched: &'a dyn Fn(ReaderCutoff)) -> ReaderWatch<'a> {
         ReaderWatch {
             sessions: &self.sessions,
             session_id: &self.session_id,
@@ -758,7 +758,7 @@ async fn no_request_on_either_path_from_the_latch_on() {
                 let mut reader = reader().await;
                 reader.settle(state).await;
                 let server = &reader.server;
-                let latch = || {
+                let latch = |_| {
                     latches.set(latches.get() + 1);
                     at_latch.set((api.requests().len(), server.requests().len()));
                 };
@@ -827,7 +827,7 @@ async fn a_join_held_past_its_deadlines_is_retained_until_it_completes() {
                 .attach_watch_delivery(&reader.session_id, &reader.subscription_id, &mut delivery)
                 .unwrap_or_else(|_| panic!("the delivery task must attach"));
             let server = &reader.server;
-            let latch = || {
+            let latch = |_| {
                 latches.set(latches.get() + 1);
                 at_latch.set((api.requests().len(), server.requests().len()));
             };
@@ -996,7 +996,7 @@ async fn a_join_pending_at_the_shutdown_limit_is_reported_unresolved_and_retaine
         reader.settle(Reconnect::Established).await;
         let (release, finished) = held_delivery(&reader);
         let server = &reader.server;
-        let latch = || {
+        let latch = |_| {
             latches.set(latches.get() + 1);
             at_latch.set((api.requests().len(), server.requests().len()));
         };
@@ -1087,7 +1087,7 @@ async fn a_successful_command_leaves_the_reader_running() {
     reader.settle(Reconnect::Established).await;
     let api = Api::new();
     let latches = Cell::new(0);
-    let latch = || latches.set(latches.get() + 1);
+    let latch = |_| latches.set(latches.get() + 1);
     succeeded(
         owned(&api, limits(), async |fixture| {
             fixture
@@ -1106,4 +1106,851 @@ async fn a_successful_command_leaves_the_reader_running() {
     assert!(reader.receiver.terminal.try_recv().is_ok());
     assert_eq!(api.object_count(), 0);
     reader.server.stop().await;
+}
+
+// ---------------------------------------------------------------------------
+// Integrated check 12: the reader's dispatch cutoff
+// ---------------------------------------------------------------------------
+
+/// The reader is opened with the product's attempt observer and reaches the
+/// synthetic server only through a relay that can cut and hold.
+///
+/// The cut is the gate closure inside `cancel_pod_watch`. The log entry `Cut`
+/// is written later, inside the latch, so the interval between the harness's
+/// own stop and the closure is not shown to be quiet.
+mod cutoff {
+    use std::{future::Future, panic::AssertUnwindSafe, path::PathBuf, pin::pin, task::Waker};
+
+    use bronzepilot::kubernetes::{
+        KubernetesError,
+        dispatch_observer::{DispatchProbe, ObserverEvent, ObserverLog},
+    };
+    use futures_util::FutureExt;
+    use tokio::{
+        io::AsyncWriteExt,
+        net::{TcpListener, TcpStream},
+        sync::{oneshot, watch as signal},
+        task::{JoinHandle, JoinSet},
+    };
+
+    use super::*;
+
+    const RELAY_CONNECTIONS: usize = 32;
+    const RELAY_HELD_BYTES: usize = 64 * 1024;
+    /// Longer than the watcher's 500 ms and 1 s retry delays.
+    const BLOCK: Duration = Duration::from_millis(1500);
+
+    #[derive(Clone)]
+    struct Controls {
+        hold: Arc<AtomicBool>,
+        held: Arc<AtomicUsize>,
+        cut: signal::Sender<u64>,
+        release: signal::Sender<bool>,
+    }
+
+    /// A loopback byte relay between the reader and the server.
+    struct Relay {
+        endpoint: String,
+        controls: Controls,
+        stop: oneshot::Sender<()>,
+        task: JoinHandle<()>,
+    }
+
+    impl Relay {
+        async fn start(upstream: String) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .unwrap_or_else(|_| panic!("the relay must bind"));
+            let port = listener
+                .local_addr()
+                .unwrap_or_else(|_| panic!("the relay needs an address"))
+                .port();
+            let controls = Controls {
+                hold: Arc::default(),
+                held: Arc::default(),
+                cut: signal::channel(0).0,
+                release: signal::channel(false).0,
+            };
+            let shared = controls.clone();
+            let (stop, mut stopped) = oneshot::channel();
+            let task = tokio::spawn(async move {
+                let mut connections = JoinSet::new();
+                for _ in 0..RELAY_CONNECTIONS {
+                    let accepted = tokio::select! {
+                        _ = &mut stopped => break,
+                        accepted = listener.accept() => accepted,
+                    };
+                    let Ok((client, _)) = accepted else { break };
+                    let held = shared.hold.load(Ordering::SeqCst);
+                    let cut = shared.cut.subscribe();
+                    let release = shared.release.subscribe();
+                    let count = Arc::clone(&shared.held);
+                    connections.spawn(relay(client, upstream.clone(), held, count, cut, release));
+                }
+                connections.shutdown().await;
+            });
+            Self {
+                endpoint: format!("https://127.0.0.1:{port}"),
+                controls,
+                stop,
+                task,
+            }
+        }
+
+        /// Drops every open connection.
+        fn cut(&self) {
+            self.controls.cut.send_modify(|generation| *generation += 1);
+        }
+
+        async fn stop(self) {
+            let _ = self.stop.send(());
+            self.task
+                .await
+                .unwrap_or_else(|_| panic!("the relay must not panic"));
+        }
+    }
+
+    /// Copies both ways. A holding connection keeps back whatever the reader
+    /// sends once the server has spoken, until release, even if the reader has
+    /// closed by then.
+    async fn relay(
+        mut client: TcpStream,
+        upstream: String,
+        mut holding: bool,
+        count: Arc<AtomicUsize>,
+        mut cut: signal::Receiver<u64>,
+        mut release: signal::Receiver<bool>,
+    ) {
+        let Ok(mut server) = TcpStream::connect(upstream).await else {
+            return;
+        };
+        let (mut from_client, mut to_client) = client.split();
+        let (mut from_server, mut to_server) = server.split();
+        let (mut up, mut down) = ([0; 4096], [0; 4096]);
+        let mut held = Vec::new();
+        let (mut spoken, mut client_open) = (false, true);
+        loop {
+            tokio::select! {
+                _ = cut.changed() => break,
+                _ = async { release.wait_for(|released| *released).await.is_ok() }, if holding => {
+                    holding = false;
+                    if to_server.write_all(&held).await.is_err() {
+                        break;
+                    }
+                }
+                read = from_client.read(&mut up), if client_open => match read {
+                    Ok(0) | Err(_) => {
+                        client_open = false;
+                        if !holding {
+                            let _ = to_server.shutdown().await;
+                        }
+                    }
+                    Ok(size) if holding && spoken => {
+                        if held.len() + size > RELAY_HELD_BYTES {
+                            break;
+                        }
+                        held.extend_from_slice(&up[..size]);
+                        count.fetch_add(size, Ordering::SeqCst);
+                    }
+                    Ok(size) => {
+                        if to_server.write_all(&up[..size]).await.is_err() {
+                            break;
+                        }
+                    }
+                },
+                read = from_server.read(&mut down) => match read {
+                    Ok(0) | Err(_) => break,
+                    Ok(size) => {
+                        spoken = true;
+                        // A closed reader must not end a held connection.
+                        if client_open && to_client.write_all(&down[..size]).await.is_err() {
+                            client_open = false;
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    /// The watch attempt numbers the server received. Every request has one.
+    fn received(server: &SyntheticApiserver) -> Vec<u64> {
+        server
+            .requests()
+            .iter()
+            .map(|request| {
+                request
+                    .path
+                    .split(['?', '&'])
+                    .find_map(|part| part.strip_prefix("attempt="))
+                    .and_then(|number| number.parse().ok())
+                    .unwrap_or_else(|| panic!("a reader request without an attempt number"))
+            })
+            .collect()
+    }
+
+    /// The success rule of one cut, judged on attempt numbers, never on time or
+    /// totals.
+    fn rules(
+        events: &[ObserverEvent],
+        probe: DispatchProbe,
+        received: &[u64],
+    ) -> Result<(), &'static str> {
+        let cuts = events.iter().filter(|e| **e == ObserverEvent::Cut).count();
+        if cuts != 1 {
+            return Err("not exactly one cut");
+        }
+        if !probe.closed {
+            return Err("the gate was open at the latch");
+        }
+        let cut = events
+            .iter()
+            .position(|e| *e == ObserverEvent::Cut)
+            .unwrap_or_default();
+        if events[cut..]
+            .iter()
+            .any(|e| matches!(e, ObserverEvent::Call(_) | ObserverEvent::Poll(_)))
+        {
+            return Err("a call or poll after the cut");
+        }
+        let mut unmatched = Vec::new();
+        for event in &events[..cut] {
+            if let ObserverEvent::Call(number) = event {
+                if unmatched.contains(number) {
+                    return Err("an attempt number used twice");
+                }
+                unmatched.push(*number);
+            }
+        }
+        if probe.attempts_started != unmatched.len() as u64 {
+            return Err("the gate and the log count different attempts");
+        }
+        for number in received {
+            let Some(index) = unmatched.iter().position(|call| call == number) else {
+                return Err("a received request without its own call");
+            };
+            unmatched.swap_remove(index);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_the_rules_refuse_each_handwritten_violation() {
+        use ObserverEvent::{Call, Cut, Headers, Poll};
+        let probe = |closed, attempts_started| DispatchProbe {
+            closed,
+            attempts_started,
+        };
+        let clean = [Call(1), Poll(1), Headers(1), Call(2), Poll(2), Cut];
+        assert_eq!(rules(&clean, probe(true, 2), &[1, 2]), Ok(()));
+        // A call that never arrived is allowed.
+        assert_eq!(rules(&clean, probe(true, 2), &[1]), Ok(()));
+        for (case, events, probe, received) in [
+            (
+                "call after",
+                vec![Call(1), Cut, Call(2)],
+                probe(true, 2),
+                vec![1],
+            ),
+            (
+                "poll after",
+                vec![Call(1), Cut, Poll(1)],
+                probe(true, 1),
+                vec![1],
+            ),
+            ("no call", vec![Call(1), Cut], probe(true, 1), vec![2]),
+            (
+                "twice",
+                vec![Call(1), Call(2), Cut],
+                probe(true, 2),
+                vec![1, 1],
+            ),
+            (
+                "same number",
+                vec![Call(1), Call(1), Cut],
+                probe(true, 2),
+                vec![1],
+            ),
+            ("count", vec![Call(1), Cut], probe(true, 2), vec![1]),
+            ("open gate", vec![Call(1), Cut], probe(false, 1), vec![1]),
+            ("no cut", vec![Call(1)], probe(true, 1), vec![1]),
+            ("two cuts", vec![Call(1), Cut, Cut], probe(true, 1), vec![1]),
+        ] {
+            assert!(rules(&events, probe, &received).is_err(), "{case}");
+        }
+    }
+
+    struct Observed {
+        reader: Reader,
+        relay: Relay,
+        log: ObserverLog,
+    }
+
+    impl Observed {
+        fn probe(&self) -> Option<DispatchProbe> {
+            self.reader
+                .sessions
+                .dispatch_probe(&self.reader.session_id, &self.reader.subscription_id)
+                .ok()
+        }
+
+        async fn stop(self) {
+            self.reader.server.stop().await;
+            self.relay.stop().await;
+        }
+    }
+
+    /// `reader()`, observed and behind the relay.
+    async fn observed() -> Observed {
+        observed_from(false).await
+    }
+
+    /// A reader refused twice with 503, now inside the watcher's 1 s delay. The
+    /// server refuses from the start: on two workers the reconnect after a first
+    /// stream can overtake a later change of its answers.
+    async fn backing_off() -> Observed {
+        let observed = observed_from(true).await;
+        let server = &observed.reader.server;
+        let sent = async |count| {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while server.requests().len() < count {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("the reader must have sent {count} requests"));
+        };
+        sent(1).await;
+        let first = Instant::now();
+        sent(2).await;
+        assert!(
+            first.elapsed() >= Duration::from_millis(450),
+            "500 ms delay"
+        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while server.active_connections() > 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the refused connection must close"));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(server.requests().len(), 2);
+        observed
+    }
+
+    async fn observed_from(refusing: bool) -> Observed {
+        let server = SyntheticApiserver::start()
+            .await
+            .unwrap_or_else(|_| panic!("the loopback server must start"));
+        if refusing {
+            server.set_response(SyntheticResponse::EmptyList);
+            server.set_transient_failures(32);
+        } else {
+            server.set_response(SyntheticResponse::ClosingWatch);
+        }
+        let upstream = server.endpoint().trim_start_matches("https://").to_owned();
+        let relay = Relay::start(upstream).await;
+        let kubeconfig = server
+            .kubeconfig("synthetic", "synthetic")
+            .replace(server.endpoint(), &relay.endpoint)
+            .into_bytes();
+        let mut runtime = StorageRuntime::open_native_test()
+            .unwrap_or_else(|_| panic!("in-memory storage must open"));
+        let metadata = validate_kubeconfig(&kubeconfig)
+            .unwrap_or_else(|_| panic!("the synthetic kubeconfig must import"));
+        let handle = runtime
+            .store_kubeconfig(&metadata, SecretBox::new(kubeconfig.into_boxed_slice()))
+            .unwrap_or_else(|_| panic!("the credential must store"))
+            .handle;
+        let credential = runtime
+            .resolve_kubeconfig_credential(&handle)
+            .unwrap_or_else(|_| panic!("the credential must resolve"));
+        let log = ObserverLog::new();
+        let sessions = KubernetesSessionStore::new();
+        let session_id = sessions
+            .open_observed(&credential, log.clone())
+            .unwrap_or_else(|_| panic!("the observed session must open"))
+            .session_id;
+        let subscription_id = sessions
+            .start_pod_watch(&session_id, "workloads", None, None)
+            .await
+            .unwrap_or_else(|_| panic!("the watch must start"));
+        let receiver = sessions
+            .take_pod_watch_receiver(&session_id, &subscription_id)
+            .unwrap_or_else(|_| panic!("the receiver must be available"));
+        let reader = Reader {
+            server,
+            sessions,
+            session_id,
+            subscription_id,
+            receiver,
+        };
+        Observed { reader, relay, log }
+    }
+
+    /// Why cancellation cannot succeed.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Broken {
+        Nothing,
+        UnknownWatch,
+        ClosedSession,
+        Registry,
+    }
+
+    /// `start_pod_watch` spawns under the registry lock, so polling it once
+    /// without a runtime panics there and poisons the registry.
+    fn poison(sessions: &KubernetesSessionStore, session: &str) {
+        let outcome = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let mut start =
+                        pin!(sessions.start_pod_watch(session, "workloads", None, None));
+                    let _ = start.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+                })
+                .join()
+        });
+        assert!(outcome.is_err(), "the start must panic");
+    }
+
+    fn assert_unresolved(api: &Api, failure: &RunFailure, admin_sent: usize) {
+        assert_eq!(failure.run.map(|f| f.cause), Some(Cause::Unresolved));
+        assert_eq!(failure.cleanup.map(|f| f.cause), Some(Cause::Unresolved));
+        assert!(
+            failure
+                .remaining
+                .iter()
+                .any(|entry| entry == "Namespace/bronzepilot-list-probe"),
+            "{failure}"
+        );
+        assert_eq!(api.requests().len(), admin_sent, "no further API request");
+        assert!(api.exists("/api/v1/namespaces/bronzepilot-list-probe"));
+    }
+
+    struct Ran {
+        cutoffs: Vec<ReaderCutoff>,
+        probe: Option<DispatchProbe>,
+        events: Vec<ObserverEvent>,
+        received: Vec<u64>,
+        /// The watch's end, read as soon as the call returned.
+        end: Option<PodWatchEnd>,
+    }
+
+    impl Ran {
+        fn called_after_cut(&self) -> bool {
+            self.events
+                .iter()
+                .skip_while(|e| **e != ObserverEvent::Cut)
+                .any(|e| matches!(e, ObserverEvent::Call(_)))
+        }
+
+        fn assert_closed(&self, case: &str) {
+            assert_eq!(self.cutoffs, [ReaderCutoff::Closed], "{case}");
+            let probe = self.probe.unwrap_or_else(|| panic!("{case}: no probe"));
+            assert_eq!(rules(&self.events, probe, &self.received), Ok(()), "{case}");
+            assert_eq!(self.end, Some(PodWatchEnd::Stopped), "{case}: not joined");
+        }
+    }
+
+    /// One uncertain command. Inside the latch the cut is logged, the gate is
+    /// probed, the stream is cut and the harness thread blocks past the retry.
+    async fn latched_run(state: Reconnect, second: bool, broken: Broken) -> Ran {
+        let case = format!("{state:?}, second {second}, {broken:?}");
+        let mut observed = if matches!(state, Reconnect::BackingOff) {
+            backing_off().await
+        } else {
+            let mut observed = observed().await;
+            observed.reader.settle(state).await;
+            observed
+        };
+        match broken {
+            Broken::ClosedSession => {
+                let id = &observed.reader.session_id;
+                assert_eq!(observed.reader.sessions.close(id).await, Ok(true));
+            }
+            Broken::Registry => poison(&observed.reader.sessions, &observed.reader.session_id),
+            Broken::Nothing | Broken::UnknownWatch => {}
+        }
+        let directory = scratch();
+        let marker = directory.path().join("reset-ran");
+        let again = directory.path().join("again");
+        let (inspect, reset) = if second {
+            (
+                ACTIVE.to_owned(),
+                format!("{}; {HANG}", marker_script(&marker)),
+            )
+        } else {
+            (HANG.to_owned(), marker_script(&marker))
+        };
+        let api = Api::new();
+        let cutoffs = RefCell::new(Vec::new());
+        let probe = Cell::new(None);
+        let admin_sent = Cell::new(0);
+        let failure = failed(
+            owned(&api, limits(), async |fixture| {
+                let latch = |cutoff| {
+                    cutoffs.borrow_mut().push(cutoff);
+                    observed.log.cut();
+                    probe.set(observed.probe());
+                    observed.relay.cut();
+                    std::thread::sleep(BLOCK);
+                };
+                let mut reader = observed.reader.watch(&latch);
+                if broken == Broken::UnknownWatch {
+                    reader.subscription_id = "kube-watch-unknown";
+                }
+                admin_sent.set(api.requests().len());
+                let ended = fixture
+                    .interrupt_sockets(sh(&inspect), sh(&reset), prompt(), reader)
+                    .await;
+                assert!(ended.is_err(), "{case}");
+                let refused = fixture
+                    .interrupt_sockets(
+                        sh(marker_script(&again)),
+                        sh("exit 0"),
+                        quick(),
+                        no_reader(&observed.reader.sessions),
+                    )
+                    .await;
+                assert!(refused.is_err(), "{case}");
+                ended
+            })
+            .await,
+        );
+        let end = observed.reader.receiver.terminal.try_recv().ok();
+        assert_eq!(marker.exists(), second, "{case}");
+        assert!(!again.exists(), "{case}");
+        assert_unresolved(&api, &failure, admin_sent.get());
+        match broken {
+            Broken::Nothing | Broken::UnknownWatch => {
+                assert!(end.is_some(), "{case}: not joined");
+                let id = &observed.reader.session_id;
+                assert_eq!(
+                    observed.reader.sessions.close(id).await,
+                    Ok(false),
+                    "{case}"
+                );
+            }
+            Broken::ClosedSession => {}
+            // No join is possible. Dropping the receiver closes the gate.
+            Broken::Registry => {
+                assert_eq!(
+                    observed
+                        .reader
+                        .sessions
+                        .cancel_pod_watch(&observed.reader.session_id, "any"),
+                    Err(KubernetesError::RegistryUnavailable)
+                );
+                let (_sender, messages) = tokio::sync::mpsc::channel(1);
+                let receiver = &mut observed.reader.receiver;
+                drop(std::mem::replace(&mut receiver.messages, messages));
+            }
+        }
+        // Every request that was sent has arrived.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let ran = Ran {
+            cutoffs: cutoffs.into_inner(),
+            probe: probe.get(),
+            events: observed.log.events(),
+            received: received(&observed.reader.server),
+            end,
+        };
+        observed.stop().await;
+        ran
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn b_a_stream_cut_inside_the_latch_brings_no_new_call() {
+        for second in [false, true] {
+            latched_run(Reconnect::Established, second, Broken::Nothing)
+                .await
+                .assert_closed(&format!("second command: {second}"));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn c_a_retry_due_inside_the_latch_is_not_sent() {
+        latched_run(Reconnect::BackingOff, false, Broken::Nothing)
+            .await
+            .assert_closed("backoff");
+    }
+
+    /// The control for b and c: without the cut the same setup does send.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn control_f_without_a_cancel_the_same_cut_brings_a_new_call() {
+        for state in [Reconnect::Established, Reconnect::BackingOff] {
+            let ran = latched_run(state, false, Broken::UnknownWatch).await;
+            assert!(ran.called_after_cut(), "{state:?}: {:?}", ran.events);
+            let probe = ran.probe.unwrap_or_else(|| panic!("the watch still ran"));
+            assert!(!probe.closed, "{state:?}");
+            assert!(
+                rules(&ran.events, probe, &ran.received).is_err(),
+                "{state:?}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn f_an_unknown_watch_is_reported_unproved_and_stays_unresolved() {
+        let ran = latched_run(Reconnect::Established, false, Broken::UnknownWatch).await;
+        assert_eq!(ran.cutoffs, [ReaderCutoff::Unproved]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn f_a_closed_session_is_reported_unproved() {
+        // `latched_run` needs a running watcher to settle, then closes it.
+        let ran = latched_run(Reconnect::Established, false, Broken::ClosedSession).await;
+        assert_eq!(ran.cutoffs, [ReaderCutoff::Unproved]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn control_f_a_poisoned_registry_refuses_cancel_and_join() {
+        let observed = observed().await;
+        let reader = &observed.reader;
+        poison(&reader.sessions, &reader.session_id);
+        assert_eq!(
+            reader
+                .sessions
+                .cancel_pod_watch(&reader.session_id, &reader.subscription_id),
+            Err(KubernetesError::RegistryUnavailable)
+        );
+        assert_eq!(
+            reader.sessions.close(&reader.session_id).await,
+            Err(KubernetesError::RegistryUnavailable)
+        );
+        observed.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn f_an_unavailable_registry_is_reported_unproved() {
+        let ran = latched_run(Reconnect::Established, false, Broken::Registry).await;
+        assert_eq!(ran.cutoffs, [ReaderCutoff::Unproved]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn d_a_request_sent_before_the_cut_and_delivered_late_is_accepted() {
+        let mut observed = observed().await;
+        observed.reader.settle(Reconnect::Established).await;
+        let before = observed.probe().map(|p| p.attempts_started);
+        observed.relay.controls.hold.store(true, Ordering::SeqCst);
+        observed.relay.cut();
+        // Handshake records are under 100 bytes; more means the request.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while observed.relay.controls.held.load(Ordering::SeqCst) < 200 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the reader must send a request that is held"));
+        let held = observed.probe().map(|p| p.attempts_started);
+        assert!(held > before, "a new attempt was made");
+        let api = Api::new();
+        let cutoffs = RefCell::new(Vec::new());
+        let probe = Cell::new(None);
+        let admin_sent = Cell::new(0);
+        let failure = failed(
+            owned(&api, limits(), async |fixture| {
+                let latch = |cutoff| {
+                    cutoffs.borrow_mut().push(cutoff);
+                    observed.log.cut();
+                    probe.set(observed.probe());
+                };
+                admin_sent.set(api.requests().len());
+                fixture
+                    .interrupt_sockets(
+                        sh(HANG),
+                        sh("exit 0"),
+                        prompt(),
+                        observed.reader.watch(&latch),
+                    )
+                    .await
+            })
+            .await,
+        );
+        assert_unresolved(&api, &failure, admin_sent.get());
+        let at_return = received(&observed.reader.server);
+        assert!(observed.relay.controls.release.send(true).is_ok());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while received(&observed.reader.server).len() == at_return.len() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the held request must arrive after release"));
+        let ran = Ran {
+            cutoffs: cutoffs.into_inner(),
+            probe: probe.get(),
+            events: observed.log.events(),
+            received: received(&observed.reader.server),
+            end: observed.reader.receiver.terminal.try_recv().ok(),
+        };
+        // Its arrival is after the call returned; only its number clears it.
+        assert_eq!(ran.received.len(), at_return.len() + 1);
+        ran.assert_closed("late arrival");
+        observed.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn e_an_overdue_join_stays_pending_and_nothing_is_sent() {
+        let mut observed = observed().await;
+        observed.reader.settle(Reconnect::Established).await;
+        let (release, finished) = held_delivery(&observed.reader);
+        let api = Api::new();
+        let cutoffs = RefCell::new(Vec::new());
+        let probe = Cell::new(None);
+        let reports = RefCell::new(Vec::new());
+        let admin_sent = Cell::new(0);
+        let returned = Cell::new(false);
+        let failure = failed(
+            owned(&api, limits(), async |fixture| {
+                let latch = |cutoff| {
+                    cutoffs.borrow_mut().push(cutoff);
+                    observed.log.cut();
+                    probe.set(observed.probe());
+                };
+                let overdue = |failure: &Failure| reports.borrow_mut().push(*failure);
+                admin_sent.set(api.requests().len());
+                let interrupted = async {
+                    let reader = ReaderWatch {
+                        overdue: &overdue,
+                        ..observed.reader.watch(&latch)
+                    };
+                    let ended = fixture
+                        .interrupt_sockets(sh(HANG), sh("exit 0"), prompt(), reader)
+                        .await;
+                    returned.set(true);
+                    assert!(finished.load(Ordering::SeqCst), "returned before the join");
+                    ended
+                };
+                let gate = async {
+                    tokio::time::timeout(Duration::from_secs(10), async {
+                        while reports.borrow().is_empty() {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|_| panic!("no overdue report"));
+                    observed.relay.cut();
+                    tokio::time::sleep(BLOCK).await;
+                    assert!(!returned.get(), "the join was given up");
+                    assert!(release.send(()).is_ok());
+                };
+                tokio::join!(interrupted, gate).0
+            })
+            .await,
+        );
+        assert_unresolved(&api, &failure, admin_sent.get());
+        assert_eq!(reports.borrow().len(), 1);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let ran = Ran {
+            cutoffs: cutoffs.into_inner(),
+            probe: probe.get(),
+            events: observed.log.events(),
+            received: received(&observed.reader.server),
+            end: observed.reader.receiver.terminal.try_recv().ok(),
+        };
+        ran.assert_closed("overdue join");
+        observed.stop().await;
+    }
+
+    /// Ends the stub if the harness left it running.
+    struct Stub(PathBuf);
+
+    impl Stub {
+        fn pid(&self) -> Option<u32> {
+            std::fs::read_to_string(&self.0).ok()?.trim().parse().ok()
+        }
+
+        /// Also true for a zombie: the process was not reaped.
+        fn exists(&self) -> bool {
+            self.pid()
+                .is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists())
+        }
+    }
+
+    impl Drop for Stub {
+        fn drop(&mut self) {
+            if self.exists()
+                && let Some(pid) = self.pid()
+            {
+                let _ = std::process::Command::new("/bin/kill")
+                    .arg(pid.to_string())
+                    .status();
+            }
+        }
+    }
+
+    const PANIC: &str = "synthetic latch panic";
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn g_a_panic_in_the_latch_still_reaps_and_joins_before_it_comes_through() {
+        let mut observed = observed().await;
+        observed.reader.settle(Reconnect::Established).await;
+        let (release, finished) = held_delivery(&observed.reader);
+        let directory = scratch();
+        let stub = Stub(directory.path().join("pid"));
+        let marker = directory.path().join("reset-ran");
+        let inspect = format!("echo $$ > '{}'; exec /bin/sleep 20", stub.0.display());
+        let api = Api::new();
+        let latched = AtomicBool::new(false);
+        let probe = Cell::new(None);
+        let admin_sent = Cell::new(0);
+        let run = owned(&api, limits(), async |fixture| {
+            let latch = |_| {
+                observed.log.cut();
+                probe.set(observed.probe());
+                latched.store(true, Ordering::SeqCst);
+                panic!("{PANIC}");
+            };
+            admin_sent.set(api.requests().len());
+            fixture
+                .interrupt_sockets(
+                    sh(&inspect),
+                    sh(marker_script(&marker)),
+                    quick(),
+                    observed.reader.watch(&latch),
+                )
+                .await
+        });
+        let caught = async {
+            let outcome = AssertUnwindSafe(run).catch_unwind().await;
+            (outcome, finished.load(Ordering::SeqCst), stub.exists())
+        };
+        let releaser = async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while !latched.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("the latch must run"));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let _ = release.send(());
+        };
+        let ((outcome, joined, running), ()) = tokio::join!(caught, releaser);
+        let payload = match outcome {
+            Ok(_) => panic!("the panic must come through"),
+            Err(payload) => payload,
+        };
+        assert_eq!(
+            payload.downcast_ref::<String>().map(String::as_str),
+            Some(PANIC)
+        );
+        assert!(stub.pid().is_some(), "the stub ran");
+        assert!(!running, "the command was not ended and reaped");
+        assert!(joined, "the panic came through before the reader join");
+        assert_eq!(
+            observed.reader.receiver.terminal.try_recv(),
+            Ok(PodWatchEnd::Stopped)
+        );
+        assert!(!marker.exists());
+        assert_eq!(api.requests().len(), admin_sent.get(), "no cleanup request");
+        assert!(api.exists("/api/v1/namespaces/bronzepilot-list-probe"));
+        let probe = probe.get().unwrap_or_else(|| panic!("no probe"));
+        let events = observed.log.events();
+        assert_eq!(
+            rules(&events, probe, &received(&observed.reader.server)),
+            Ok(())
+        );
+        observed.stop().await;
+    }
 }

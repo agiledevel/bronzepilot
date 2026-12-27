@@ -65,6 +65,15 @@ pub(super) trait ChildProcess {
     fn start_kill(&mut self) -> io::Result<()>;
 }
 
+/// Whether the reader's dispatch gate was closed when the latch was reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ReaderCutoff {
+    /// Cancellation returned `Ok(true)` for the named watch: the gate is closed.
+    Closed,
+    /// Anything else. Final for the run, also when a later join succeeds.
+    Unproved,
+}
+
 /// The product watch that must be quiet after an uncertain end.
 pub(super) struct ReaderWatch<'a> {
     /// The store that owns the reader session.
@@ -74,10 +83,11 @@ pub(super) struct ReaderWatch<'a> {
     /// Its Pod watch.
     pub(super) subscription_id: &'a str,
     /// The latch of an uncertain end. Called once, synchronously, after the
-    /// dispatch gate is closed and the watch's cancellation was signalled, and
-    /// before any await or attempt to end or reap the command. Never called
-    /// for a certain end.
-    pub(super) latched: &'a dyn Fn(),
+    /// harness stopped its own dispatch and cancelled the watch once, with the
+    /// result of that call, and before any await or attempt to end or reap the
+    /// command. A panic here propagates only after the single reap attempt and
+    /// the reader join. Never called for a certain end.
+    pub(super) latched: &'a dyn Fn(ReaderCutoff),
     /// The deadline report of a stuck join. Called once, five seconds after the
     /// join of the reader's session began, only while that join is still
     /// pending, with the socket command step and an unresolved cause. The same

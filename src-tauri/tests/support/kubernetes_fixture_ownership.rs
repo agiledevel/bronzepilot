@@ -35,7 +35,9 @@ use super::{
     EXPECTED_NAMESPACE, EXPECTED_POD_COUNT, EXPECTED_POD_PREFIX, EXPECTED_ROLE,
     EXPECTED_ROLE_BINDING, EXPECTED_SERVICE_ACCOUNT, RESUMED_WATCH_POD_NAME, WATCH_POD_NAME,
     admission::AdmittedFixture,
-    command::{CommandLimits, CommandOutcome, ReaderWatch, report, retain_join, run_command},
+    command::{
+        CommandLimits, CommandOutcome, ReaderCutoff, ReaderWatch, report, retain_join, run_command,
+    },
     request::{FixtureRequest, REQUEST_LIMIT, RequestError, decode, request},
 };
 
@@ -242,7 +244,8 @@ impl OwnedFixture {
             let _ = reader
                 .sessions
                 .cancel_pod_watch(reader.session_id, reader.subscription_id);
-            (reader.latched)();
+            // Contract stub: the implementer passes the cancellation result on.
+            (reader.latched)(ReaderCutoff::Closed);
         })
         .await;
         if outcome == CommandOutcome::Uncertain {
