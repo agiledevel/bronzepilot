@@ -1,0 +1,820 @@
+//! Actions, observations and reports of the live Talos stream cases (#40).
+//!
+//! The case runners act only through [`CaseWorld`]. The owner of cleanup duties
+//! lives in this module, outside the driven future. Signatures and types are
+//! the locked contract of `talos_stream_contract.rs`.
+//!
+//! The runner timestamps queue receipt during work waits. Before dispatching
+//! CONT for recovery evidence, it checks both inputs after verifying the
+//! stopped instance. The synchronous boundary relies on the current-thread
+//! test runtime and synchronous signal delivery. Receipt establishes neither
+//! helper-pipe arrival nor when the worker produced a projection.
+
+use std::{
+    collections::BTreeMap,
+    future::{Future, pending},
+    panic::{AssertUnwindSafe, catch_unwind},
+    time::Duration,
+};
+
+use bronzepilot::contracts::{TalosProbeEventDto, TalosProbeState};
+use futures_util::FutureExt;
+use serde::Serialize;
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::{Instant, sleep_until, timeout, timeout_at},
+};
+
+use super::evidence::{self, End, Ended, Judged, MAX_EVENTS, Received, Timeline, Verdict};
+
+/// Prefix of the one report line each run prints.
+pub const REPORT_PREFIX: &str = "talos-stream-report ";
+
+/// Largest report payload after the prefix.
+pub const MAX_REPORT_BYTES: usize = 1024;
+
+/// The five live stream cases.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Case {
+    /// Suspension held until exhaustion.
+    StallExhaustion,
+    /// Suspension resumed after the stale marker.
+    StallResume,
+    /// Undisturbed stream.
+    Idle,
+    /// Worker reboot.
+    Reboot,
+    /// Cancellation during reconnect.
+    Cancellation,
+}
+
+/// Where a run was when it got its verdict.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// Before the first action.
+    Preflight,
+    /// While actions and observations ran.
+    Work,
+    /// While the evidence was judged.
+    Judge,
+    /// While cleanup ran.
+    Cleanup,
+}
+
+/// Safe cause tokens. No server text, address or PID ever enters a report.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    /// Nothing to report.
+    None,
+    /// The work timer fired.
+    WorkTimeout,
+    /// The driven work panicked.
+    WorkPanicked,
+    /// An action reported failure.
+    ActionFailed,
+    /// No stale marker arrived in time.
+    MarkerMissing,
+    /// The stream result contradicts the criterion.
+    BadResult,
+    /// No attempt observation exists.
+    AttemptsUnobserved,
+    /// The outage supports no expectation.
+    UnclearOutage,
+    /// Zero or several matching worker processes.
+    IdentityMismatch,
+    /// The worker was stopped before the case began.
+    AlreadyStopped,
+    /// The recorded PID or start time no longer matches.
+    IdentityChanged,
+    /// A stop command never returned; it could still act.
+    StopCommandPending,
+    /// A resume command never returned.
+    ResumeCommandPending,
+    /// A resume command failed.
+    ResumeFailed,
+    /// The worker is still stopped after the resume.
+    ResumeUnconfirmed,
+    /// The reboot child was not observed to exit.
+    RebootClientRunning,
+    /// The reboot child reported failure.
+    RebootFailed,
+    /// The stream service did not shut down in time.
+    StreamShutdownTimeout,
+    /// A probe service did not shut down in time.
+    ProbeShutdownTimeout,
+    /// No probe started after the reboot child exited, or after the resume,
+    /// saw the worker running.
+    WorkerNotRunning,
+    /// Signals cannot be bound to one process instance.
+    SignalsUnbound,
+}
+
+/// Whether every cleanup duty was confirmed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupState {
+    /// Every duty was confirmed.
+    Resolved,
+    /// At least one duty was not; no repeat and no later case may start.
+    Unresolved,
+}
+
+/// Cleanup result with at most six failures.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Cleanup {
+    /// Overall state.
+    pub state: CleanupState,
+    /// Every cleanup failure.
+    pub failures: Vec<Cause>,
+}
+
+/// One run's report.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct RunReport {
+    /// Case that ran.
+    pub case: Case,
+    /// Run number starting at 1.
+    pub run: u8,
+    /// Verdict of this run.
+    pub verdict: Verdict,
+    /// Stage of the verdict.
+    pub stage: Stage,
+    /// First failure.
+    pub cause: Cause,
+    /// Cleanup result.
+    pub cleanup: Cleanup,
+    /// Whole milliseconds by name, including `scheduling_delay`.
+    pub millis: BTreeMap<String, u64>,
+}
+
+/// Renders the prefixed, bounded JSON line.
+pub fn report_line(report: &RunReport) -> String {
+    let mut bounded = report.clone();
+    bounded.cleanup.failures.truncate(6);
+    bounded.millis.retain(|name, _| {
+        matches!(
+            name.as_str(),
+            "marker" | "terminal" | "replacement" | "interrupt_to_marker" | "scheduling_delay"
+        )
+    });
+    let payload = serde_json::to_string(&bounded)
+        .unwrap_or_else(|_| panic!("the fixed report fields must serialize"));
+    assert!(
+        payload.len() <= MAX_REPORT_BYTES,
+        "fixed report exceeds its bound"
+    );
+    format!("{REPORT_PREFIX}{payload}")
+}
+
+/// One process matching the fixture worker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WorkerProcess {
+    /// Process identifier.
+    pub pid: u32,
+    /// Kernel start time, which tells a reused PID apart.
+    pub start_time: u64,
+    /// Whether the process is stopped.
+    pub stopped: bool,
+}
+
+/// The fixed answers a preflight may depend on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Capabilities {
+    /// Reconnect attempts and backoffs can be observed.
+    pub observes_attempts: bool,
+    /// Signals can be bound to one process instance.
+    pub binds_signals: bool,
+}
+
+/// Signals the harness may send.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Signal {
+    /// SIGSTOP.
+    Stop,
+    /// SIGCONT.
+    Continue,
+}
+
+/// A started stream.
+pub struct StreamHandle {
+    /// Projections as delivered.
+    pub events: mpsc::UnboundedReceiver<TalosProbeEventDto>,
+    /// Resolves when the stream ends.
+    pub end: oneshot::Receiver<End>,
+}
+
+/// Result of one independent probe.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Probe {
+    /// A fresh snapshot was received.
+    pub fresh: bool,
+    /// That snapshot says the worker is running.
+    pub running: bool,
+}
+
+/// Every effect and observation of a case. Methods start work and return at
+/// once, so the runner bounds each wait and nothing blocks a timer.
+pub trait CaseWorld: Send + Sync + 'static {
+    /// Session that owns the stream.
+    fn session_id(&self) -> String;
+    /// Processes matching the fixture worker now.
+    fn worker_processes(&self) -> Vec<WorkerProcess>;
+    /// Whether [`start_signal`](Self::start_signal) meets both conditions:
+    /// delivery is bound to the matched instance with no gap in which another
+    /// process can take its PID, and once the call has returned or was
+    /// abandoned that signal can no longer land. Without it, the stall cases
+    /// are `pending` before any action.
+    fn binds_signals(&self) -> bool;
+    /// Starts a signal command for the matched `target` instance. It delivers to
+    /// exactly that instance or to nobody, and resolves `false` in the second
+    /// case. Dropping the receiver abandons the command: a signal not yet
+    /// delivered is then withdrawn. [`Signal::Continue`] is delivered or
+    /// refused before this call returns, so a resume whose receiver is dropped
+    /// at once still takes effect. A
+    /// panic here leaves no command outstanding, although the signal may already
+    /// have been delivered.
+    fn start_signal(&self, target: WorkerProcess, signal: Signal) -> oneshot::Receiver<bool>;
+    /// Starts the stream under test.
+    fn start_stream(&self) -> StreamHandle;
+    /// Requests cancellation of the stream; false if it owns none.
+    fn stop_stream(&self) -> bool;
+    /// Shuts the stream service down.
+    fn shutdown_stream(&self) -> oneshot::Receiver<()>;
+    /// Starts one probe on its own service.
+    fn start_probe(&self) -> oneshot::Receiver<Probe>;
+    /// Shuts the latest probe service down.
+    fn shutdown_probe(&self) -> oneshot::Receiver<()>;
+    /// Holds the driven work. It is awaited once per run, inside that work: right
+    /// after SIGSTOP or the reboot, or after the first projection when the case
+    /// is idle. The work has no limit of its own for it and nothing else in the
+    /// work proceeds before it resolves; only the work timer may abandon it.
+    /// The live adapter resolves it at once.
+    fn work_gate(&self) -> oneshot::Receiver<()>;
+}
+
+const SIGNAL_LIMIT: Duration = Duration::from_secs(2);
+const SHUTDOWN_LIMIT: Duration = Duration::from_secs(6);
+
+#[derive(Clone, Copy)]
+enum ResumeDuty {
+    None,
+    Owed(WorkerProcess),
+    Sent,
+    Confirmed,
+    Failed(Cause),
+}
+
+/// Holds duties outside the timed work, including any STOP that could still land.
+struct CaseOwner<'a> {
+    world: &'a dyn CaseWorld,
+    stop: Option<oneshot::Receiver<bool>>,
+    resume: ResumeDuty,
+    stop_unconfirmed: bool,
+    stream_started: bool,
+    scheduling_delay: Duration,
+}
+
+impl CaseOwner<'_> {
+    fn matching(&self, expected: WorkerProcess) -> Result<WorkerProcess, Cause> {
+        match self.world.worker_processes().as_slice() {
+            [current]
+                if current.pid == expected.pid && current.start_time == expected.start_time =>
+            {
+                Ok(*current)
+            }
+            _ => Err(Cause::IdentityChanged),
+        }
+    }
+
+    async fn suspend(&mut self) -> Result<(Instant, WorkerProcess), Cause> {
+        let workers = self.world.worker_processes();
+        let [worker] = workers.as_slice() else {
+            return Err(Cause::IdentityMismatch);
+        };
+        let worker = self.matching(*worker)?;
+        if worker.stopped {
+            return Err(Cause::AlreadyStopped);
+        }
+        self.resume = ResumeDuty::Owed(worker);
+        let at = Instant::now();
+        let stop = self
+            .stop
+            .insert(self.world.start_signal(worker, Signal::Stop));
+        let delivered = match timeout(SIGNAL_LIMIT, stop).await {
+            Ok(reply) => {
+                drop(self.stop.take());
+                if reply.is_err() {
+                    self.stop_unconfirmed = true;
+                }
+                reply.map_err(|_| Cause::StopCommandPending)?
+            }
+            Err(_) => return Err(Cause::StopCommandPending),
+        };
+        if !delivered {
+            return Err(Cause::ActionFailed);
+        }
+        self.wait_for_state(worker, true, Cause::ActionFailed)
+            .await?;
+        Ok((at, worker))
+    }
+
+    async fn wait_for_state(
+        &self,
+        worker: WorkerProcess,
+        stopped: bool,
+        missed: Cause,
+    ) -> Result<(), Cause> {
+        let deadline = Instant::now() + SIGNAL_LIMIT;
+        loop {
+            let now = Instant::now();
+            let matches = self.matching(worker)?.stopped == stopped;
+            if matches && Instant::now() <= deadline {
+                return Ok(());
+            }
+            if now >= deadline {
+                return Err(missed);
+            }
+            sleep_until(deadline.min(now + Duration::from_millis(100))).await;
+        }
+    }
+
+    async fn resume_worker(&mut self, mut stream: Option<&mut Capture>) -> Result<Instant, Cause> {
+        let ResumeDuty::Owed(worker) = self.resume else {
+            return Err(Cause::ResumeUnconfirmed);
+        };
+        let worker = self.matching(worker)?;
+        if let Some(capture) = stream.as_mut() {
+            if !worker.stopped {
+                return Err(Cause::BadResult);
+            }
+            capture.check_resume_boundary()?;
+        }
+        // Keep identity validation, both queue checks and dispatch in one poll.
+        self.resume = ResumeDuty::Sent;
+        let at = Instant::now();
+        let command = self.world.start_signal(worker, Signal::Continue);
+        let confirmation = async {
+            match timeout(SIGNAL_LIMIT, command).await {
+                Ok(Ok(true)) => {
+                    self.wait_for_state(worker, false, Cause::ResumeUnconfirmed)
+                        .await
+                }
+                Ok(Ok(false)) => Err(Cause::ResumeFailed),
+                _ => Err(Cause::ResumeCommandPending),
+            }
+        };
+        let result = match stream {
+            Some(capture) => capture.during(confirmation).await?,
+            None => confirmation.await,
+        };
+        self.resume = match result {
+            Ok(()) => ResumeDuty::Confirmed,
+            Err(cause) => ResumeDuty::Failed(cause),
+        };
+        result.map(|()| at)
+    }
+
+    async fn recover_worker(&mut self, deadline: Instant) -> Vec<Cause> {
+        let mut failures = Vec::new();
+        if let Some(command) = self.stop.as_mut() {
+            let settled = timeout_at(deadline - Duration::from_secs(30), command).await;
+            // Withdraw any undelivered STOP before dispatching CONT.
+            drop(self.stop.take());
+            self.stop_unconfirmed = !matches!(settled, Ok(Ok(_)));
+        }
+        if self.stop_unconfirmed {
+            failures.push(Cause::StopCommandPending);
+        }
+        if matches!(self.resume, ResumeDuty::Owed(_)) {
+            let mut first_panic = true;
+            loop {
+                match AssertUnwindSafe(self.resume_worker(None))
+                    .catch_unwind()
+                    .await
+                {
+                    Ok(Ok(_)) => break,
+                    Ok(Err(cause)) => {
+                        self.resume = ResumeDuty::Failed(cause);
+                        break;
+                    }
+                    Err(_) => {
+                        if first_panic {
+                            failures.push(Cause::ResumeUnconfirmed);
+                            first_panic = false;
+                            if matches!(self.resume, ResumeDuty::Owed(_)) {
+                                continue;
+                            }
+                        }
+                        // A check that still panics leaves the duty owed for Drop.
+                        return failures;
+                    }
+                }
+            }
+        }
+        match self.resume {
+            ResumeDuty::Confirmed => {
+                failures.extend(confirm_running(self.world, deadline).await);
+            }
+            ResumeDuty::Failed(cause) => failures.push(cause),
+            ResumeDuty::Sent => failures.push(Cause::ResumeUnconfirmed),
+            ResumeDuty::None | ResumeDuty::Owed(_) => {}
+        }
+        failures
+    }
+
+    async fn cleanup(&mut self, deadline: Instant) -> Vec<Cause> {
+        let stream = if self.stream_started {
+            Some(self.world)
+        } else {
+            None
+        };
+        let (mut failures, stream_closed) = tokio::join!(self.recover_worker(deadline), async {
+            match stream {
+                Some(world) => service_closed(deadline, || world.shutdown_stream()).await,
+                None => true,
+            }
+        });
+        if !stream_closed {
+            failures.push(Cause::StreamShutdownTimeout);
+        }
+        failures
+    }
+}
+
+impl Drop for CaseOwner<'_> {
+    fn drop(&mut self) {
+        // Withdrawing a pending STOP precedes every emergency CONT.
+        drop(self.stop.take());
+        if let ResumeDuty::Owed(worker) = self.resume {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if let Ok(worker) = self.matching(worker) {
+                    self.resume = ResumeDuty::Sent;
+                    drop(self.world.start_signal(worker, Signal::Continue));
+                }
+            }));
+        }
+    }
+}
+
+async fn service_closed(
+    deadline: Instant,
+    shutdown: impl FnOnce() -> oneshot::Receiver<()>,
+) -> bool {
+    let close =
+        async { timeout_at(deadline.min(Instant::now() + SHUTDOWN_LIMIT), shutdown()).await };
+    matches!(AssertUnwindSafe(close).catch_unwind().await, Ok(Ok(Ok(()))))
+}
+
+async fn confirm_running(world: &dyn CaseWorld, deadline: Instant) -> Vec<Cause> {
+    loop {
+        let started = Instant::now();
+        if started >= deadline {
+            return vec![Cause::WorkerNotRunning];
+        }
+        let probe = async {
+            timeout_at(
+                deadline.min(started + Duration::from_secs(4)),
+                world.start_probe(),
+            )
+            .await
+        };
+        let result = AssertUnwindSafe(probe).catch_unwind().await;
+        let running = matches!(result, Ok(Ok(Ok(probe))) if probe.fresh && probe.running);
+        let closed = service_closed(deadline, || world.shutdown_probe()).await;
+        if !closed {
+            let mut failures = vec![Cause::ProbeShutdownTimeout];
+            if !running {
+                sleep_until(deadline).await;
+                failures.push(Cause::WorkerNotRunning);
+            }
+            return failures;
+        }
+        if result.is_err() {
+            return vec![Cause::WorkerNotRunning];
+        }
+        if running {
+            return Vec::new();
+        }
+        sleep_until(deadline.min(started + Duration::from_secs(1))).await;
+    }
+}
+
+struct Capture {
+    handle: StreamHandle,
+    origin: Instant,
+    events: Vec<Received>,
+    advanced: usize,
+    end: Option<Ended>,
+    projections_open: bool,
+}
+
+impl Capture {
+    fn timeline<'a>(&'a self, session_id: &'a str) -> Timeline<'a> {
+        Timeline {
+            session_id,
+            events: &self.events,
+            end: self.end.as_ref(),
+        }
+    }
+
+    async fn receive(&mut self) -> Result<(), Cause> {
+        loop {
+            tokio::select! {
+                biased;
+                projected = self.handle.events.recv(), if self.projections_open => {
+                    let Some(event) = projected else {
+                        self.projections_open = false;
+                        continue;
+                    };
+                    if self.events.len() >= MAX_EVENTS {
+                        return Err(Cause::BadResult);
+                    }
+                    self.events.push(Received { at: self.origin.elapsed(), event });
+                    return Ok(());
+                }
+                ended = &mut self.handle.end, if self.end.is_none() => {
+                    self.end = Some(Ended {
+                        at: self.origin.elapsed(),
+                        end: ended.map_err(|_| Cause::BadResult)?,
+                    });
+                    return Ok(());
+                }
+                else => return pending().await,
+            }
+        }
+    }
+
+    async fn during<F: Future>(&mut self, work: F) -> Result<F::Output, Cause> {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                result = self.receive() => result?,
+                result = &mut work => return Ok(result),
+            }
+        }
+    }
+
+    async fn advance(&mut self, deadline: Instant, delay: &mut Duration) -> Result<bool, Cause> {
+        loop {
+            if self.advanced < self.events.len() {
+                self.advanced += 1;
+                return Ok(true);
+            }
+            if self.end.is_some() {
+                return Ok(false);
+            }
+            tokio::select! {
+                biased;
+                result = self.receive() => result?,
+                () = sleep_until(deadline) => {
+                    *delay = (*delay).max(Instant::now().saturating_duration_since(deadline));
+                    return Ok(false);
+                }
+            }
+        }
+    }
+
+    fn check_resume_boundary(&mut self) -> Result<(), Cause> {
+        let projection = self.handle.events.try_recv();
+        let ended = self.end.is_some()
+            || !matches!(
+                self.handle.end.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            );
+        if self.advanced != self.events.len()
+            || !matches!(projection, Err(mpsc::error::TryRecvError::Empty))
+            || ended
+        {
+            return Err(Cause::BadResult);
+        }
+        Ok(())
+    }
+
+    async fn stop(&mut self, owner: &mut CaseOwner<'_>) -> Result<(), Cause> {
+        let requested = self.origin.elapsed();
+        if !owner.world.stop_stream() {
+            return Err(Cause::ActionFailed);
+        }
+        let limit = requested + Duration::from_secs(5);
+        while self
+            .advance(self.origin + limit, &mut owner.scheduling_delay)
+            .await?
+        {}
+        match self.end.as_ref() {
+            Some(Ended {
+                at,
+                end: End::Cancelled | End::Clean,
+            }) if *at <= limit => Ok(()),
+            _ => Err(Cause::BadResult),
+        }
+    }
+}
+
+async fn work(owner: &mut CaseOwner<'_>, case: Case) -> Result<Judged, Cause> {
+    let origin = Instant::now();
+    let session_id = owner.world.session_id();
+    owner.stream_started = true;
+    let mut stream = Capture {
+        handle: owner.world.start_stream(),
+        origin,
+        events: Vec::new(),
+        advanced: 0,
+        end: None,
+        projections_open: true,
+    };
+    stream
+        .advance(
+            origin + Duration::from_secs(30),
+            &mut owner.scheduling_delay,
+        )
+        .await?;
+    let first = stream.events.first().ok_or(Cause::BadResult)?;
+    if first.at > Duration::from_secs(30) || !evidence::initial(&first.event, &session_id) {
+        return Err(Cause::BadResult);
+    }
+    let mut current = first.at;
+    if case == Case::Idle {
+        stream
+            .during(owner.world.work_gate())
+            .await?
+            .map_err(|_| Cause::ActionFailed)?;
+        let until = current + Duration::from_secs(65);
+        while stream
+            .advance(origin + until, &mut owner.scheduling_delay)
+            .await?
+        {}
+        let verdict = evidence::judge_idle(stream.timeline(&session_id), until);
+        if verdict != Verdict::Failed {
+            stream.stop(owner).await?;
+        }
+        return Ok(Judged {
+            verdict,
+            millis: BTreeMap::new(),
+        });
+    }
+
+    let (interrupted, worker) = stream.during(owner.suspend()).await??;
+    stream
+        .during(owner.world.work_gate())
+        .await?
+        .map_err(|_| Cause::ActionFailed)?;
+    loop {
+        let limit = current + Duration::from_secs(50);
+        if !stream
+            .advance(origin + limit, &mut owner.scheduling_delay)
+            .await?
+        {
+            return Err(if stream.end.is_some() {
+                Cause::BadResult
+            } else {
+                Cause::MarkerMissing
+            });
+        }
+        let event = &stream.events[stream.advanced - 1];
+        if event.at > limit {
+            return Err(Cause::MarkerMissing);
+        }
+        if event.event.state == TalosProbeState::Stale {
+            break;
+        }
+        current = event.at;
+    }
+    if case == Case::StallResume {
+        let resumed = owner.resume_worker(Some(&mut stream)).await?;
+        stream
+            .advance(
+                resumed + Duration::from_secs(20),
+                &mut owner.scheduling_delay,
+            )
+            .await?;
+        let judged = evidence::judge_resume(
+            stream.timeline(&session_id),
+            interrupted - origin,
+            resumed - origin,
+        );
+        if judged.verdict != Verdict::Failed {
+            stream.stop(owner).await?;
+        }
+        Ok(judged)
+    } else {
+        let limit = origin + current + Duration::from_secs(97);
+        while stream.advance(limit, &mut owner.scheduling_delay).await? {}
+        if !owner.matching(worker)?.stopped {
+            return Err(Cause::BadResult);
+        }
+        Ok(evidence::judge_exhaustion(
+            stream.timeline(&session_id),
+            interrupted - origin,
+        ))
+    }
+}
+
+/// Decides whether the evidence required by this case can be gathered.
+pub(super) fn preflight(case: Case, capabilities: Capabilities) -> Option<RunReport> {
+    let cause = match case {
+        Case::StallExhaustion | Case::StallResume if !capabilities.binds_signals => {
+            Cause::SignalsUnbound
+        }
+        Case::Reboot | Case::Cancellation if !capabilities.observes_attempts => {
+            Cause::AttemptsUnobserved
+        }
+        _ => return None,
+    };
+    Some(RunReport {
+        case,
+        run: 1,
+        verdict: Verdict::Pending,
+        stage: Stage::Preflight,
+        cause,
+        cleanup: Cleanup {
+            state: CleanupState::Resolved,
+            failures: Vec::new(),
+        },
+        millis: BTreeMap::new(),
+    })
+}
+
+/// Drives the approved synthetic cases with separate work and cleanup limits.
+pub(super) async fn run(world: &dyn CaseWorld, case: Case) -> RunReport {
+    let mut owner = CaseOwner {
+        world,
+        stop: None,
+        resume: ResumeDuty::None,
+        stop_unconfirmed: false,
+        stream_started: false,
+        scheduling_delay: Duration::ZERO,
+    };
+    let (work_limit, cleanup_limit) = match case {
+        Case::Idle => (105, 15),
+        _ => (140, 280),
+    };
+    let capabilities = catch_unwind(AssertUnwindSafe(|| Capabilities {
+        observes_attempts: false,
+        binds_signals: matches!(case, Case::StallExhaustion | Case::StallResume)
+            && world.binds_signals(),
+    }));
+    let driven = match capabilities {
+        Ok(capabilities) => {
+            if let Some(report) = preflight(case, capabilities) {
+                return report;
+            }
+            AssertUnwindSafe(timeout(
+                Duration::from_secs(work_limit),
+                work(&mut owner, case),
+            ))
+            .catch_unwind()
+            .await
+        }
+        Err(panic) => Err(panic),
+    };
+    let (mut verdict, mut stage, mut cause, mut millis) = match driven {
+        Ok(Ok(Ok(judged))) => {
+            let cause = if judged.verdict == Verdict::Failed {
+                Cause::BadResult
+            } else {
+                Cause::None
+            };
+            (judged.verdict, Stage::Judge, cause, judged.millis)
+        }
+        Ok(Ok(Err(cause))) => (Verdict::Failed, Stage::Work, cause, BTreeMap::new()),
+        Ok(Err(_)) => (
+            Verdict::Failed,
+            Stage::Work,
+            Cause::WorkTimeout,
+            BTreeMap::new(),
+        ),
+        Err(_) => (
+            Verdict::Failed,
+            Stage::Work,
+            Cause::WorkPanicked,
+            BTreeMap::new(),
+        ),
+    };
+    evidence::measure(&mut millis, "scheduling_delay", owner.scheduling_delay);
+    let failures = owner
+        .cleanup(Instant::now() + Duration::from_secs(cleanup_limit))
+        .await;
+    let state = if let Some(&first) = failures.first() {
+        if cause == Cause::None {
+            stage = Stage::Cleanup;
+            cause = first;
+        }
+        verdict = Verdict::Failed;
+        CleanupState::Unresolved
+    } else {
+        CleanupState::Resolved
+    };
+    RunReport {
+        case,
+        run: 1,
+        verdict,
+        stage,
+        cause,
+        cleanup: Cleanup { state, failures },
+        millis,
+    }
+}

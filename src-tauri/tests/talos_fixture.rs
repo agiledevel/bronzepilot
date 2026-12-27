@@ -25,7 +25,18 @@ use bronzepilot::{
     talos::{self, TalosSessionStore},
 };
 use serde::Deserialize;
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+};
 use zeroize::Zeroizing;
+
+#[path = "support/talos_stream_evidence.rs"]
+mod evidence;
+#[path = "support/talos_fixture_ownership.rs"]
+mod ownership;
+#[path = "support/talos_stream_contract.rs"]
+mod stream_contract;
 
 const MANIFEST_ENV: &str = "BRONZEPILOT_FIXTURE_MANIFEST";
 const TALOSCONFIG_ENV: &str = "BRONZEPILOT_FIXTURE_TALOSCONFIG";
@@ -738,17 +749,13 @@ fn worker_node(fixture: &Fixture) -> String {
         .clone()
 }
 
-fn worker_machine_name(fixture: &Fixture) -> String {
-    format!("{}-worker-1", fixture.manifest.fixture_id)
-}
-
-/// Resolves this fixture's worker QEMU process by its state directory and
-/// machine name. Requiring one match prevents signals from reaching any other VM.
-fn worker_qemu_pid(fixture: &Fixture) -> u32 {
-    let machine = worker_machine_name(fixture);
+/// Matches the fixture's worker by QEMU command, state directory and machine name.
+fn worker_processes(state_dir: &str, machine: &str) -> Vec<ownership::WorkerProcess> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
     let mut matches = Vec::new();
-    for entry in std::fs::read_dir("/proc").unwrap_or_else(|_| panic!("/proc must be readable")) {
-        let Ok(entry) = entry else { continue };
+    for entry in entries.flatten() {
         let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
             continue;
         };
@@ -757,69 +764,31 @@ fn worker_qemu_pid(fixture: &Fixture) -> u32 {
         };
         let command = command.replace('\0', " ");
         if command.contains("qemu-system")
-            && command.contains(&fixture.manifest.state_dir)
-            && command.contains(&machine)
+            && command.contains(state_dir)
+            && command.contains(machine)
         {
-            matches.push(pid);
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+                return Vec::new();
+            };
+            let Some((_, fields)) = stat.rsplit_once(") ") else {
+                return Vec::new();
+            };
+            let mut fields = fields.split_whitespace();
+            let stopped = matches!(fields.next(), Some("T" | "t"));
+            let Some(start_time) = fields.nth(18).and_then(|field| field.parse().ok()) else {
+                return Vec::new();
+            };
+            matches.push(ownership::WorkerProcess {
+                pid,
+                start_time,
+                stopped,
+            });
+            if matches.len() == 2 {
+                break;
+            }
         }
     }
-    assert_eq!(
-        matches.len(),
-        1,
-        "exactly one QEMU process must match state {} and machine {machine}",
-        fixture.manifest.state_dir
-    );
-    matches[0]
-}
-
-fn signal_worker_qemu(fixture: &Fixture, signal: &str) -> u32 {
-    let pid = worker_qemu_pid(fixture);
-    let output = std::process::Command::new("sudo")
-        .args(["-n", "kill", &format!("-{signal}"), &pid.to_string()])
-        .output()
-        .unwrap_or_else(|_| panic!("sudo must signal the identified worker QEMU process"));
-    assert!(
-        output.status.success(),
-        "SIG{signal} of worker QEMU {pid} must be accepted: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    println!("worker QEMU {pid} received SIG{signal}");
-    pid
-}
-
-/// Owns a suspended worker and resumes it on every drop path.
-struct SuspendedWorker {
-    pid: u32,
-}
-
-impl SuspendedWorker {
-    fn stop(fixture: &Fixture) -> Self {
-        Self {
-            pid: signal_worker_qemu(fixture, "STOP"),
-        }
-    }
-
-    fn resume(&self) {
-        let output = std::process::Command::new("sudo")
-            .args(["-n", "kill", "-CONT", &self.pid.to_string()])
-            .output()
-            .unwrap_or_else(|_| panic!("sudo must resume the identified worker QEMU process"));
-        assert!(
-            output.status.success(),
-            "SIGCONT of worker QEMU {} must be accepted: {}",
-            self.pid,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        println!("worker QEMU {} resumed", self.pid);
-    }
-}
-
-impl Drop for SuspendedWorker {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("sudo")
-            .args(["-n", "kill", "-CONT", &self.pid.to_string()])
-            .output();
-    }
+    matches
 }
 
 /// Reboots the fixture's worker through its admin identity: the allowlisted
@@ -1002,230 +971,218 @@ async fn wait_for_first_projection(
     }
 }
 
-#[tokio::test]
-#[ignore = "requires the allowlisted disposable Talos fixture"]
-async fn live_stall_exhausts_while_the_worker_is_suspended() {
+struct LiveProbe {
+    service: Arc<HelperService>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for LiveProbe {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+struct LiveWorld {
+    helper: PathBuf,
+    input: Arc<TalosProbeInput>,
+    state_dir: String,
+    machine: String,
+    stream: Mutex<Option<LiveProbe>>,
+    probe: Mutex<Option<LiveProbe>>,
+}
+
+impl LiveWorld {
+    fn start(
+        &self,
+        slot: &Mutex<Option<LiveProbe>>,
+        receive: impl FnMut(TalosProbeEventDto) -> Result<(), ()> + Send + 'static,
+        end: Option<oneshot::Sender<evidence::End>>,
+    ) {
+        let service = Arc::new(HelperService::default());
+        let client = Arc::clone(&service);
+        let helper = self.helper.clone();
+        let input = Arc::clone(&self.input);
+        let task = tokio::spawn(async move {
+            let result = client
+                .talos_probe(
+                    &helper,
+                    Zeroizing::new(input.config.to_vec()),
+                    input.endpoints.clone(),
+                    input.node.clone(),
+                    input.session_id.clone(),
+                    receive,
+                )
+                .await;
+            if let Some(end) = end {
+                let ended = match result {
+                    Ok(()) => evidence::End::Clean,
+                    Err(error) => evidence::End::Failed(error.code),
+                };
+                let _ = end.send(ended);
+            }
+        });
+        *slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(LiveProbe { service, task });
+    }
+
+    fn shutdown(slot: &Mutex<Option<LiveProbe>>) -> oneshot::Receiver<()> {
+        let probe = slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let (mut finished, result) = oneshot::channel();
+        tokio::spawn(async move {
+            if let Some(mut probe) = probe {
+                tokio::select! {
+                    () = finished.closed() => return,
+                    () = probe.service.shutdown() => {}
+                }
+                tokio::select! {
+                    () = finished.closed() => return,
+                    _ = &mut probe.task => {}
+                }
+            }
+            let _ = finished.send(());
+        });
+        result
+    }
+}
+
+impl ownership::CaseWorld for LiveWorld {
+    fn session_id(&self) -> String {
+        self.input.session_id.clone()
+    }
+
+    fn worker_processes(&self) -> Vec<ownership::WorkerProcess> {
+        worker_processes(&self.state_dir, &self.machine)
+    }
+
+    fn binds_signals(&self) -> bool {
+        live_binds_signals()
+    }
+
+    fn start_signal(
+        &self,
+        _worker: ownership::WorkerProcess,
+        _signal: ownership::Signal,
+    ) -> oneshot::Receiver<bool> {
+        let (reply, result) = oneshot::channel();
+        let _ = reply.send(false);
+        result
+    }
+
+    fn start_stream(&self) -> ownership::StreamHandle {
+        let (projections, events) = mpsc::unbounded_channel();
+        let (finished, end) = oneshot::channel();
+        let mut received = 0;
+        self.start(
+            &self.stream,
+            move |event| {
+                if received > evidence::MAX_EVENTS {
+                    return Err(());
+                }
+                received += 1;
+                projections.send(event).map_err(|_| ())
+            },
+            Some(finished),
+        );
+        ownership::StreamHandle { events, end }
+    }
+
+    fn stop_stream(&self) -> bool {
+        self.stream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|probe| probe.service.stop_talos_probe(&self.input.session_id))
+    }
+
+    fn shutdown_stream(&self) -> oneshot::Receiver<()> {
+        Self::shutdown(&self.stream)
+    }
+
+    fn start_probe(&self) -> oneshot::Receiver<ownership::Probe> {
+        let (sender, result) = oneshot::channel();
+        let mut sender = Some(sender);
+        let session = self.input.session_id.clone();
+        self.start(
+            &self.probe,
+            move |event| {
+                if evidence::initial(&event, &session)
+                    && let Some(sender) = sender.take()
+                {
+                    let _ = sender.send(ownership::Probe {
+                        fresh: true,
+                        running: event.stage.as_deref() == Some("running"),
+                    });
+                }
+                Ok(())
+            },
+            None,
+        );
+        result
+    }
+
+    fn shutdown_probe(&self) -> oneshot::Receiver<()> {
+        Self::shutdown(&self.probe)
+    }
+
+    fn work_gate(&self) -> oneshot::Receiver<()> {
+        let (reply, result) = oneshot::channel();
+        let _ = reply.send(());
+        result
+    }
+}
+
+async fn live_stream_body(case: ownership::Case) {
     let _serial = LIVE_SERIAL.lock().await;
     let fixture = fixture();
     let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
-    let service = HelperService::default();
-    let worker = worker_node(&fixture);
     let worker_input = store
-        .probe_input(&input.session_id, &worker)
+        .probe_input(&input.session_id, &worker_node(&fixture))
         .unwrap_or_else(|_| panic!("the worker node must be selectable"));
-    let collector = Collector::default();
-    let session_id = worker_input.session_id.clone();
-    let stream = service.talos_probe(
-        &fixture.helper,
-        Zeroizing::new(worker_input.config.to_vec()),
-        worker_input.endpoints.clone(),
-        worker_input.node.clone(),
-        session_id.clone(),
-        collector.sink(),
-    );
-    tokio::pin!(stream);
-    wait_for_first_projection(&mut stream, &collector).await;
-    let last_projection = tokio::time::Instant::now();
-    let suspended = SuspendedWorker::stop(&fixture);
+    let world = Arc::new(LiveWorld {
+        machine: format!("{}-worker-1", fixture.manifest.fixture_id),
+        state_dir: fixture.manifest.state_dir,
+        helper: fixture.helper,
+        input: Arc::new(worker_input),
+        stream: Mutex::default(),
+        probe: Mutex::default(),
+    });
+    for report in run_case(world, case).await {
+        publish_report(&report);
+    }
+}
 
-    // Five seconds covers scheduling under the fixture's four-VM load and the
-    // collector's 50 ms poll interval while keeping margin small relative to
-    // the 45-second detection bound. The stale marker must precede any terminal
-    // outcome, so a stream that ends first is a decision-0013 deviation.
-    let stale_at = tokio::select! {
-        biased;
-        result = &mut stream => panic!("the stream ended before the stale marker: {result:?}"),
-        at = collector.wait_for_stale(Duration::from_secs(50)) => at,
-    };
-    assert!(stale_at.duration_since(last_projection) <= Duration::from_secs(50));
-    let elapsed = tokio::time::Instant::now().duration_since(last_projection);
-    let terminal_budget = Duration::from_secs(97).saturating_sub(elapsed);
-    let result = tokio::time::timeout(terminal_budget, &mut stream).await
-        .unwrap_or_else(|_| panic!("stalled stream must terminate within 92 seconds plus 5 seconds of scheduling margin"));
-    let error = result
-        .err()
-        .unwrap_or_else(|| panic!("a held worker suspension must exhaust the reconnect budget"));
-    assert_eq!(error.code, "TALOS_UNAVAILABLE", "{}", describe(&error));
-    let events = collector.snapshot();
-    let stale_at_index = events
-        .iter()
-        .position(|event| event.state == TalosProbeState::Stale)
-        .unwrap_or_else(|| panic!("the stalled stream must emit a stale marker"));
-    assert!(
-        events
-            .iter()
-            .skip(stale_at_index + 1)
-            .all(|event| event.state != TalosProbeState::Healthy),
-        "no projection may be current after stale: {events:?}"
-    );
-    println!(
-        "suspended worker: stale after {:?}, terminal after {:?}: {}",
-        stale_at.duration_since(last_projection),
-        tokio::time::Instant::now().duration_since(last_projection),
-        describe(&error)
-    );
+async fn stall_exhaustion_body() {
+    live_stream_body(ownership::Case::StallExhaustion).await;
+}
 
-    suspended.resume();
-    wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
-    service.shutdown().await;
+async fn stall_resume_body() {
+    live_stream_body(ownership::Case::StallResume).await;
+}
+
+async fn idle_body() {
+    live_stream_body(ownership::Case::Idle).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the allowlisted disposable Talos fixture"]
+async fn live_stall_exhausts_while_the_worker_is_suspended() {
+    live_entry(ownership::Case::StallExhaustion, stall_exhaustion_body).await;
 }
 
 #[tokio::test]
 #[ignore = "requires the allowlisted disposable Talos fixture"]
 async fn live_stall_recovers_when_the_worker_resumes() {
-    let _serial = LIVE_SERIAL.lock().await;
-    let fixture = fixture();
-    let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
-    let service = HelperService::default();
-    let worker = worker_node(&fixture);
-    let worker_input = store
-        .probe_input(&input.session_id, &worker)
-        .unwrap_or_else(|_| panic!("the worker node must be selectable"));
-    let collector = Collector::default();
-    let session_id = worker_input.session_id.clone();
-    let stream = service.talos_probe(
-        &fixture.helper,
-        Zeroizing::new(worker_input.config.to_vec()),
-        worker_input.endpoints.clone(),
-        worker_input.node.clone(),
-        session_id.clone(),
-        collector.sink(),
-    );
-    tokio::pin!(stream);
-    wait_for_first_projection(&mut stream, &collector).await;
-    let suspended = SuspendedWorker::stop(&fixture);
-    tokio::select! {
-        biased;
-        result = &mut stream => panic!("the stream ended before the stale marker: {result:?}"),
-        _stale_at = collector.wait_for_stale(Duration::from_secs(50)) => {}
-    }
-    suspended.resume();
-
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    let snapshot = loop {
-        if let Some(snapshot) = collector.snapshot().into_iter().find(|event| {
-            event.snapshot && event.state == TalosProbeState::Healthy && event.sequence != "0"
-        }) {
-            break snapshot;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the resumed worker must deliver a replacement snapshot"
-        );
-        tokio::select! {
-            biased;
-            result = &mut stream => panic!("the stream ended before the replacement snapshot: {result:?}"),
-            () = tokio::time::sleep(Duration::from_millis(50)) => {}
-        }
-    };
-    let events = collector.snapshot();
-    let stale_index = events
-        .iter()
-        .position(|event| event.state == TalosProbeState::Stale)
-        .unwrap_or_else(|| panic!("the interruption must mark the projection stale"));
-    let previous = events
-        .get(stale_index.saturating_sub(1))
-        .unwrap_or_else(|| panic!("the stale marker must follow a projection"));
-    let sequence = previous
-        .sequence
-        .parse::<u64>()
-        .unwrap_or_else(|_| panic!("decimal sequence"));
-    let generation = previous
-        .generation
-        .parse::<u64>()
-        .unwrap_or_else(|_| panic!("decimal generation"));
-    assert_eq!(
-        snapshot
-            .generation
-            .parse::<u64>()
-            .unwrap_or_else(|_| panic!("decimal generation")),
-        generation + 1
-    );
-    assert_eq!(
-        snapshot
-            .sequence
-            .parse::<u64>()
-            .unwrap_or_else(|_| panic!("decimal sequence")),
-        sequence + 1
-    );
-    assert_eq!(snapshot.session_id, session_id);
-    assert!(
-        service.stop_talos_probe(&session_id),
-        "the owning session must release its recovered stream"
-    );
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), &mut stream)
-            .await
-            .unwrap_or_else(|_| panic!("the recovered stream must cancel promptly"))
-            .is_ok()
-    );
-    wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
-    println!(
-        "resumed worker recovered under generation {} with sequence {}",
-        snapshot.generation, snapshot.sequence
-    );
-    service.shutdown().await;
+    live_entry(ownership::Case::StallResume, stall_resume_body).await;
 }
 
 #[tokio::test]
 #[ignore = "requires the allowlisted disposable Talos fixture"]
 async fn live_idle_stream_stays_current() {
-    let _serial = LIVE_SERIAL.lock().await;
-    let fixture = fixture();
-    let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
-    let service = HelperService::default();
-    let worker = worker_node(&fixture);
-    let worker_input = store
-        .probe_input(&input.session_id, &worker)
-        .unwrap_or_else(|_| panic!("the worker node must be selectable"));
-    let collector = Collector::default();
-    let session_id = worker_input.session_id.clone();
-    let stream = service.talos_probe(
-        &fixture.helper,
-        Zeroizing::new(worker_input.config.to_vec()),
-        worker_input.endpoints.clone(),
-        worker_input.node.clone(),
-        session_id.clone(),
-        collector.sink(),
-    );
-    tokio::pin!(stream);
-    wait_for_first_projection(&mut stream, &collector).await;
-    let observation = async { tokio::time::sleep(Duration::from_secs(65)).await };
-    tokio::select! {
-        result = &mut stream => panic!("an idle healthy stream ended: {result:?}"),
-        () = observation => {}
-    }
-    let events = collector.snapshot();
-    assert!(
-        events
-            .iter()
-            .all(|event| event.state == TalosProbeState::Healthy),
-        "idle stream must remain current: {events:?}"
-    );
-    let sequences = events
-        .iter()
-        .map(|event| {
-            event
-                .sequence
-                .parse::<u64>()
-                .unwrap_or_else(|_| panic!("decimal sequence"))
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        sequences.windows(2).all(|pair| pair[1] >= pair[0]),
-        "sequence must never go backwards: {sequences:?}"
-    );
-    assert!(
-        service.stop_talos_probe(&session_id),
-        "the owning session must release the idle stream"
-    );
-    assert!(
-        tokio::time::timeout(Duration::from_secs(5), &mut stream)
-            .await
-            .unwrap_or_else(|_| panic!("the idle stream must cancel promptly"))
-            .is_ok()
-    );
-    service.shutdown().await;
+    live_entry(ownership::Case::Idle, idle_body).await;
 }
 
 /// Asserts the real status changes and stale identity in the reboot row, then
@@ -1290,6 +1247,10 @@ fn event_timeline(events: &[TalosProbeEventDto]) -> String {
 #[tokio::test]
 #[ignore = "requires the allowlisted disposable Talos fixture"]
 async fn live_reboot_asserts_outcome_against_measured_outage() {
+    live_entry(ownership::Case::Reboot, legacy_reboot_body).await;
+}
+
+async fn legacy_reboot_body() {
     let _serial = LIVE_SERIAL.lock().await;
     let fixture = fixture();
     let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
@@ -1477,6 +1438,10 @@ async fn live_reboot_asserts_outcome_against_measured_outage() {
 #[tokio::test]
 #[ignore = "requires the allowlisted disposable Talos fixture"]
 async fn live_cancellation_during_reconnect_ends_promptly() {
+    live_entry(ownership::Case::Cancellation, legacy_cancellation_body).await;
+}
+
+async fn legacy_cancellation_body() {
     let _serial = LIVE_SERIAL.lock().await;
     let fixture = fixture();
     let (store, input) = import(&fixture, &fixture.config, &fixture.manifest.context_name);
@@ -1534,6 +1499,64 @@ async fn live_cancellation_during_reconnect_ends_promptly() {
 
     wait_for_worker_running(&fixture, &service, &store, &input.session_id, &worker).await;
     service.shutdown().await;
+}
+
+/// Runs one stream case against `world` and returns its report. It never
+/// unwinds: a panic in the driven work becomes a report after cleanup, and a
+/// run with unresolved cleanup is never `pass`. `Reboot` and `Cancellation`
+/// are `pending` at `preflight` with `attempts_unobserved` and no action.
+async fn run_case(
+    world: Arc<dyn ownership::CaseWorld>,
+    case: ownership::Case,
+) -> Vec<ownership::RunReport> {
+    vec![ownership::run(world.as_ref(), case).await]
+}
+
+/// Whether the live adapter can observe reconnect attempts.
+fn live_observes_attempts() -> bool {
+    false
+}
+
+/// Whether the live adapter can bind a signal to one process instance.
+fn live_binds_signals() -> bool {
+    false
+}
+
+/// The guard decides from the case and capabilities before calling the body.
+async fn enter_live<F: std::future::Future<Output = ()>>(
+    case: ownership::Case,
+    capabilities: ownership::Capabilities,
+    body: impl FnOnce() -> F,
+) -> Result<(), ownership::RunReport> {
+    if let Some(report) = ownership::preflight(case, capabilities) {
+        return Err(report);
+    }
+    body().await;
+    Ok(())
+}
+
+fn publish_report(report: &ownership::RunReport) {
+    println!("{}", ownership::report_line(report));
+    if report.verdict != evidence::Verdict::Pass {
+        panic!(
+            "{}",
+            serde_json::json!([report.case, report.stage, report.cause])
+        );
+    }
+}
+
+/// A refused live entry emits the bounded report before failing.
+async fn live_entry<F: std::future::Future<Output = ()>>(
+    case: ownership::Case,
+    body: impl FnOnce() -> F,
+) {
+    let capabilities = ownership::Capabilities {
+        observes_attempts: live_observes_attempts(),
+        binds_signals: live_binds_signals(),
+    };
+    if let Err(report) = enter_live(case, capabilities, body).await {
+        publish_report(&report);
+    }
 }
 
 #[cfg(test)]
