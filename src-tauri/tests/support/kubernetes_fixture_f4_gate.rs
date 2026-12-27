@@ -154,6 +154,21 @@ pub(super) trait GateEnvironment {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Refused;
 
+/// Inspection frame errors distinguish proven refusal from uncertain effects.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum FrameError {
+    /// A refusal or settled unsuccessful inspection.
+    Refused,
+    /// Inspection may have started without confirmed settlement.
+    Unresolved,
+}
+
+impl From<Refused> for FrameError {
+    fn from(_: Refused) -> Self {
+        Self::Refused
+    }
+}
+
 /// Gate outcome when a reset may have started but did not settle.
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Unresolved;
@@ -212,7 +227,7 @@ impl Gate {
         &mut self,
         frame: &[u8],
         env: &mut E,
-    ) -> Result<Vec<u8>, Refused> {
+    ) -> Result<Vec<u8>, FrameError> {
         match mem::replace(&mut self.0, State::Closed) {
             State::Initial if frame == INSPECT => {
                 let (frame, receipt) = inspect(env).await?;
@@ -227,7 +242,7 @@ impl Gate {
                 self.0 = State::PendingEof(receipt);
                 Ok(Vec::new())
             }
-            _ => Err(Refused),
+            _ => Err(FrameError::Refused),
         }
     }
 

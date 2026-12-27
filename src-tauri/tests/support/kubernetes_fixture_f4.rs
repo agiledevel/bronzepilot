@@ -46,9 +46,13 @@ pub(super) trait Transport {
     /// Sends one complete frame and receives the corresponding bounded reply.
     async fn exchange(&mut self, frame: &[u8]) -> Result<Vec<u8>, TransportError>;
     /// Writes the commit without waiting for a response.
-    async fn send_commit(&mut self, frame: &[u8]) -> Result<(), TransportError>;
+    async fn send_commit(
+        &mut self,
+        frame: &[u8],
+        guard: &DispatchGuard,
+    ) -> Result<(), TransportError>;
     /// Half-closes the request direction and waits for terminal bytes and EOF.
-    async fn finish(&mut self) -> Result<Terminal, TransportError>;
+    async fn finish(&mut self, guard: &DispatchGuard) -> Result<Terminal, TransportError>;
     /// Close the one owned connection on success, failure or cancellation.
     fn close(&mut self) {}
 }
@@ -100,10 +104,30 @@ impl<T: Transport> Client<T> {
     }
 }
 
+/// Fixed supervisor evidence records, independent of count stderr and authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EvidenceRecord {
+    /// The one named reader cutoff result.
+    Cutoff(super::command::ReaderCutoff),
+    /// The still-owned reader join exceeded five seconds.
+    JoinOverdue,
+}
+
 /// Lifecycle operations used after a possibly dispatched reset.
 pub(super) trait UnresolvedLifecycle {
     /// One owned join future, independent of the lifecycle's mutable borrow.
     type Join: std::future::Future<Output = ()>;
+
+    /// Reserve bounded one-way evidence before the authority is armed.
+    fn reserve_evidence(&mut self, _records: usize, _max_bytes: usize) -> Result<(), ()> {
+        Err(())
+    }
+    /// Emit one fixed record to the independently drained supervisor sink.
+    fn emit_evidence(&mut self, _record: EvidenceRecord) -> Result<(), ()> {
+        Err(())
+    }
+    /// Escalate supervisor attention if evidence cannot be delivered.
+    fn evidence_lost(&mut self) {}
 
     /// Permanently closes dispatch and requests the named reader cutoff once.
     fn stop_and_cutoff(
@@ -216,7 +240,7 @@ mod linux {
         net::{UnixStream, unix::pipe::Sender},
     };
 
-    use super::{FRAME_SIZE, ReportIo, Terminal, Transport, TransportError};
+    use super::{DispatchGuard, FRAME_SIZE, ReportIo, Terminal, Transport, TransportError};
 
     const ROOT: &str = "/var/tmp/tpc4";
     const GUARD: &str = "/var/tmp/tpc4/guard";
@@ -400,7 +424,11 @@ mod linux {
             Ok(reply.into())
         }
 
-        async fn send_commit(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+        async fn send_commit(
+            &mut self,
+            frame: &[u8],
+            _guard: &DispatchGuard,
+        ) -> Result<(), TransportError> {
             let stream = self.ready(TransportError::Refused)?;
             // There can be no early data after a complete COUNTED frame.
             match stream.try_read(&mut [0]) {
@@ -413,7 +441,7 @@ mod linux {
                 .map_err(|_| TransportError::Unresolved)
         }
 
-        async fn finish(&mut self) -> Result<Terminal, TransportError> {
+        async fn finish(&mut self, _guard: &DispatchGuard) -> Result<Terminal, TransportError> {
             let error = TransportError::Unresolved;
             let stream = self.ready(error)?;
             stream.shutdown().await.map_err(|_| error)?;
@@ -488,3 +516,49 @@ mod linux {
 
 #[cfg(target_os = "linux")]
 pub(super) use linux::{LiveReport, LiveTransport};
+
+/// The unrenewable absolute transport deadline and cancellation state.
+pub(super) struct DispatchGuard {
+    /// Unrenewable monotonic absolute deadline for this invocation.
+    pub(super) deadline: tokio::time::Instant,
+    /// Cancellation, if owned by the invocation.
+    pub(super) cancel: Option<tokio::sync::watch::Receiver<bool>>,
+}
+
+/// Injectable effect boundary shared by guarded writes and shutdown.
+pub(super) trait DeadlineIo {
+    /// Current monotonic time for the guard comparison.
+    fn now(&self) -> tokio::time::Instant;
+    /// Synchronously revalidates the peer before an effect.
+    fn validate(&mut self) -> Result<(), ()>;
+    /// Waits for readiness; a wake must be followed by another deadline check.
+    async fn ready(&mut self) -> Result<(), ()>;
+    /// Attempts the commit write once.
+    async fn write(&mut self, frame: &[u8]) -> Result<(), ()>;
+    /// Attempts request half-close once.
+    async fn shutdown(&mut self) -> Result<(), ()>;
+    /// Closes the connection; closure may itself deliver EOF.
+    async fn close(&mut self);
+}
+
+/// Writes only while the original absolute guard remains valid.
+pub(super) async fn guarded_write<I: DeadlineIo>(
+    _io: &mut I,
+    _frame: &[u8],
+    _guard: &DispatchGuard,
+) -> Result<(), TransportError> {
+    Err(TransportError::Refused)
+}
+
+/// Half-closes only while the same original guard remains valid.
+pub(super) async fn guarded_shutdown<I: DeadlineIo>(
+    _io: &mut I,
+    _guard: &DispatchGuard,
+) -> Result<(), TransportError> {
+    Err(TransportError::Unresolved)
+}
+
+/// Returns the fixed, bounded supervisor record for an evidence event.
+pub(super) fn evidence_bytes(_record: EvidenceRecord) -> Option<&'static [u8]> {
+    None
+}

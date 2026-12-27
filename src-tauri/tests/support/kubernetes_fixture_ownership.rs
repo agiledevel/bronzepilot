@@ -340,12 +340,16 @@ impl OwnedFixture {
                 };
             }
         }
+        let guard = f4::DispatchGuard {
+            deadline: receipt_deadline,
+            cancel: self.cancel.clone(),
+        };
         let exchange = AssertUnwindSafe(async {
             match self
                 .wait_step_until(
                     step,
                     receipt_deadline,
-                    client.transport.send_commit(&commit),
+                    client.transport.send_commit(&commit, &guard),
                 )
                 .await
             {
@@ -359,7 +363,7 @@ impl OwnedFixture {
                 .wait_step_until(
                     step,
                     Instant::now() + f4::RECEIPT_LIMIT.min(limits.run),
-                    client.transport.finish(),
+                    client.transport.finish(&guard),
                 )
                 .await
                 .map_err(|_| TransportError::Unresolved)??;

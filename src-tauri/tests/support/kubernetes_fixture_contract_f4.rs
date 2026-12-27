@@ -98,6 +98,8 @@ struct World {
     output: Vec<u8>,
     stderr: Vec<u8>,
     success: bool,
+    inspection_started: bool,
+    panic_inspection: bool,
     reset_started: bool,
     capture_complete: bool,
     reaped: bool,
@@ -127,6 +129,8 @@ impl Default for World {
             output: b"ESTAB 0 0 synthetic\n".to_vec(),
             stderr: Vec::new(),
             success: true,
+            inspection_started: true,
+            panic_inspection: false,
             reset_started: true,
             capture_complete: true,
             reaped: true,
@@ -164,6 +168,10 @@ impl GateEnvironment for World {
         self.runner_limits
             .push((limits.run, limits.reap, limits.output));
         self.events.push(format!("run:{operation:?}"));
+        assert!(
+            !(operation == SocketOperation::Inspect && self.panic_inspection),
+            "synthetic inspection panic"
+        );
         self.now += if operation == SocketOperation::Inspect {
             self.advance_inspection
         } else {
@@ -179,7 +187,11 @@ impl GateEnvironment for World {
         {
             probe.running.wait().await;
         }
-        let started = operation != SocketOperation::Reset || self.reset_started;
+        let started = if operation == SocketOperation::Inspect {
+            self.inspection_started
+        } else {
+            self.reset_started
+        };
         Observation {
             started,
             stdout: if started {
@@ -527,7 +539,13 @@ enum PeerFault {
     ExtraNonStart,
     NoResponseEof,
     EarlyTerminal,
+    InspectionLost,
+    InspectionCapture,
+    InspectionReap,
+    InspectionTimeout,
+    InspectionPanic,
     StalledCommit,
+    DelayedReceiptAndStalledCommit,
     StalledTerminalEof,
 }
 
@@ -612,17 +630,48 @@ impl Transport for SyntheticPeer {
                 return Err(TransportError::Refused);
             }
         }
+        let fault = self.0.borrow().fault;
         let mut lease = PeerLease::take(&self.0);
         let (gate, world) = lease.parts();
-        gate.frame(frame, world)
+        match fault {
+            Some(PeerFault::InspectionCapture) => world.capture_complete = false,
+            Some(PeerFault::InspectionReap) => world.reaped = false,
+            Some(PeerFault::InspectionTimeout) => {
+                world.hold_operation = Some(SocketOperation::Inspect);
+                world.runner_probe = Some(Rc::new(RunnerProbe::default()));
+            }
+            Some(PeerFault::InspectionPanic) => world.panic_inspection = true,
+            _ => {}
+        }
+        let response = gate
+            .frame(frame, world)
             .await
-            .map_err(|_| TransportError::Refused)
+            .map_err(|error| match error {
+                super::super::f4_gate::FrameError::Refused => TransportError::Refused,
+                super::super::f4_gate::FrameError::Unresolved => TransportError::Unresolved,
+            })?;
+        drop(lease);
+        if matches!(fault, Some(PeerFault::DelayedReceiptAndStalledCommit)) {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        if matches!(fault, Some(PeerFault::InspectionLost)) {
+            Err(TransportError::Unresolved)
+        } else {
+            Ok(response)
+        }
     }
 
-    async fn send_commit(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+    async fn send_commit(
+        &mut self,
+        frame: &[u8],
+        _guard: &super::super::f4::DispatchGuard,
+    ) -> Result<(), TransportError> {
         let hold = {
             let state = self.0.borrow();
-            if matches!(state.fault, Some(PeerFault::StalledCommit)) {
+            if matches!(
+                state.fault,
+                Some(PeerFault::StalledCommit | PeerFault::DelayedReceiptAndStalledCommit)
+            ) {
                 state.hold.clone()
             } else {
                 None
@@ -647,7 +696,10 @@ impl Transport for SyntheticPeer {
             .map_err(|_| TransportError::Refused)
     }
 
-    async fn finish(&mut self) -> Result<Terminal, TransportError> {
+    async fn finish(
+        &mut self,
+        _guard: &super::super::f4::DispatchGuard,
+    ) -> Result<Terminal, TransportError> {
         let fault = self.0.borrow().fault;
         if matches!(fault, Some(PeerFault::MissingEof)) {
             return pending().await;
@@ -1340,11 +1392,26 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
         Err(TransportError::Refused)
     );
     assert!(matches!(
-        client.transport.send_commit(&[0]).await,
+        client
+            .transport
+            .send_commit(
+                &[0],
+                &super::super::f4::DispatchGuard {
+                    deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+                    cancel: None
+                }
+            )
+            .await,
         Err(TransportError::Refused)
     ));
     assert!(matches!(
-        client.transport.finish().await,
+        client
+            .transport
+            .finish(&super::super::f4::DispatchGuard {
+                deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+                cancel: None
+            })
+            .await,
         Err(TransportError::Unresolved)
     ));
     let mut reporter = SyntheticReporter {
@@ -2111,7 +2178,10 @@ async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
     });
     tokio::pin!(run);
     tokio::select! { _ = hold.entered.notified() => {}, result = &mut run => panic!("pending boundary was never entered: {result:?}") }
-    let elapsed = if matches!(fault, PeerFault::StalledTerminalEof) {
+    let elapsed = if matches!(
+        fault,
+        PeerFault::StalledTerminalEof | PeerFault::DelayedReceiptAndStalledCommit
+    ) {
         2_000
     } else {
         0
@@ -2305,4 +2375,723 @@ async fn owned_join_future_allows_escalation_while_the_same_join_is_pending() {
         *events.borrow(),
         ["stop-cutoff", "join-start", "escalate", "join-end"]
     );
+}
+
+#[tokio::test]
+async fn inspection_gate_preserves_certain_refusal_and_unsettled_outcomes() {
+    use super::super::f4_gate::FrameError;
+    for (started, success, complete, reaped, expected) in [
+        (false, false, true, false, FrameError::Refused),
+        (true, false, true, true, FrameError::Refused),
+        (true, true, false, true, FrameError::Unresolved),
+        (true, true, true, false, FrameError::Unresolved),
+    ] {
+        let mut gate = Gate::new();
+        let mut world = World {
+            inspection_started: started,
+            success,
+            capture_complete: complete,
+            reaped,
+            ..World::default()
+        };
+        assert_eq!(gate.frame(&[1, 1], &mut world).await, Err(expected));
+        assert_eq!(world.calls.len(), 1);
+        assert!(
+            world
+                .calls
+                .iter()
+                .all(|call| call.0 != SocketOperation::Reset)
+        );
+    }
+}
+
+async fn inspection_uncertain_owned(fault: PeerFault) {
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (sender, receiver) = watch::channel(false);
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World {
+            harness_report: None,
+            ..World::default()
+        },
+        frames: Vec::new(),
+        fault: Some(fault),
+        cancel: None,
+        hold: None,
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let mut reporter = SyntheticReporter {
+        state: state.clone(),
+        mode: ReportMode::Flush,
+        cancel: sender,
+    };
+    let mut lifecycle = ready_lifecycle();
+    let latches = Cell::new(0);
+    let cutoff = Cell::new(None);
+    let request_baseline = Cell::new(None);
+    let result = run_with(&api, limits(), receiver, async |owned| {
+        let before = api.requests().len();
+        request_baseline.set(Some(before));
+        let watch = ReaderWatch {
+            sessions: &sessions,
+            session_id: "none",
+            subscription_id: "none",
+            latched: &|value| {
+                latches.set(latches.get() + 1);
+                cutoff.set(Some(value));
+            },
+            overdue: &|_| {},
+        };
+        let result = owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                watch,
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await;
+        assert_eq!(
+            result.as_ref().err().map(|failure| failure.cause),
+            Some(Cause::Unresolved)
+        );
+        assert_eq!(latches.get(), 1);
+        assert_eq!(cutoff.get(), Some(ReaderCutoff::Unproved));
+        assert!(owned.create_watch_pod(WatchPod::Resumed).await.is_err());
+        assert_eq!(api.requests().len(), before);
+        let count = state.borrow().frames.len();
+        let retry = owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                reader(&sessions),
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await;
+        assert_eq!(
+            retry.err().map(|failure| failure.cause),
+            Some(Cause::Unresolved)
+        );
+        assert_eq!(
+            state.borrow().frames.len(),
+            count,
+            "inspection uncertainty forbids replay"
+        );
+        result
+    })
+    .await;
+    let failure = result
+        .err()
+        .unwrap_or_else(|| panic!("inspection uncertainty must fail"));
+    assert_eq!(
+        failure.run.map(|failure| failure.cause),
+        Some(Cause::Unresolved)
+    );
+    assert_eq!(
+        failure.cleanup.map(|failure| failure.cause),
+        Some(Cause::Unresolved)
+    );
+    assert_eq!(
+        Some(api.requests().len()),
+        request_baseline.get(),
+        "inspection uncertainty forbids cleanup requests"
+    );
+    let state = state.borrow();
+    assert_eq!(state.frames, [vec![1, 1]]);
+    assert_eq!(
+        state
+            .world
+            .calls
+            .iter()
+            .filter(|call| call.0 == SocketOperation::Reset)
+            .count(),
+        0
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn owned_lost_inspection_response_is_unresolved() {
+    inspection_uncertain_owned(PeerFault::InspectionLost).await;
+}
+#[tokio::test(start_paused = true)]
+async fn owned_incomplete_inspection_capture_is_unresolved() {
+    inspection_uncertain_owned(PeerFault::InspectionCapture).await;
+}
+#[tokio::test(start_paused = true)]
+async fn owned_lost_inspection_reap_is_unresolved() {
+    inspection_uncertain_owned(PeerFault::InspectionReap).await;
+}
+#[tokio::test(start_paused = true)]
+async fn owned_inspection_timeout_is_unresolved() {
+    inspection_uncertain_owned(PeerFault::InspectionTimeout).await;
+}
+#[tokio::test(start_paused = true)]
+async fn owned_inspection_panic_is_unresolved() {
+    inspection_uncertain_owned(PeerFault::InspectionPanic).await;
+}
+
+#[derive(Clone, Copy)]
+enum DeadlineFault {
+    None,
+    Validation,
+    Ready,
+    BeforeShutdown,
+    ShutdownValidation,
+    ShutdownReady,
+    Cancelled,
+    CancelOnReady,
+}
+struct DeadlineWire {
+    gate: Gate,
+    world: World,
+    now: u64,
+    base: tokio::time::Instant,
+    fault: DeadlineFault,
+    shutdown_phase: bool,
+    cancel: Option<watch::Sender<bool>>,
+    writes: usize,
+    shutdowns: usize,
+    closes: usize,
+}
+impl super::super::f4::DeadlineIo for DeadlineWire {
+    fn now(&self) -> tokio::time::Instant {
+        self.base + Duration::from_millis(self.now)
+    }
+    fn validate(&mut self) -> Result<(), ()> {
+        if matches!(self.fault, DeadlineFault::Validation)
+            || (self.shutdown_phase && matches!(self.fault, DeadlineFault::ShutdownValidation))
+        {
+            self.now = 5_000;
+        }
+        Ok(())
+    }
+    async fn ready(&mut self) -> Result<(), ()> {
+        if matches!(self.fault, DeadlineFault::Ready)
+            || (self.shutdown_phase && matches!(self.fault, DeadlineFault::ShutdownReady))
+        {
+            self.now = 5_000;
+        }
+        if matches!(self.fault, DeadlineFault::CancelOnReady)
+            && let Some(cancel) = &self.cancel
+        {
+            let _ = cancel.send(true);
+        }
+        Ok(())
+    }
+    async fn write(&mut self, frame: &[u8]) -> Result<(), ()> {
+        self.writes += 1;
+        self.world.now = self.now;
+        self.gate
+            .frame(frame, &mut self.world)
+            .await
+            .map(|_| ())
+            .map_err(|_| ())
+    }
+    async fn shutdown(&mut self) -> Result<(), ()> {
+        self.shutdowns += 1;
+        self.world.now = self.now;
+        self.gate
+            .eof(&mut self.world)
+            .await
+            .map(|_| ())
+            .map_err(|_| ())
+    }
+    async fn close(&mut self) {
+        self.closes += 1;
+        self.world.now = self.now;
+        let _ = self.gate.eof(&mut self.world).await;
+    }
+}
+
+#[tokio::test]
+async fn absolute_transport_guard_blocks_effects_at_validation_readiness_and_eof() {
+    use super::super::f4::{DeadlineIo, DispatchGuard, guarded_shutdown, guarded_write};
+    for fault in [
+        DeadlineFault::None,
+        DeadlineFault::Validation,
+        DeadlineFault::Ready,
+        DeadlineFault::BeforeShutdown,
+        DeadlineFault::ShutdownValidation,
+        DeadlineFault::ShutdownReady,
+        DeadlineFault::Cancelled,
+        DeadlineFault::CancelOnReady,
+    ] {
+        let mut gate = Gate::new();
+        let mut world = World::default();
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        let mut wire = DeadlineWire {
+            gate,
+            world,
+            now: 0,
+            base: tokio::time::Instant::now(),
+            fault,
+            shutdown_phase: false,
+            cancel: None,
+            writes: 0,
+            shutdowns: 0,
+            closes: 0,
+        };
+        let (cancel, receiver) = watch::channel(false);
+        if matches!(fault, DeadlineFault::Cancelled) {
+            let _ = cancel.send(true);
+        }
+        wire.cancel = Some(cancel);
+        let guard = DispatchGuard {
+            deadline: wire.base + Duration::from_secs(5),
+            cancel: Some(receiver),
+        };
+        let sent = guarded_write(&mut wire, &commit, &guard).await;
+        if matches!(
+            fault,
+            DeadlineFault::None
+                | DeadlineFault::BeforeShutdown
+                | DeadlineFault::ShutdownValidation
+                | DeadlineFault::ShutdownReady
+        ) {
+            assert!(sent.is_ok());
+            assert_eq!(wire.writes, 1);
+            if matches!(fault, DeadlineFault::BeforeShutdown) {
+                wire.now = 5_000;
+            }
+            wire.shutdown_phase = true;
+            let closed = guarded_shutdown(&mut wire, &guard).await;
+            if matches!(fault, DeadlineFault::None) {
+                assert!(closed.is_ok());
+                assert_eq!(wire.shutdowns, 1);
+            } else {
+                assert!(closed.is_err());
+                assert_eq!(wire.shutdowns, 0);
+            }
+        } else {
+            assert!(sent.is_err());
+            assert_eq!(wire.writes, 0);
+        }
+        wire.close().await;
+        assert_eq!(wire.closes, 1);
+        let resets = wire
+            .world
+            .calls
+            .iter()
+            .filter(|call| call.0 == SocketOperation::Reset)
+            .count();
+        assert_eq!(resets, usize::from(matches!(fault, DeadlineFault::None)));
+    }
+}
+
+#[tokio::test]
+async fn live_transport_wires_the_same_guarded_effect_boundary() {
+    let source = include_str!("kubernetes_fixture_f4.rs");
+    let live = source
+        .split("impl Transport for LiveTransport")
+        .nth(1)
+        .and_then(|part| part.split("/// Private supervisor-captured stderr").next())
+        .unwrap_or_else(|| panic!("live transport must exist"));
+    assert!(live.contains("guarded_write("));
+    assert!(live.contains("guarded_shutdown("));
+    assert!(live.contains("DispatchGuard"));
+}
+
+#[tokio::test]
+async fn deadline_wire_control_exposes_validation_readiness_and_eof() {
+    use super::super::f4::{DeadlineIo, DispatchGuard};
+    let mut gate = Gate::new();
+    let mut world = World::default();
+    let commit = inspect(&mut gate, &mut world, 1).await;
+    let mut wire = DeadlineWire {
+        gate,
+        world,
+        now: 0,
+        base: tokio::time::Instant::now(),
+        fault: DeadlineFault::None,
+        shutdown_phase: false,
+        cancel: None,
+        writes: 0,
+        shutdowns: 0,
+        closes: 0,
+    };
+    let guard = DispatchGuard {
+        deadline: wire.base + Duration::from_secs(5),
+        cancel: None,
+    };
+    assert_eq!(guard.deadline, wire.base + Duration::from_secs(5));
+    assert!(guard.cancel.is_none());
+    assert_eq!(wire.now(), wire.base);
+    assert_eq!(wire.validate(), Ok(()));
+    assert_eq!(wire.ready().await, Ok(()));
+    assert_eq!(wire.write(&commit).await, Ok(()));
+    assert_eq!(wire.shutdown().await, Ok(()));
+    wire.close().await;
+    assert_eq!((wire.writes, wire.shutdowns, wire.closes), (1, 1, 1));
+}
+
+#[derive(Default)]
+struct EvidenceProbe {
+    reservations: Vec<(usize, usize)>,
+    records: Vec<super::super::f4::EvidenceRecord>,
+    failed: bool,
+    fail_reserve: bool,
+    fail_emit: bool,
+    supervisor_escalations: usize,
+    stderr_saturated: bool,
+    transport: Option<Rc<RefCell<PeerState>>>,
+    reserved_before_inspection: bool,
+}
+struct EvidenceLifecycle {
+    held: HeldJoin,
+    evidence: Rc<RefCell<EvidenceProbe>>,
+}
+impl UnresolvedLifecycle for EvidenceLifecycle {
+    type Join = <HeldJoin as UnresolvedLifecycle>::Join;
+    fn reserve_evidence(&mut self, records: usize, max_bytes: usize) -> Result<(), ()> {
+        let mut sink = self.evidence.borrow_mut();
+        sink.reserved_before_inspection = sink
+            .transport
+            .as_ref()
+            .is_none_or(|peer| peer.borrow().frames.is_empty());
+        sink.reservations.push((records, max_bytes));
+        if sink.fail_reserve { Err(()) } else { Ok(()) }
+    }
+    fn emit_evidence(&mut self, record: super::super::f4::EvidenceRecord) -> Result<(), ()> {
+        let mut sink = self.evidence.borrow_mut();
+        if sink.fail_emit {
+            sink.failed = true;
+            Err(())
+        } else {
+            sink.records.push(record);
+            Ok(())
+        }
+    }
+    fn evidence_lost(&mut self) {
+        self.evidence.borrow_mut().supervisor_escalations += 1;
+    }
+    fn stop_and_cutoff(&mut self, session: &str, subscription: &str) -> ReaderCutoff {
+        self.held.stop_and_cutoff(session, subscription)
+    }
+    fn escalate(&mut self, cutoff: ReaderCutoff) {
+        self.held.escalate(cutoff);
+    }
+    fn begin_join(&mut self, session: &str) -> Self::Join {
+        self.held.begin_join(session)
+    }
+}
+
+async fn owned_unresolved_escalation_uses_reserved_independent_evidence(cutoff: ReaderCutoff) {
+    use super::super::f4::{EvidenceRecord, ReportIo};
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (sender, receiver) = watch::channel(false);
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World {
+            harness_report: None,
+            ..World::default()
+        },
+        frames: Vec::new(),
+        fault: Some(PeerFault::LostAfterDispatch),
+        cancel: None,
+        hold: None,
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let mut reporter = SyntheticReporter {
+        state: state.clone(),
+        mode: ReportMode::Flush,
+        cancel: sender,
+    };
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let evidence = Rc::new(RefCell::new(EvidenceProbe {
+        stderr_saturated: true,
+        transport: Some(state.clone()),
+        ..EvidenceProbe::default()
+    }));
+    let (release, held) = tokio::sync::oneshot::channel();
+    let mut lifecycle = EvidenceLifecycle {
+        held: HeldJoin {
+            events: events.clone(),
+            names: Rc::new(RefCell::new(Vec::new())),
+            cutoff,
+            release: Some(held),
+        },
+        evidence: evidence.clone(),
+    };
+    let stderr_state = Rc::new(RefCell::new(ReportState::default()));
+    let mut stderr = BlockedReportIo {
+        block_at: BlockAt::Write,
+        state: stderr_state.clone(),
+    };
+    let entered = stderr_state.borrow().entered.clone();
+    let blocked_stderr = stderr.write_all(b"synthetic diagnostic");
+    tokio::pin!(blocked_stderr);
+    tokio::select! { _ = entered.notified() => {}, _ = &mut blocked_stderr => panic!("stderr must remain saturated") }
+    let request_baseline = Cell::new(None);
+    let run = run_with(&api, limits(), receiver, async |owned| {
+        let before = api.requests().len();
+        request_baseline.set(Some(before));
+        let result = owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                reader(&sessions),
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await;
+        assert_eq!(
+            result.as_ref().err().map(|failure| failure.cause),
+            Some(Cause::Unresolved)
+        );
+        assert!(owned.create_watch_pod(WatchPod::Resumed).await.is_err());
+        assert_eq!(api.requests().len(), before);
+        result
+    });
+    let control = async {
+        tokio::time::sleep(Duration::from_millis(4_999)).await;
+        assert!(evidence.borrow().stderr_saturated);
+        assert_eq!(stderr_state.borrow().active, 1);
+        assert_eq!(Some(api.requests().len()), request_baseline.get());
+        assert_eq!(evidence.borrow().reservations, [(2, 96)]);
+        assert!(evidence.borrow().reserved_before_inspection);
+        assert_eq!(evidence.borrow().records, [EvidenceRecord::Cutoff(cutoff)]);
+        assert_eq!(*events.borrow(), ["stop-cutoff", "join-start"]);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            evidence.borrow().records,
+            [EvidenceRecord::Cutoff(cutoff), EvidenceRecord::JoinOverdue]
+        );
+        assert_eq!(*events.borrow(), ["stop-cutoff", "join-start", "escalate"]);
+        assert_eq!(Some(api.requests().len()), request_baseline.get());
+        assert!(
+            release.send(()).is_ok(),
+            "same pending join must be retained"
+        );
+    };
+    let (result, ()) = tokio::join!(run, control);
+    let failure = result
+        .err()
+        .unwrap_or_else(|| panic!("uncertainty must persist"));
+    assert_eq!(
+        failure.run.map(|failure| failure.cause),
+        Some(Cause::Unresolved)
+    );
+    assert_eq!(
+        failure.cleanup.map(|failure| failure.cause),
+        Some(Cause::Unresolved)
+    );
+    assert_eq!(
+        *events.borrow(),
+        ["stop-cutoff", "join-start", "escalate", "join-end"]
+    );
+    assert_eq!(
+        Some(api.requests().len()),
+        request_baseline.get(),
+        "evidence uncertainty forbids cleanup requests"
+    );
+    assert!(futures_util::poll!(&mut blocked_stderr).is_pending());
+    stderr_state.borrow().release.notify_one();
+    assert_eq!(blocked_stderr.await, Ok(()));
+    assert_eq!(stderr_state.borrow().active, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn closed_cutoff_uses_reserved_evidence_with_saturated_stderr() {
+    owned_unresolved_escalation_uses_reserved_independent_evidence(ReaderCutoff::Closed).await;
+}
+#[tokio::test(start_paused = true)]
+async fn unproved_cutoff_uses_reserved_evidence_with_saturated_stderr() {
+    owned_unresolved_escalation_uses_reserved_independent_evidence(ReaderCutoff::Unproved).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn owned_evidence_reservation_failure_stops_before_inspection() {
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (sender, receiver) = watch::channel(false);
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World::default(),
+        frames: Vec::new(),
+        fault: None,
+        cancel: None,
+        hold: None,
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let mut reporter = SyntheticReporter {
+        state: state.clone(),
+        mode: ReportMode::Flush,
+        cancel: sender,
+    };
+    let evidence = Rc::new(RefCell::new(EvidenceProbe {
+        fail_reserve: true,
+        transport: Some(state.clone()),
+        ..EvidenceProbe::default()
+    }));
+    let mut lifecycle = EvidenceLifecycle {
+        held: ready_lifecycle(),
+        evidence: evidence.clone(),
+    };
+    let result = run_with(&api, limits(), receiver, async |owned| {
+        owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                reader(&sessions),
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(evidence.borrow().reservations, [(2, 96)]);
+    assert!(evidence.borrow().reserved_before_inspection);
+    assert!(state.borrow().frames.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn owned_evidence_loss_requires_supervisor_escalation_and_unresolved_cleanup() {
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (sender, receiver) = watch::channel(false);
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World {
+            harness_report: None,
+            ..World::default()
+        },
+        frames: Vec::new(),
+        fault: Some(PeerFault::LostAfterDispatch),
+        cancel: None,
+        hold: None,
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let mut reporter = SyntheticReporter {
+        state: state.clone(),
+        mode: ReportMode::Flush,
+        cancel: sender,
+    };
+    let evidence = Rc::new(RefCell::new(EvidenceProbe {
+        fail_emit: true,
+        ..EvidenceProbe::default()
+    }));
+    let mut lifecycle = EvidenceLifecycle {
+        held: ready_lifecycle(),
+        evidence: evidence.clone(),
+    };
+    let result = run_with(&api, limits(), receiver, async |owned| {
+        let before = api.requests().len();
+        let result = owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                reader(&sessions),
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await;
+        assert_eq!(
+            result.as_ref().err().map(|failure| failure.cause),
+            Some(Cause::Unresolved)
+        );
+        let frames = state.borrow().frames.len();
+        let retry = owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                reader(&sessions),
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await;
+        assert_eq!(
+            retry.err().map(|failure| failure.cause),
+            Some(Cause::Unresolved)
+        );
+        assert_eq!(state.borrow().frames.len(), frames);
+        assert!(owned.create_watch_pod(WatchPod::Resumed).await.is_err());
+        assert_eq!(api.requests().len(), before);
+        result
+    })
+    .await;
+    let failure = result
+        .err()
+        .unwrap_or_else(|| panic!("evidence loss must not succeed"));
+    assert_eq!(
+        failure.run.map(|failure| failure.cause),
+        Some(Cause::Unresolved)
+    );
+    assert_eq!(
+        failure.cleanup.map(|failure| failure.cause),
+        Some(Cause::Unresolved)
+    );
+    assert!(evidence.borrow().failed);
+    assert_eq!(evidence.borrow().supervisor_escalations, 1);
+}
+
+#[tokio::test]
+async fn evidence_fixture_records_independent_reservation_and_failure() {
+    use super::super::f4::EvidenceRecord;
+    let evidence = Rc::new(RefCell::new(EvidenceProbe::default()));
+    let mut lifecycle = EvidenceLifecycle {
+        held: ready_lifecycle(),
+        evidence: evidence.clone(),
+    };
+    assert_eq!(lifecycle.reserve_evidence(2, 96), Ok(()));
+    assert_eq!(
+        lifecycle.emit_evidence(EvidenceRecord::Cutoff(ReaderCutoff::Closed)),
+        Ok(())
+    );
+    assert_eq!(lifecycle.emit_evidence(EvidenceRecord::JoinOverdue), Ok(()));
+    assert_eq!(evidence.borrow().reservations, [(2, 96)]);
+    assert_eq!(evidence.borrow().records.len(), 2);
+    evidence.borrow_mut().fail_emit = true;
+    assert!(
+        lifecycle
+            .emit_evidence(EvidenceRecord::JoinOverdue)
+            .is_err()
+    );
+    lifecycle.evidence_lost();
+    assert!(evidence.borrow().failed);
+    assert_eq!(evidence.borrow().supervisor_escalations, 1);
+}
+
+#[tokio::test]
+async fn evidence_records_are_fixed_bounded_and_distinguish_cutoffs() {
+    use super::super::f4::{EvidenceRecord, evidence_bytes};
+    let closed = evidence_bytes(EvidenceRecord::Cutoff(ReaderCutoff::Closed))
+        .unwrap_or_else(|| panic!("closed evidence must exist"));
+    let unproved = evidence_bytes(EvidenceRecord::Cutoff(ReaderCutoff::Unproved))
+        .unwrap_or_else(|| panic!("unproved evidence must exist"));
+    let overdue = evidence_bytes(EvidenceRecord::JoinOverdue)
+        .unwrap_or_else(|| panic!("overdue evidence must exist"));
+    for record in [closed, unproved, overdue] {
+        assert!(!record.is_empty() && record.len() <= 96);
+    }
+    assert_ne!(closed, unproved);
+    assert_ne!(closed, overdue);
+    assert_ne!(unproved, overdue);
+    assert!(std::str::from_utf8(closed).is_ok_and(|text| text.contains("Closed")));
+    assert!(std::str::from_utf8(unproved).is_ok_and(|text| text.contains("Unproved")));
+    assert!(
+        std::str::from_utf8(overdue)
+            .is_ok_and(|text| text.to_ascii_lowercase().contains("overdue"))
+    );
+}
+
+#[tokio::test]
+async fn live_cutoff_wires_independent_evidence() {
+    let source = include_str!("../kubernetes_fixture.rs");
+    let lifecycle = source
+        .split("impl<'a> f4::UnresolvedLifecycle for LiveCutoff")
+        .nth(1)
+        .and_then(|part| part.split("struct ").next())
+        .unwrap_or_else(|| panic!("live cutoff must exist"));
+    assert!(lifecycle.contains("reserve_evidence"));
+    assert!(lifecycle.contains("emit_evidence"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_receipt_does_not_renew_the_inspection_completion_deadline() {
+    owned_pending_transport(PeerFault::DelayedReceiptAndStalledCommit, 20_000).await;
 }
