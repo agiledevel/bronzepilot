@@ -27,7 +27,7 @@ use super::{
     ownership::{
         Capabilities, Case, CaseWorld, Cause, Cleanup, CleanupState, MAX_REPORT_BYTES, Observed,
         Probe, REPORT_PREFIX, RebootChild, RunReport, Signal, Stage, StreamHandle, WorkerProcess,
-        report_exit, report_line,
+        report_exit, report_line, watch_exit,
     },
     reboot_command, run_case, run_case_from,
 };
@@ -831,6 +831,34 @@ enum Wait {
     Fails,
 }
 
+/// Set when the future that holds it is dropped.
+struct Witness(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Witness {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A wait that never returns, and whether it was dropped. No process is behind
+/// it.
+fn dormant() -> (
+    impl Future<Output = std::io::Result<bool>> + Send + 'static,
+    Arc<std::sync::atomic::AtomicBool>,
+) {
+    let dropped = Arc::default();
+    let witness = Witness(Arc::clone(&dropped));
+    let wait = async move {
+        let _held = witness;
+        std::future::pending().await
+    };
+    (wait, dropped)
+}
+
+fn was_dropped(dropped: &std::sync::atomic::AtomicBool) -> bool {
+    dropped.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// What becomes of the delayed probe shutdown.
 #[derive(Clone, Copy, Debug)]
 enum Receipt {
@@ -887,6 +915,8 @@ struct Teardown {
     /// Standard error stays open this long after the exit; `Some(None)`
     /// never closes it.
     tail: Option<Option<Duration>>,
+    /// The wait never returns and is watched through [`watch_exit`].
+    dormant: bool,
 }
 
 /// What the fake saw of the teardown in the current run.
@@ -899,6 +929,13 @@ struct Seen {
     /// When standard error was read to its end or its reader was dropped.
     reader_done: Option<Instant>,
     held_ends: Vec<oneshot::Sender<End>>,
+    /// The watcher of a dormant wait and its drop witness.
+    waiter: Option<(
+        tokio::task::JoinHandle<()>,
+        Arc<std::sync::atomic::AtomicBool>,
+    )>,
+    /// Standard error of a command that never exits.
+    open_pipes: Vec<tokio::io::DuplexStream>,
 }
 
 /// The reboot command's standard error, watched from the reading side.
@@ -1622,6 +1659,17 @@ impl CaseWorld for World {
         }
         let (mut writer, stderr) = tokio::io::duplex(64);
         let (exit, exited) = oneshot::channel();
+        if script.teardown.dormant {
+            let (wait, dropped) = dormant();
+            let waiter = tokio::spawn(watch_exit(wait, exit));
+            let mut state = lock(&self.state);
+            state.seen.waiter = Some((waiter, dropped));
+            state.seen.open_pipes.push(writer);
+            return RebootChild {
+                stderr: Box::new(stderr),
+                exited,
+            };
+        }
         let state = Arc::clone(&self.state);
         tokio::spawn(async move {
             // A child blocked on a full pipe never exits.
@@ -4454,4 +4502,204 @@ async fn a_run_starts_only_with_600_seconds_left() {
         (2, Stage::Judge, Cause::UnclearOutage)
     );
     assert!(last.millis.contains_key("interrupt_to_marker"), "{last:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Boundaries across the cutoff, cleanup and ownership of the wait
+// ---------------------------------------------------------------------------
+
+/// The last failed probe starts 51 s after the marker; the first fresh reply
+/// arrives at exactly 52 s.
+fn fresh_at_the_cutoff(after: After) -> Script {
+    Script {
+        down: secs(53),
+        after,
+        ..exhausting_reboot()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fresh_reply_at_the_cutoff_still_counts() {
+    for (after, verdict) in [
+        (After::Exhausts(secs(41)), Verdict::Pass),
+        (After::ReplacesAt(secs(34)), Verdict::Failed),
+    ] {
+        let world = World::new(vec![fresh_at_the_cutoff(after)]);
+        let (reports, _) = run(&world, Case::Reboot).await;
+        let cutoff = world.times(Call::Reboot)[0] + secs(1) + HORIZON;
+        let probes = lock(&world.state).probes.clone();
+        assert!(
+            probes.contains(&(cutoff - secs(1), false)) && probes.contains(&(cutoff, true)),
+            "the script must put the replies at 51 s and 52 s"
+        );
+        assert_eq!(reports.len(), 1, "{reports:?}");
+        assert_clean(&reports[0], verdict);
+    }
+
+    // A reply 1 ms later is no evidence.
+    for order in [Order::Before, Order::After] {
+        let script = Script {
+            held_fresh: Some((secs(52), PAST, order)),
+            ..fresh_at_the_cutoff(After::Exhausts(secs(41)))
+        };
+        expect_reboot(script, Verdict::Unclear, &format!("late reply {order:?}")).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn probe_starts_stay_one_second_apart_across_the_cutoff() {
+    // The child exits long before the work ends, so cleanup probes right after it.
+    let world = World::new(vec![Script {
+        child_exit: Some(secs(10)),
+        ..exhausting_reboot()
+    }]);
+    let (report, _) = one(&world, Case::Reboot).await;
+    assert_clean(&report, Verdict::Pass);
+    let cutoff = world.times(Call::Reboot)[0] + secs(1) + HORIZON;
+    let probes = world.times(Call::Probe);
+    assert!(
+        probes.last().is_some_and(|&at| at > cutoff),
+        "cleanup starts its own probe"
+    );
+    for pair in probes.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= secs(1),
+            "probes {:?} apart, the later one {:?} after the cutoff",
+            pair[1] - pair[0],
+            pair[1].saturating_duration_since(cutoff)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_release_does_not_delay_the_shutdown_confirmation() {
+    for (receipt, confirmed) in [
+        (Receipt::After(ms(5_900)), true),
+        (Receipt::After(ms(6_100)), false),
+        (Receipt::Lost, false),
+    ] {
+        for order in [Order::Before, Order::After] {
+            let teardown = Teardown {
+                receipt: Some((secs(50), receipt)),
+                release: Some(Release::Ends(Finish::Clean, secs(5), order)),
+                ..Teardown::default()
+            };
+            let world = World::new(vec![torn(teardown, recovery())]);
+            let (report, _) = one(&world, Case::Reboot).await;
+            assert!(
+                lock(&world.state).seen.requested.is_some(),
+                "{receipt:?}: no delayed shutdown"
+            );
+            assert_eq!(world.count(Call::StopStream), 1);
+            assert_eq!(
+                world.count(Call::ShutdownProbe),
+                world.count(Call::Probe),
+                "{receipt:?} {order:?}: one shutdown request per probe"
+            );
+            if confirmed {
+                assert_clean(&report, Verdict::Pass);
+            } else {
+                assert_unresolved(&report, Cause::ProbeShutdownTimeout);
+            }
+        }
+    }
+}
+
+/// Passing control: the synthetic wait never returns, and its witness reports
+/// the drop.
+#[tokio::test(start_paused = true)]
+async fn dormant_witness_control() {
+    let (wait, dropped) = dormant();
+    let waiting = tokio::spawn(wait);
+    sleep(secs(600)).await;
+    assert!(!waiting.is_finished() && !was_dropped(&dropped));
+    waiting.abort();
+    assert!(waiting.await.is_err_and(|error| error.is_cancelled()));
+    assert!(was_dropped(&dropped));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dormant_wait_ends_with_its_receiver() {
+    let (wait, dropped) = dormant();
+    let (sender, receiver) = oneshot::channel();
+    let waiter = tokio::spawn(watch_exit(wait, sender));
+    sleep(secs(600)).await;
+    assert!(
+        !waiter.is_finished() && !was_dropped(&dropped),
+        "a wait is kept while its receiver lives"
+    );
+    drop(receiver);
+    let ended = tokio::time::timeout(secs(1), waiter).await;
+    assert!(matches!(ended, Ok(Ok(()))), "{ended:?}");
+    assert!(was_dropped(&dropped));
+
+    for (waited, sent) in [
+        (Ok(true), Some(true)),
+        (Ok(false), Some(false)),
+        (Err(std::io::Error::other("scripted wait failure")), None),
+    ] {
+        let (sender, receiver) = oneshot::channel();
+        watch_exit(std::future::ready(waited), sender).await;
+        assert_eq!(receiver.await.ok(), sent);
+    }
+}
+
+fn dormant_reboot() -> Script {
+    let teardown = Teardown {
+        dormant: true,
+        ..Teardown::default()
+    };
+    torn(teardown, exhausting_reboot())
+}
+
+/// Requires that the watcher of the run ended normally and dropped its wait.
+async fn assert_waiter_ended(world: &World) {
+    let waiter = lock(&world.state).seen.waiter.take();
+    let (waiter, dropped) = waiter.unwrap_or_else(|| panic!("no dormant wait was started"));
+    let ended = tokio::time::timeout(secs(1), waiter).await;
+    assert!(matches!(ended, Ok(Ok(()))), "the watcher: {ended:?}");
+    assert!(was_dropped(&dropped));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dormant_wait_does_not_outlive_its_run() {
+    // The reap limit passes: unresolved, and the watcher ends with the run.
+    let world = World::new(vec![dormant_reboot()]);
+    let (report, elapsed) = one(&world, Case::Reboot).await;
+    assert_waiter_ended(&world).await;
+    assert_unresolved(&report, Cause::RebootClientRunning);
+    assert!(elapsed >= secs(300), "{elapsed:?}");
+
+    // The owner is dropped while the work runs.
+    let world = World::new(vec![dormant_reboot()]);
+    let running = Arc::clone(&world);
+    let task = tokio::spawn(async move { run(&running, Case::Reboot).await });
+    sleep(secs(10)).await;
+    assert!(
+        lock(&world.state)
+            .seen
+            .waiter
+            .as_ref()
+            .is_some_and(|(waiter, _)| !waiter.is_finished()),
+        "the watcher waits while its owner lives"
+    );
+    task.abort();
+    assert!(task.await.is_err_and(|error| error.is_cancelled()));
+    assert_waiter_ended(&world).await;
+}
+
+/// The live adapter cannot run here, so its source is checked: it must hand its
+/// child's wait to [`watch_exit`].
+#[test]
+fn the_live_adapter_waits_through_the_watched_path() {
+    let source = include_str!("../talos_fixture.rs");
+    let adapter = source
+        .split_once("fn start_reboot(&self) -> ownership::RebootChild {")
+        .and_then(|(_, rest)| rest.split_once("\n    }\n"))
+        .map(|(body, _)| body.split_whitespace().collect::<String>());
+    let adapter = adapter.unwrap_or_else(|| panic!("the live adapter starts the reboot"));
+    assert!(
+        adapter.contains("ownership::watch_exit(") && adapter.contains("child.wait()"),
+        "the wait is not watched"
+    );
 }

@@ -217,6 +217,16 @@ pub fn report_exit(waited: std::io::Result<bool>, exited: oneshot::Sender<bool>)
     }
 }
 
+/// Waits for the reboot command through `wait` and reports it with
+/// [`report_exit`]. Once the receiver of `exited` is gone, `wait` is dropped and
+/// this returns. Dropping `wait` gives no authority to terminate the child.
+pub async fn watch_exit(
+    _wait: impl Future<Output = std::io::Result<bool>>,
+    _exited: oneshot::Sender<bool>,
+) {
+    panic!("unfilled #40: watch_exit")
+}
+
 /// A started stream.
 pub struct StreamHandle {
     /// Projections as delivered.
