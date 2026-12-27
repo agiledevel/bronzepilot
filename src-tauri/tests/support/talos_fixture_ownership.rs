@@ -221,10 +221,14 @@ pub fn report_exit(waited: std::io::Result<bool>, exited: oneshot::Sender<bool>)
 /// [`report_exit`]. Once the receiver of `exited` is gone, `wait` is dropped and
 /// this returns. Dropping `wait` gives no authority to terminate the child.
 pub async fn watch_exit(
-    _wait: impl Future<Output = std::io::Result<bool>>,
-    _exited: oneshot::Sender<bool>,
+    wait: impl Future<Output = std::io::Result<bool>>,
+    mut exited: oneshot::Sender<bool>,
 ) {
-    panic!("unfilled #40: watch_exit")
+    tokio::select! {
+        biased;
+        () = exited.closed() => {}
+        waited = wait => report_exit(waited, exited),
+    }
 }
 
 /// A started stream.
@@ -330,6 +334,7 @@ struct CaseOwner<'a> {
     stream_started: bool,
     reboot: Option<OwnedReboot>,
     probe: ProbeDuty,
+    last_probe_start: Option<Instant>,
     release_failure: Option<Cause>,
     scheduling_delay: Duration,
 }
@@ -494,6 +499,9 @@ impl CaseOwner<'_> {
                             .iter()
                             .all(|cause| *cause != Cause::ProbeShutdownTimeout)
                     {
+                        if let Some(last) = self.last_probe_start {
+                            sleep_until(deadline.min(last + PROBE_INTERVAL)).await;
+                        }
                         failures.extend(confirm_running(world, deadline).await);
                     }
                     failures
@@ -577,7 +585,7 @@ async fn confirm_running(world: &dyn CaseWorld, deadline: Instant) -> Vec<Cause>
         if running {
             return Vec::new();
         }
-        sleep_until(deadline.min(started + Duration::from_secs(1))).await;
+        sleep_until(deadline.min(started + PROBE_INTERVAL)).await;
     }
 }
 
@@ -902,6 +910,7 @@ async fn run_once(world: &dyn CaseWorld, case: Case) -> RunReport {
         stream_started: false,
         reboot: None,
         probe: ProbeDuty::Idle,
+        last_probe_start: None,
         release_failure: None,
         scheduling_delay: Duration::ZERO,
     };
@@ -987,6 +996,7 @@ async fn run_once(world: &dyn CaseWorld, case: Case) -> RunReport {
     }
 }
 
+const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const REBOOT_HORIZON: Duration = Duration::from_secs(52);
 const TICK: Duration = Duration::from_millis(1);
 
@@ -1137,10 +1147,12 @@ impl ProbeDuty {
 async fn probe_work(
     world: &dyn CaseWorld,
     duty: &mut ProbeDuty,
+    last_start: &mut Option<Instant>,
     log: &mut Vec<(Instant, Instant, bool)>,
 ) -> Result<(), Cause> {
     loop {
         let started = Instant::now();
+        *last_start = Some(started);
         *duty = ProbeDuty::Active;
         let reply = timeout(Duration::from_secs(4), world.start_probe()).await;
         let received = Instant::now();
@@ -1152,7 +1164,7 @@ async fn probe_work(
         if !duty.close(world, received + SHUTDOWN_LIMIT).await {
             return Err(Cause::ProbeShutdownTimeout);
         }
-        sleep_until(started + Duration::from_secs(1)).await;
+        sleep_until(started + PROBE_INTERVAL).await;
     }
 }
 
@@ -1164,7 +1176,7 @@ fn outage_spans(
     let mut failed = None;
     let mut outages = Vec::new();
     for &(started, received, fresh) in log {
-        if started >= cutoff || received > cutoff {
+        if received > cutoff {
             continue;
         }
         if fresh {
@@ -1208,7 +1220,12 @@ async fn reboot_work(
     let mut stop_called = None;
 
     {
-        let probes = probe_work(owner.world, &mut owner.probe, &mut probing);
+        let probes = probe_work(
+            owner.world,
+            &mut owner.probe,
+            &mut owner.last_probe_start,
+            &mut probing,
+        );
         tokio::pin!(probes);
         loop {
             if marker.is_none() {
@@ -1324,7 +1341,17 @@ async fn reboot_work(
         if matches!(verdict, Verdict::Pass | Verdict::Unclear | Verdict::Pending)
             && timeline.end.is_none()
         {
-            owner.release_failure = stream.release_reboot(owner.world).await.err();
+            let world = owner.world;
+            let (release, ()) = tokio::join!(stream.release_reboot(world), async {
+                if matches!(owner.probe, ProbeDuty::Closing(..)) {
+                    // Observe the existing receipt on its original clock during release.
+                    owner
+                        .probe
+                        .close(world, Instant::now() + SHUTDOWN_LIMIT)
+                        .await;
+                }
+            });
+            owner.release_failure = release.err();
         }
         verdict
     };

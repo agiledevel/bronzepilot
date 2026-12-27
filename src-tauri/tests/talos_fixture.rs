@@ -911,12 +911,10 @@ impl ownership::CaseWorld for LiveWorld {
                 {
                     Ok(mut child) => {
                         let stderr = child.stderr.take();
-                        tokio::spawn(async move {
-                            ownership::report_exit(
-                                child.wait().await.map(|status| status.success()),
-                                reply,
-                            );
-                        });
+                        tokio::spawn(ownership::watch_exit(
+                            async move { child.wait().await.map(|status| status.success()) },
+                            reply,
+                        ));
                         match stderr {
                             Some(stderr) => Box::new(stderr),
                             None => Box::new(tokio::io::empty()),
