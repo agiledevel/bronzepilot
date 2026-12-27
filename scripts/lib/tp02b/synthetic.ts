@@ -520,8 +520,6 @@ export function syntheticSocket() {
     bridge: 8,
   };
   const inspectArgs = [
-    "-n",
-    "ss",
     "-H",
     "-nt",
     "state",
@@ -532,18 +530,7 @@ export function syntheticSocket() {
     "=",
     ":6443",
   ];
-  const resetArgs = [
-    "-n",
-    "ss",
-    "-K",
-    "state",
-    "established",
-    "dst",
-    "10.79.0.1",
-    "dport",
-    "=",
-    ":6443",
-  ];
+  const resetArgs = ["-K", "state", "established", "dst", "10.79.0.1", "dport", "=", ":6443"];
   const socket = {
     owner: expected.harness,
     process: "process-1",

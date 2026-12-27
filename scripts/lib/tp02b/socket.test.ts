@@ -14,6 +14,36 @@ describe("D5 synthetic socket identity", () => {
       count: 1,
     });
   });
+  it("uses exactly the direct inspect and reset arguments", () => {
+    const { expected, trace } = syntheticSocket();
+    expect(trace.inspectArgs).toEqual([
+      "-H",
+      "-nt",
+      "state",
+      "established",
+      "dst",
+      "10.79.0.1",
+      "dport",
+      "=",
+      ":6443",
+    ]);
+    expect(trace.resetArgs).toEqual([
+      "-K",
+      "state",
+      "established",
+      "dst",
+      "10.79.0.1",
+      "dport",
+      "=",
+      ":6443",
+    ]);
+    expect(advanceSocket(expected, trace).kind).toBe("acknowledged");
+  });
+  it.each(["inspectArgs", "resetArgs"] as const)("rejects the legacy prefix in %s", (field) => {
+    const { expected, trace } = syntheticSocket();
+    trace[field] = ["-n", "ss", ...trace[field]];
+    expect(advanceSocket(expected, trace)).toMatchObject({ kind: "refused", laterDispatch: false });
+  });
   const faults: [string, (fixture: ReturnType<typeof syntheticSocket>) => void][] = [
     [
       "wrong phase",
