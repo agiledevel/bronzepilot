@@ -519,6 +519,7 @@ struct PeerState {
     fault: Option<PeerFault>,
     cancel: Option<watch::Sender<bool>>,
     hold: Option<Rc<TransportHold>>,
+    observed_deadline: Option<tokio::time::Instant>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -540,6 +541,8 @@ enum PeerFault {
     NoResponseEof,
     EarlyTerminal,
     InspectionLost,
+    #[cfg(target_os = "linux")]
+    LiveInspectionLost,
     InspectionCapture,
     InspectionReap,
     InspectionTimeout,
@@ -631,6 +634,15 @@ impl Transport for SyntheticPeer {
             }
         }
         let fault = self.0.borrow().fault;
+        #[cfg(target_os = "linux")]
+        if matches!(fault, Some(PeerFault::LiveInspectionLost)) {
+            let mut transport = super::super::f4::LiveTransport::default();
+            let mut io = InspectionFixture {
+                case: InspectionCase::Lost,
+                sends: 0,
+            };
+            return transport.exchange_with(&mut io, frame).await;
+        }
         let mut lease = PeerLease::take(&self.0);
         let (gate, world) = lease.parts();
         match fault {
@@ -664,8 +676,9 @@ impl Transport for SyntheticPeer {
     async fn send_commit(
         &mut self,
         frame: &[u8],
-        _guard: &super::super::f4::DispatchGuard,
+        guard: &super::super::f4::DispatchGuard,
     ) -> Result<(), TransportError> {
+        self.0.borrow_mut().observed_deadline = Some(guard.deadline);
         let hold = {
             let state = self.0.borrow();
             if matches!(
@@ -855,6 +868,7 @@ async fn harness_exchange(rows: usize, mode: ReportMode) {
         fault: None,
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1029,6 +1043,7 @@ async fn harness_uncertain(fault: PeerFault) {
         fault: Some(fault),
         cancel: Some(sender.clone()),
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1297,6 +1312,7 @@ async fn harness_accepts_authenticated_nonstart_as_certain_refusal() {
         fault: Some(PeerFault::ProvedNonStart),
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1385,6 +1401,7 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
         fault: None,
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     assert_eq!(
@@ -1745,6 +1762,7 @@ async fn owned_uncertainty_holds_the_named_reader_join_past_escalation() {
         fault: Some(PeerFault::LostAfterDispatch),
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1915,6 +1933,7 @@ async fn owned_blocked_existing_reporter(block_at: BlockAt) {
         fault: None,
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let io_state = Rc::new(RefCell::new(ReportState::default()));
@@ -2025,6 +2044,7 @@ async fn owned_client_rejects_an_early_terminal_without_writing_commit() {
         fault: Some(PeerFault::EarlyTerminal),
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -2141,6 +2161,7 @@ async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
         fault: Some(fault),
         cancel: None,
         hold: Some(hold.clone()),
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -2155,6 +2176,7 @@ async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
         setup: Duration::from_millis(stop_ms),
         ..limits()
     };
+    let expected_deadline = tokio::time::Instant::now() + Duration::from_millis(stop_ms.min(5_000));
     let run = run_with(&api, limits, receiver, async |owned| {
         let watch = ReaderWatch {
             sessions: &sessions,
@@ -2178,6 +2200,7 @@ async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
     });
     tokio::pin!(run);
     tokio::select! { _ = hold.entered.notified() => {}, result = &mut run => panic!("pending boundary was never entered: {result:?}") }
+    assert_eq!(state.borrow().observed_deadline, Some(expected_deadline));
     let elapsed = if matches!(
         fault,
         PeerFault::StalledTerminalEof | PeerFault::DelayedReceiptAndStalledCommit
@@ -2419,6 +2442,7 @@ async fn inspection_uncertain_owned(fault: PeerFault) {
         fault: Some(fault),
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -2540,8 +2564,11 @@ enum DeadlineFault {
     BeforeShutdown,
     ShutdownValidation,
     ShutdownReady,
+    ShutdownWouldBlock,
     Cancelled,
     CancelOnReady,
+    CancelBeforeShutdown,
+    AfterPartial,
 }
 struct DeadlineWire {
     gate: Gate,
@@ -2554,6 +2581,7 @@ struct DeadlineWire {
     writes: usize,
     shutdowns: usize,
     closes: usize,
+    pending: Vec<u8>,
 }
 impl super::super::f4::DeadlineIo for DeadlineWire {
     fn now(&self) -> tokio::time::Instant {
@@ -2570,6 +2598,8 @@ impl super::super::f4::DeadlineIo for DeadlineWire {
     async fn ready(&mut self) -> Result<(), ()> {
         if matches!(self.fault, DeadlineFault::Ready)
             || (self.shutdown_phase && matches!(self.fault, DeadlineFault::ShutdownReady))
+            || (self.writes > 0 && matches!(self.fault, DeadlineFault::AfterPartial))
+            || (self.shutdowns > 0 && matches!(self.fault, DeadlineFault::ShutdownWouldBlock))
         {
             self.now = 5_000;
         }
@@ -2580,23 +2610,23 @@ impl super::super::f4::DeadlineIo for DeadlineWire {
         }
         Ok(())
     }
-    async fn write(&mut self, frame: &[u8]) -> Result<(), ()> {
+    fn try_write(&mut self, frame: &[u8]) -> std::io::Result<usize> {
         self.writes += 1;
-        self.world.now = self.now;
-        self.gate
-            .frame(frame, &mut self.world)
-            .await
-            .map(|_| ())
-            .map_err(|_| ())
+        let count = if matches!(self.fault, DeadlineFault::AfterPartial) {
+            1.min(frame.len())
+        } else {
+            frame.len()
+        };
+        self.pending.extend_from_slice(&frame[..count]);
+        Ok(count)
     }
-    async fn shutdown(&mut self) -> Result<(), ()> {
+    fn try_shutdown(&mut self) -> std::io::Result<()> {
         self.shutdowns += 1;
-        self.world.now = self.now;
-        self.gate
-            .eof(&mut self.world)
-            .await
-            .map(|_| ())
-            .map_err(|_| ())
+        if matches!(self.fault, DeadlineFault::ShutdownWouldBlock) {
+            Err(std::io::ErrorKind::WouldBlock.into())
+        } else {
+            Ok(())
+        }
     }
     async fn close(&mut self) {
         self.closes += 1;
@@ -2615,8 +2645,11 @@ async fn absolute_transport_guard_blocks_effects_at_validation_readiness_and_eof
         DeadlineFault::BeforeShutdown,
         DeadlineFault::ShutdownValidation,
         DeadlineFault::ShutdownReady,
+        DeadlineFault::ShutdownWouldBlock,
         DeadlineFault::Cancelled,
         DeadlineFault::CancelOnReady,
+        DeadlineFault::CancelBeforeShutdown,
+        DeadlineFault::AfterPartial,
     ] {
         let mut gate = Gate::new();
         let mut world = World::default();
@@ -2632,6 +2665,7 @@ async fn absolute_transport_guard_blocks_effects_at_validation_readiness_and_eof
             writes: 0,
             shutdowns: 0,
             closes: 0,
+            pending: Vec::new(),
         };
         let (cancel, receiver) = watch::channel(false);
         if matches!(fault, DeadlineFault::Cancelled) {
@@ -2649,9 +2683,21 @@ async fn absolute_transport_guard_blocks_effects_at_validation_readiness_and_eof
                 | DeadlineFault::BeforeShutdown
                 | DeadlineFault::ShutdownValidation
                 | DeadlineFault::ShutdownReady
+                | DeadlineFault::ShutdownWouldBlock
+                | DeadlineFault::CancelBeforeShutdown
         ) {
             assert!(sent.is_ok());
             assert_eq!(wire.writes, 1);
+            assert_eq!(
+                wire.gate.frame(&wire.pending, &mut wire.world).await,
+                Ok(Vec::new())
+            );
+            if matches!(fault, DeadlineFault::CancelBeforeShutdown) {
+                if let Some(cancel) = &wire.cancel {
+                    let _ = cancel.send(true);
+                }
+                wire.world.denied = Some(Authority::Active);
+            }
             if matches!(fault, DeadlineFault::BeforeShutdown) {
                 wire.now = 5_000;
             }
@@ -2662,11 +2708,17 @@ async fn absolute_transport_guard_blocks_effects_at_validation_readiness_and_eof
                 assert_eq!(wire.shutdowns, 1);
             } else {
                 assert!(closed.is_err());
-                assert_eq!(wire.shutdowns, 0);
+                assert_eq!(
+                    wire.shutdowns,
+                    usize::from(matches!(fault, DeadlineFault::ShutdownWouldBlock))
+                );
             }
         } else {
             assert!(sent.is_err());
-            assert_eq!(wire.writes, 0);
+            assert_eq!(
+                wire.writes,
+                usize::from(matches!(fault, DeadlineFault::AfterPartial))
+            );
         }
         wire.close().await;
         assert_eq!(wire.closes, 1);
@@ -2688,6 +2740,7 @@ async fn live_transport_wires_the_same_guarded_effect_boundary() {
         .nth(1)
         .and_then(|part| part.split("/// Private supervisor-captured stderr").next())
         .unwrap_or_else(|| panic!("live transport must exist"));
+    assert!(live.contains("exchange_with("));
     assert!(live.contains("guarded_write("));
     assert!(live.contains("guarded_shutdown("));
     assert!(live.contains("DispatchGuard"));
@@ -2710,6 +2763,7 @@ async fn deadline_wire_control_exposes_validation_readiness_and_eof() {
         writes: 0,
         shutdowns: 0,
         closes: 0,
+        pending: Vec::new(),
     };
     let guard = DispatchGuard {
         deadline: wire.base + Duration::from_secs(5),
@@ -2720,8 +2774,12 @@ async fn deadline_wire_control_exposes_validation_readiness_and_eof() {
     assert_eq!(wire.now(), wire.base);
     assert_eq!(wire.validate(), Ok(()));
     assert_eq!(wire.ready().await, Ok(()));
-    assert_eq!(wire.write(&commit).await, Ok(()));
-    assert_eq!(wire.shutdown().await, Ok(()));
+    assert!(matches!(wire.try_write(&commit), Ok(count) if count == commit.len()));
+    assert_eq!(
+        wire.gate.frame(&wire.pending, &mut wire.world).await,
+        Ok(Vec::new())
+    );
+    assert!(wire.try_shutdown().is_ok());
     wire.close().await;
     assert_eq!((wire.writes, wire.shutdowns, wire.closes), (1, 1, 1));
 }
@@ -2733,6 +2791,7 @@ struct EvidenceProbe {
     failed: bool,
     fail_reserve: bool,
     fail_emit: bool,
+    fail_overdue: bool,
     supervisor_escalations: usize,
     stderr_saturated: bool,
     transport: Option<Rc<RefCell<PeerState>>>,
@@ -2755,7 +2814,9 @@ impl UnresolvedLifecycle for EvidenceLifecycle {
     }
     fn emit_evidence(&mut self, record: super::super::f4::EvidenceRecord) -> Result<(), ()> {
         let mut sink = self.evidence.borrow_mut();
-        if sink.fail_emit {
+        if sink.fail_emit
+            || (sink.fail_overdue && record == super::super::f4::EvidenceRecord::JoinOverdue)
+        {
             sink.failed = true;
             Err(())
         } else {
@@ -2777,7 +2838,10 @@ impl UnresolvedLifecycle for EvidenceLifecycle {
     }
 }
 
-async fn owned_unresolved_escalation_uses_reserved_independent_evidence(cutoff: ReaderCutoff) {
+async fn owned_unresolved_escalation_uses_reserved_independent_evidence(
+    cutoff: ReaderCutoff,
+    fail_overdue: bool,
+) {
     use super::super::f4::{EvidenceRecord, ReportIo};
     let api = Api::new();
     let sessions = KubernetesSessionStore::new();
@@ -2792,6 +2856,7 @@ async fn owned_unresolved_escalation_uses_reserved_independent_evidence(cutoff: 
         fault: Some(PeerFault::LostAfterDispatch),
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -2802,6 +2867,7 @@ async fn owned_unresolved_escalation_uses_reserved_independent_evidence(cutoff: 
     let events = Rc::new(RefCell::new(Vec::new()));
     let evidence = Rc::new(RefCell::new(EvidenceProbe {
         stderr_saturated: true,
+        fail_overdue,
         transport: Some(state.clone()),
         ..EvidenceProbe::default()
     }));
@@ -2856,10 +2922,16 @@ async fn owned_unresolved_escalation_uses_reserved_independent_evidence(cutoff: 
         assert_eq!(*events.borrow(), ["stop-cutoff", "join-start"]);
         tokio::time::sleep(Duration::from_millis(1)).await;
         tokio::task::yield_now().await;
-        assert_eq!(
-            evidence.borrow().records,
-            [EvidenceRecord::Cutoff(cutoff), EvidenceRecord::JoinOverdue]
-        );
+        if fail_overdue {
+            assert_eq!(evidence.borrow().records, [EvidenceRecord::Cutoff(cutoff)]);
+            assert!(evidence.borrow().failed);
+            assert_eq!(evidence.borrow().supervisor_escalations, 1);
+        } else {
+            assert_eq!(
+                evidence.borrow().records,
+                [EvidenceRecord::Cutoff(cutoff), EvidenceRecord::JoinOverdue]
+            );
+        }
         assert_eq!(*events.borrow(), ["stop-cutoff", "join-start", "escalate"]);
         assert_eq!(Some(api.requests().len()), request_baseline.get());
         assert!(
@@ -2896,11 +2968,13 @@ async fn owned_unresolved_escalation_uses_reserved_independent_evidence(cutoff: 
 
 #[tokio::test(start_paused = true)]
 async fn closed_cutoff_uses_reserved_evidence_with_saturated_stderr() {
-    owned_unresolved_escalation_uses_reserved_independent_evidence(ReaderCutoff::Closed).await;
+    owned_unresolved_escalation_uses_reserved_independent_evidence(ReaderCutoff::Closed, false)
+        .await;
 }
 #[tokio::test(start_paused = true)]
 async fn unproved_cutoff_uses_reserved_evidence_with_saturated_stderr() {
-    owned_unresolved_escalation_uses_reserved_independent_evidence(ReaderCutoff::Unproved).await;
+    owned_unresolved_escalation_uses_reserved_independent_evidence(ReaderCutoff::Unproved, false)
+        .await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -2915,6 +2989,7 @@ async fn owned_evidence_reservation_failure_stops_before_inspection() {
         fault: None,
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -2964,6 +3039,7 @@ async fn owned_evidence_loss_requires_supervisor_escalation_and_unresolved_clean
         fault: Some(PeerFault::LostAfterDispatch),
         cancel: None,
         hold: None,
+        observed_deadline: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -3089,9 +3165,124 @@ async fn live_cutoff_wires_independent_evidence() {
         .unwrap_or_else(|| panic!("live cutoff must exist"));
     assert!(lifecycle.contains("reserve_evidence"));
     assert!(lifecycle.contains("emit_evidence"));
+    assert!(lifecycle.contains("fn evidence_lost("));
 }
 
 #[tokio::test(start_paused = true)]
 async fn delayed_receipt_does_not_renew_the_inspection_completion_deadline() {
     owned_pending_transport(PeerFault::DelayedReceiptAndStalledCommit, 20_000).await;
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+enum InspectionCase {
+    Refused,
+    Lost,
+    Truncated,
+    Invalid,
+    Valid,
+}
+#[cfg(target_os = "linux")]
+struct InspectionFixture {
+    case: InspectionCase,
+    sends: usize,
+}
+#[cfg(target_os = "linux")]
+impl super::super::f4::InspectionIo for InspectionFixture {
+    fn validate(&mut self) -> Result<(), ()> {
+        if matches!(self.case, InspectionCase::Refused) {
+            Err(())
+        } else {
+            Ok(())
+        }
+    }
+    async fn send(&mut self, _frame: &[u8]) -> Result<(), ()> {
+        self.sends += 1;
+        Ok(())
+    }
+    async fn receive(&mut self) -> Result<Vec<u8>, ()> {
+        match self.case {
+            InspectionCase::Lost => Err(()),
+            InspectionCase::Truncated => Ok(vec![1]),
+            InspectionCase::Invalid => Ok(vec![0; 26]),
+            _ => {
+                let mut frame = vec![1; 26];
+                frame[1] = 2;
+                Ok(frame)
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn live_inspection_exchange_classifies_possible_dispatch() {
+    use super::super::f4::InspectionIo;
+    let mut fake = InspectionFixture {
+        case: InspectionCase::Valid,
+        sends: 0,
+    };
+    assert_eq!(fake.validate(), Ok(()));
+    assert_eq!(fake.send(&[1, 1]).await, Ok(()));
+    assert_eq!(fake.receive().await.map(|frame| frame.len()), Ok(26));
+    for (case, expected, sends) in [
+        (InspectionCase::Refused, Err(TransportError::Refused), 0),
+        (InspectionCase::Lost, Err(TransportError::Unresolved), 1),
+        (
+            InspectionCase::Truncated,
+            Err(TransportError::Unresolved),
+            1,
+        ),
+        (InspectionCase::Invalid, Err(TransportError::Unresolved), 1),
+    ] {
+        let mut transport = super::super::f4::LiveTransport::default();
+        let mut io = InspectionFixture { case, sends: 0 };
+        assert_eq!(transport.exchange_with(&mut io, &[1, 1]).await, expected);
+        assert_eq!(io.sends, sends);
+    }
+    let mut transport = super::super::f4::LiveTransport::default();
+    let mut io = InspectionFixture {
+        case: InspectionCase::Valid,
+        sends: 0,
+    };
+    assert!(transport.exchange_with(&mut io, &[1, 1]).await.is_ok());
+    assert_eq!(io.sends, 1);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn owned_lost_live_inspection_reply_is_unresolved() {
+    inspection_uncertain_owned(PeerFault::LiveInspectionLost).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn overdue_evidence_loss_escalates_while_the_original_join_is_held() {
+    owned_unresolved_escalation_uses_reserved_independent_evidence(ReaderCutoff::Closed, true)
+        .await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn live_cutoff_notifies_the_injected_supervisor_on_evidence_loss() {
+    use super::super::f4::SupervisorEvidence;
+    struct Sink(usize);
+    impl SupervisorEvidence for Sink {
+        fn evidence_lost(&mut self) {
+            self.0 += 1;
+        }
+    }
+    let sessions = KubernetesSessionStore::new();
+    let mut control = Sink(0);
+    control.evidence_lost();
+    assert_eq!(control.0, 1);
+    let mut sink = Sink(0);
+    {
+        let mut cutoff = super::super::LiveCutoff {
+            sessions: &sessions,
+            output: None,
+            evidence: Some(&mut sink),
+        };
+        cutoff.evidence_lost();
+    }
+    assert_eq!(sink.0, 1);
 }

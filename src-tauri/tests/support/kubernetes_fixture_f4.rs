@@ -41,6 +41,17 @@ pub(super) struct Terminal {
     pub(super) eof: bool,
 }
 
+/// Injectable I/O for the live inspection exchange.
+#[cfg(target_os = "linux")]
+pub(super) trait InspectionIo {
+    /// Validates the peer before any request is sent.
+    fn validate(&mut self) -> Result<(), ()>;
+    /// Sends the inspection request.
+    async fn send(&mut self, frame: &[u8]) -> Result<(), ()>;
+    /// Reads the complete inspection reply.
+    async fn receive(&mut self) -> Result<Vec<u8>, ()>;
+}
+
 /// One bounded exchange with the single supervisor-owned connection.
 pub(super) trait Transport {
     /// Sends one complete frame and receives the corresponding bounded reply.
@@ -102,6 +113,13 @@ impl<T: Transport> Client<T> {
         frame[1] = COMMIT;
         Ok((count, frame))
     }
+}
+
+/// Injectable one-way supervisor escalation for the live cutoff adapter.
+#[cfg(target_os = "linux")]
+pub(super) trait SupervisorEvidence {
+    /// Notify the supervisor that evidence was lost.
+    fn evidence_lost(&mut self);
 }
 
 /// Fixed supervisor evidence records, independent of count stderr and authority.
@@ -403,6 +421,15 @@ mod linux {
     pub(crate) struct LiveTransport(Option<(UnixStream, Peer)>);
 
     impl LiveTransport {
+        /// Injectable boundary for inspection outcome classification.
+        pub(crate) async fn exchange_with<I: super::InspectionIo>(
+            &mut self,
+            _io: &mut I,
+            _frame: &[u8],
+        ) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::Refused)
+        }
+
         fn ready(&mut self, error: TransportError) -> Result<&mut UnixStream, TransportError> {
             let (stream, peer) = self.0.as_mut().ok_or(error)?;
             peer.check(stream).map_err(|_| error)?;
@@ -533,10 +560,10 @@ pub(super) trait DeadlineIo {
     fn validate(&mut self) -> Result<(), ()>;
     /// Waits for readiness; a wake must be followed by another deadline check.
     async fn ready(&mut self) -> Result<(), ()>;
-    /// Attempts the commit write once.
-    async fn write(&mut self, frame: &[u8]) -> Result<(), ()>;
-    /// Attempts request half-close once.
-    async fn shutdown(&mut self) -> Result<(), ()>;
+    /// Makes one nonblocking write attempt immediately after the guard check.
+    fn try_write(&mut self, frame: &[u8]) -> std::io::Result<usize>;
+    /// Makes one nonblocking half-close attempt immediately after the guard check.
+    fn try_shutdown(&mut self) -> std::io::Result<()>;
     /// Closes the connection; closure may itself deliver EOF.
     async fn close(&mut self);
 }

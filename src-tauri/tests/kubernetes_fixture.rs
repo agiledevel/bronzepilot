@@ -367,7 +367,8 @@ async fn interrupt_fixture_watch(
     let mut client = Client::new(LiveTransport::default());
     let mut lifecycle = LiveCutoff {
         sessions,
-        output: &output,
+        output: Some(&output),
+        evidence: None,
     };
     owned.interrupt_sockets_f4(&mut client, CommandLimits::LIVE, ReaderWatch {
         sessions,
@@ -398,7 +399,8 @@ fn socket_failure() -> Failure {
 #[cfg(target_os = "linux")]
 struct LiveCutoff<'a> {
     sessions: &'a KubernetesSessionStore,
-    output: &'a f4::LiveReport,
+    output: Option<&'a f4::LiveReport>,
+    evidence: Option<&'a mut dyn f4::SupervisorEvidence>,
 }
 
 #[cfg(target_os = "linux")]
@@ -418,12 +420,18 @@ impl<'a> f4::UnresolvedLifecycle for LiveCutoff<'a> {
 
     fn escalate(&mut self, _cutoff: command::ReaderCutoff) {}
 
+    fn evidence_lost(&mut self) {
+        let _ = &self.evidence;
+    }
+
     fn begin_join(&mut self, session: &str) -> Self::Join {
         let session = session.to_owned();
         let sessions = self.sessions;
         let output = self.output;
         Box::pin(async move {
-            if !matches!(sessions.close(&session).await, Ok(true)) {
+            if !matches!(sessions.close(&session).await, Ok(true))
+                && let Some(output) = output
+            {
                 output.note(format_args!("Fixture reader session join unproved.\n"));
             }
         })
