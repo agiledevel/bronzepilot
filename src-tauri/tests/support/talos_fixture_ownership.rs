@@ -21,6 +21,7 @@ use bronzepilot::contracts::{TalosProbeEventDto, TalosProbeState};
 use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::{
+    io::AsyncRead,
     sync::{mpsc, oneshot},
     time::{Instant, sleep_until, timeout, timeout_at},
 };
@@ -198,6 +199,14 @@ pub enum Signal {
     Continue,
 }
 
+/// A started reboot command. Its standard output is discarded.
+pub struct RebootChild {
+    /// Standard error, drained until the child exits.
+    pub stderr: Box<dyn AsyncRead + Send + Unpin>,
+    /// Resolves only when the exit is observed; `true` means success.
+    pub exited: oneshot::Receiver<bool>,
+}
+
 /// A started stream.
 pub struct StreamHandle {
     /// Projections as delivered.
@@ -213,6 +222,27 @@ pub struct Probe {
     pub fresh: bool,
     /// That snapshot says the worker is running.
     pub running: bool,
+}
+
+/// An observation from inside the reconnect policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Observed {
+    /// An attempt was entered; times are earliest and latest bounds.
+    AttemptStarted {
+        /// Start bounds.
+        started: (Instant, Instant),
+        /// Deadline bounds, if known.
+        deadline: Option<(Instant, Instant)>,
+    },
+    /// The latest attempt ended early in failure.
+    AttemptFailed {
+        /// Failure bounds.
+        at: (Instant, Instant),
+    },
+    /// A backoff was entered.
+    BackoffEntered,
+    /// The backoff ended.
+    BackoffLeft,
 }
 
 /// Every effect and observation of a case. Methods start work and return at
@@ -237,6 +267,8 @@ pub trait CaseWorld: Send + Sync + 'static {
     /// panic here leaves no command outstanding, although the signal may already
     /// have been delivered.
     fn start_signal(&self, target: WorkerProcess, signal: Signal) -> oneshot::Receiver<bool>;
+    /// Starts the allowlisted reboot command.
+    fn start_reboot(&self) -> RebootChild;
     /// Starts the stream under test.
     fn start_stream(&self) -> StreamHandle;
     /// Requests cancellation of the stream; false if it owns none.
@@ -253,6 +285,8 @@ pub trait CaseWorld: Send + Sync + 'static {
     /// work proceeds before it resolves; only the work timer may abandon it.
     /// The live adapter resolves it at once.
     fn work_gate(&self) -> oneshot::Receiver<()>;
+    /// Attempt and backoff observations, or `None` if nothing can observe them.
+    fn observe_attempts(&self) -> Option<mpsc::UnboundedReceiver<Observed>>;
 }
 
 const SIGNAL_LIMIT: Duration = Duration::from_secs(2);

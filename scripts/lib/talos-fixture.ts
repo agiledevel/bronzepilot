@@ -42,6 +42,8 @@ export interface TalosFixtureInvocation {
   readonly environment: Readonly<Record<string, string>>;
   readonly output: "capture";
   readonly maxOutputBytes: number;
+  /** Wall-clock limit in milliseconds; an expired child is reported as interrupted. */
+  readonly timeoutMs?: number;
 }
 
 /** Process outcome; signals and nonzero status must fail the current stage. */

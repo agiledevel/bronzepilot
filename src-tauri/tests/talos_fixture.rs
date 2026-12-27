@@ -1072,6 +1072,14 @@ impl ownership::CaseWorld for LiveWorld {
         result
     }
 
+    fn start_reboot(&self) -> ownership::RebootChild {
+        panic!("unfilled #40: start_reboot")
+    }
+
+    fn observe_attempts(&self) -> Option<mpsc::UnboundedReceiver<ownership::Observed>> {
+        None
+    }
+
     fn start_stream(&self) -> ownership::StreamHandle {
         let (projections, events) = mpsc::unbounded_channel();
         let (finished, end) = oneshot::channel();
@@ -1501,10 +1509,19 @@ async fn legacy_cancellation_body() {
     service.shutdown().await;
 }
 
-/// Runs one stream case against `world` and returns its report. It never
-/// unwinds: a panic in the driven work becomes a report after cleanup, and a
-/// run with unresolved cleanup is never `pass`. `Reboot` and `Cancellation`
-/// are `pending` at `preflight` with `attempts_unobserved` and no action.
+/// Runs one stream case against `world` and returns one report per run. Only
+/// an `unclear` run is repeated, at most twice. It never unwinds: a panic in
+/// the driven work becomes a report after cleanup. A third `unclear` run is
+/// `failed` with `unclear_outage`, and a run with unresolved cleanup is never
+/// `pass`.
+///
+/// Reboot evidence closes 52.000 s after the runner received the marker. The
+/// stream result is buffered; probing and observation go on until then. Receipt
+/// time decides what counts, up to and including 52.000 s, also for something
+/// arriving in the same instant as the timer. Only work-phase probes are
+/// evidence. The logs are frozen and the expectation computed before the
+/// buffered result is read. A running check that never succeeds ends when
+/// the cleanup timer fires, not earlier.
 async fn run_case(
     world: Arc<dyn ownership::CaseWorld>,
     case: ownership::Case,
@@ -1557,6 +1574,15 @@ async fn live_entry<F: std::future::Future<Output = ()>>(
     if let Err(report) = enter_live(case, capabilities, body).await {
         publish_report(&report);
     }
+}
+
+/// Program and arguments of the allowlisted worker reboot.
+fn reboot_command(
+    _talosctl: &std::path::Path,
+    _talosconfig: &std::path::Path,
+    _worker: &str,
+) -> (&'static str, Vec<std::ffi::OsString>) {
+    panic!("unfilled #40: reboot_command")
 }
 
 #[cfg(test)]

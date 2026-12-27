@@ -21,6 +21,8 @@ pub enum Verdict {
     Pass,
     /// A time fell outside the expected window and needs a written explanation.
     Review,
+    /// The independent observations support no expectation.
+    Unclear,
     /// A required observation does not exist.
     Pending,
     /// The evidence contradicts the criterion.
@@ -41,7 +43,9 @@ pub struct Received {
 pub enum End {
     /// The stream reported that it was cancelled.
     Cancelled,
-    /// A success that does not say which kind of end it was.
+    /// The stream reported natural completion.
+    StreamComplete,
+    /// A success that does not say which of the two ends it was.
     Clean,
     /// A terminal error with its application code.
     Failed(String),
@@ -242,4 +246,70 @@ pub fn judge_idle(stream: Timeline<'_>, observed_until: Duration) -> Verdict {
         Some(_) => Verdict::Review,
         None => Verdict::Failed,
     }
+}
+
+/// A time known only to lie between `from` and `to`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Span {
+    /// Earliest possible time.
+    pub from: Duration,
+    /// Latest possible time.
+    pub to: Duration,
+}
+
+/// One observed reconnect attempt. It never says that an attempt succeeded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Attempt {
+    /// Observed start.
+    pub started: Span,
+    /// Observed deadline, 15 seconds after the start, or unknown.
+    pub deadline: Option<Span>,
+    /// Observed early failure.
+    pub failed: Option<Span>,
+}
+
+/// What the reboot stream must do, derived without its result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Expected {
+    /// A replacement snapshot must arrive.
+    Recovery,
+    /// The stream must end with `TALOS_UNAVAILABLE`.
+    Exhaustion,
+    /// Within a 5 second margin, or the observations support neither result.
+    Unclear,
+    /// No attempt observation exists, or a deadline is unknown.
+    Pending,
+    /// Reversed intervals, an impossible deadline or more than three attempts.
+    BadObservation,
+}
+
+/// Derives the expected reboot result from independent input only. Each outage
+/// spans the start of the last failed probe to the first fresh snapshot.
+pub fn expected_reboot(_outages: &[Span], _attempts: Option<&[Attempt]>) -> Expected {
+    panic!("unfilled #40: expected_reboot")
+}
+
+/// Judges the reboot stream against an already computed expectation. Keeps the
+/// interruption shape: at least two data events with a status change before the
+/// marker, and a marker that repeats sequence and generation.
+pub fn judge_reboot(_stream: Timeline<'_>, _expected: Expected) -> Verdict {
+    panic!("unfilled #40: judge_reboot")
+}
+
+/// What was observed about a cancellation during reconnect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Cancellation {
+    /// When an attempt or backoff was observed to be entered.
+    pub entered: Option<Duration>,
+    /// When that attempt or backoff was observed to end.
+    pub left: Option<Duration>,
+    /// When the stop was called.
+    pub stop_called: Duration,
+    /// Whether the independent reboot was still running at the stop.
+    pub reboot_running_at_stop: bool,
+}
+
+/// Judges TP12 from the stream and the entry observation.
+pub fn judge_cancellation(_stream: Timeline<'_>, _observed: Cancellation) -> Verdict {
+    panic!("unfilled #40: judge_cancellation")
 }
