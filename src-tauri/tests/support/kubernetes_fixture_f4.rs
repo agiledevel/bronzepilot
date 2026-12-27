@@ -35,6 +35,8 @@ pub(super) trait Transport {
 pub(super) trait CountReporter {
     /// Records and flushes only the decimal count; errors prevent commit.
     async fn record(&mut self, count: &str) -> Result<(), ()>;
+    /// Cancel any in-flight report and await its owned I/O to completion.
+    async fn cancel_and_join(&mut self);
 }
 
 /// One connection-bound client; it must never replay or reconnect.
@@ -74,6 +76,18 @@ pub(super) async fn settle_unresolved<L: UnresolvedLifecycle>(
     Err(TransportError::Unresolved)
 }
 
+/// Cancellable, owned output for the existing decimal report boundary.
+pub(super) trait ReportIo {
+    /// Writes all supplied bytes or returns an error.
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), ()>;
+    /// Flushes the complete report or returns an error.
+    async fn flush(&mut self) -> Result<(), ()>;
+    /// Requests cancellation of the one in-flight write or flush.
+    fn cancel(&mut self);
+    /// Joins any in-flight operation; completion means it cannot write later.
+    async fn join(&mut self);
+}
+
 /// The existing decimal stderr reporting boundary, injected for offline tests.
 /// Its implementation must preserve bounded cancellation even if output blocks.
 pub(super) struct ExistingReporter<W> {
@@ -81,10 +95,11 @@ pub(super) struct ExistingReporter<W> {
     pub(super) output: W,
 }
 
-impl<W: std::io::Write> CountReporter for ExistingReporter<W> {
+impl<W: ReportIo> CountReporter for ExistingReporter<W> {
     async fn record(&mut self, _count: &str) -> Result<(), ()> {
         Err(())
     }
+    async fn cancel_and_join(&mut self) {}
 }
 
 /// The two authenticated complete terminal outcomes.

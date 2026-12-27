@@ -9,8 +9,8 @@ fn assert_ss(executable: &str) {
     assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("ss"));
 }
 
-#[test]
-fn inspect_selects_the_exact_arguments() {
+#[tokio::test]
+async fn inspect_selects_the_exact_arguments() {
     let vector = command_vector(SocketOperation::Inspect)
         .unwrap_or_else(|| panic!("the helper must select the inspection vector"));
     assert_ss(vector.executable);
@@ -30,8 +30,8 @@ fn inspect_selects_the_exact_arguments() {
     );
 }
 
-#[test]
-fn reset_selects_the_exact_arguments() {
+#[tokio::test]
+async fn reset_selects_the_exact_arguments() {
     let vector = command_vector(SocketOperation::Reset)
         .unwrap_or_else(|| panic!("the helper must select the reset vector"));
     assert_ss(vector.executable);
@@ -50,8 +50,8 @@ fn reset_selects_the_exact_arguments() {
     );
 }
 
-#[test]
-fn both_operations_use_the_same_executable() {
+#[tokio::test]
+async fn both_operations_use_the_same_executable() {
     let inspect = command_vector(SocketOperation::Inspect)
         .unwrap_or_else(|| panic!("the helper must select the inspection vector"));
     let reset = command_vector(SocketOperation::Reset)
@@ -93,6 +93,8 @@ struct World {
     checked: Vec<Authority>,
     calls: Vec<(SocketOperation, String, Vec<String>)>,
     runner_limits: Vec<(Duration, Duration, usize)>,
+    runner_probe: Option<Rc<RunnerProbe>>,
+    hold_operation: Option<SocketOperation>,
     output: Vec<u8>,
     stderr: Vec<u8>,
     success: bool,
@@ -102,7 +104,7 @@ struct World {
     helper_record: bool,
     harness_report: Option<Vec<u8>>,
     journal: bool,
-    deny_during_journal: bool,
+    deny_during_journal: Option<Authority>,
     advance_during_journal: u64,
     advance_inspection: u64,
     advance_reset: u64,
@@ -120,6 +122,8 @@ impl Default for World {
             checked: Vec::new(),
             calls: Vec::new(),
             runner_limits: Vec::new(),
+            runner_probe: None,
+            hold_operation: None,
             output: b"ESTAB 0 0 synthetic\n".to_vec(),
             stderr: Vec::new(),
             success: true,
@@ -129,7 +133,7 @@ impl Default for World {
             helper_record: true,
             harness_report: Some(report_line("1")),
             journal: true,
-            deny_during_journal: false,
+            deny_during_journal: None,
             advance_during_journal: 0,
             advance_inspection: 0,
             advance_reset: 0,
@@ -151,7 +155,7 @@ impl GateEnvironment for World {
         self.checked.push(check);
         self.denied != Some(check)
     }
-    fn run(
+    async fn run(
         &mut self,
         operation: SocketOperation,
         vector: &CommandVector,
@@ -170,6 +174,11 @@ impl GateEnvironment for World {
             vector.executable.into(),
             vector.arguments.iter().map(|s| (*s).into()).collect(),
         ));
+        if self.hold_operation == Some(operation) {
+            if let Some(probe) = &self.runner_probe {
+                probe.running.wait().await;
+            }
+        }
         let started = operation != SocketOperation::Reset || self.reset_started;
         Observation {
             started,
@@ -188,6 +197,23 @@ impl GateEnvironment for World {
             reaped: started && self.reaped,
         }
     }
+    fn on_uncertain(&mut self, _operation: SocketOperation) {
+        if let Some(probe) = &self.runner_probe {
+            probe.latched.set(probe.latched.get() + 1);
+        }
+    }
+    fn terminate(&mut self, _operation: SocketOperation) {
+        if let Some(probe) = &self.runner_probe {
+            probe.terminated.set(probe.terminated.get() + 1);
+        }
+    }
+    async fn reap(&mut self, _operation: SocketOperation, limit: Duration) -> bool {
+        if let Some(probe) = &self.runner_probe {
+            probe.reap_limit.set(Some(limit));
+            probe.reap.wait().await;
+        }
+        true
+    }
     fn record_count(&mut self, count: &str) -> bool {
         self.events.push(format!("record:{count}"));
         self.now += self.advance_count_report;
@@ -200,17 +226,18 @@ impl GateEnvironment for World {
     }
     fn journal_reset(&mut self) -> bool {
         self.events.push("journal".into());
-        if self.deny_during_journal {
-            self.denied = Some(Authority::Active);
+        if let Some(check) = self.deny_during_journal {
+            self.denied = Some(check);
         }
         self.now += self.advance_during_journal;
         self.journal
     }
 }
 
-fn inspect(gate: &mut Gate, world: &mut World, count: u64) -> Vec<u8> {
+async fn inspect(gate: &mut Gate, world: &mut World, count: u64) -> Vec<u8> {
     let counted = gate
         .frame(&[1, 1], world)
+        .await
         .expect("authorized inspection must succeed");
     assert_eq!(counted.len(), 26);
     assert_eq!(&counted[..2], &[1, 2]);
@@ -220,15 +247,15 @@ fn inspect(gate: &mut Gate, world: &mut World, count: u64) -> Vec<u8> {
     commit
 }
 
-fn authorized_exchange() {
+async fn authorized_exchange() {
     let mut gate = Gate::new();
     let mut world = World::default();
-    let commit = inspect(&mut gate, &mut world, 1);
+    let commit = inspect(&mut gate, &mut world, 1).await;
     assert_eq!(world.calls.len(), 1);
-    assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+    assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
     assert_eq!(world.calls.len(), 1, "commit alone must not dispatch");
     assert!(!world.events.contains(&"journal".into()));
-    assert_eq!(gate.eof(&mut world), Ok(vec![1, 4, 1]));
+    assert_eq!(gate.eof(&mut world).await, Ok(vec![1, 4, 1]));
     assert_eq!(world.calls.len(), 2);
     assert_eq!(
         world.runner_limits,
@@ -278,18 +305,18 @@ fn authorized_exchange() {
     for check in CHECKS {
         assert!(world.checked.iter().filter(|&&c| c == check).count() >= 2);
     }
-    assert!(gate.frame(&commit, &mut world).is_err());
+    assert!(gate.frame(&commit, &mut world).await.is_err());
     assert_eq!(world.calls.len(), 2);
 }
 
-#[test]
-fn helper_authorized_exchange_captures_fixed_vectors_and_order() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_authorized_exchange_captures_fixed_vectors_and_order() {
+    authorized_exchange().await;
 }
 
-#[test]
-fn helper_rejects_reset_first_and_bad_frames_without_dispatch() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_rejects_reset_first_and_bad_frames_without_dispatch() {
+    authorized_exchange().await;
     for frame in [
         vec![1, 3],
         vec![],
@@ -303,7 +330,7 @@ fn helper_rejects_reset_first_and_bad_frames_without_dispatch() {
         let mut gate = Gate::new();
         let mut world = World::default();
         assert!(
-            gate.frame(&frame, &mut world).is_err(),
+            gate.frame(&frame, &mut world).await.is_err(),
             "frame length {}",
             frame.len()
         );
@@ -311,25 +338,25 @@ fn helper_rejects_reset_first_and_bad_frames_without_dispatch() {
     }
 }
 
-#[test]
-fn helper_rejects_duplicate_and_partial_frames_after_inspection() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_rejects_duplicate_and_partial_frames_after_inspection() {
+    authorized_exchange().await;
     for frame in [vec![1, 1], vec![1, 3], vec![1, 4], vec![1, 3, 0]] {
         let mut gate = Gate::new();
         let mut world = World::default();
-        let _commit = inspect(&mut gate, &mut world, 1);
-        assert!(gate.frame(&frame, &mut world).is_err());
+        let _commit = inspect(&mut gate, &mut world, 1).await;
+        assert!(gate.frame(&frame, &mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
     }
 }
 
-#[test]
-fn helper_rejects_forged_foreign_expired_and_duplicate_receipts() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_rejects_forged_foreign_expired_and_duplicate_receipts() {
+    authorized_exchange().await;
     for case in 0..5 {
         let mut gate = Gate::new();
         let mut world = World::default();
-        let mut commit = inspect(&mut gate, &mut world, 1);
+        let mut commit = inspect(&mut gate, &mut world, 1).await;
         match case {
             0 => commit[9] = 2,
             1 => commit[10] ^= 1,
@@ -337,25 +364,25 @@ fn helper_rejects_forged_foreign_expired_and_duplicate_receipts() {
             3 => world.harness_report = Some(report_line("2")),
             _ => world.harness_report = None,
         }
-        let sent = gate.frame(&commit, &mut world);
-        assert!(sent.is_err() || gate.eof(&mut world).is_err());
+        let sent = gate.frame(&commit, &mut world).await;
+        assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
     }
     let mut first = Gate::new();
     let mut second = Gate::new();
     let mut first_world = World::default();
     let mut second_world = World::default();
-    let foreign = inspect(&mut first, &mut first_world, 1);
-    let local = inspect(&mut second, &mut second_world, 1);
+    let foreign = inspect(&mut first, &mut first_world, 1).await;
+    let local = inspect(&mut second, &mut second_world, 1).await;
     assert_ne!(&foreign[10..], &local[10..], "receipts must be fresh");
-    let sent = second.frame(&foreign, &mut second_world);
-    assert!(sent.is_err() || second.eof(&mut second_world).is_err());
+    let sent = second.frame(&foreign, &mut second_world).await;
+    assert!(sent.is_err() || second.eof(&mut second_world).await.is_err());
     assert_eq!(second_world.calls.len(), 1);
 }
 
-#[test]
-fn helper_inspection_refusals_never_dispatch_reset() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_inspection_refusals_never_dispatch_reset() {
+    authorized_exchange().await;
     for case in 0..6 {
         let mut gate = Gate::new();
         let mut world = World::default();
@@ -373,14 +400,14 @@ fn helper_inspection_refusals_never_dispatch_reset() {
                 world.harness_report = Some(report_line("0"));
             }
         }
-        let result = gate.frame(&[1, 1], &mut world);
+        let result = gate.frame(&[1, 1], &mut world).await;
         if case == 5 {
             let counted = result.expect("zero count must be recorded and reported");
             assert_eq!(&counted[2..10], &0_u64.to_be_bytes());
             let mut commit = counted;
             commit[1] = 3;
-            let sent = gate.frame(&commit, &mut world);
-            assert!(sent.is_err() || gate.eof(&mut world).is_err());
+            let sent = gate.frame(&commit, &mut world).await;
+            assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
             assert!(world.events.contains(&"record:0".into()));
         } else {
             assert!(result.is_err());
@@ -389,68 +416,68 @@ fn helper_inspection_refusals_never_dispatch_reset() {
     }
 }
 
-#[test]
-fn helper_rechecks_every_authority_before_each_dispatch() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_rechecks_every_authority_before_each_dispatch() {
+    authorized_exchange().await;
     for check in CHECKS {
         let mut gate = Gate::new();
         let mut world = World::default();
         world.denied = Some(check);
-        assert!(gate.frame(&[1, 1], &mut world).is_err());
+        assert!(gate.frame(&[1, 1], &mut world).await.is_err());
         assert!(world.calls.is_empty(), "{check:?}");
         let mut gate = Gate::new();
         let mut world = World::default();
-        let commit = inspect(&mut gate, &mut world, 1);
+        let commit = inspect(&mut gate, &mut world, 1).await;
         world.denied = Some(check);
-        let sent = gate.frame(&commit, &mut world);
-        assert!(sent.is_err() || gate.eof(&mut world).is_err());
+        let sent = gate.frame(&commit, &mut world).await;
+        assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 1, "{check:?}");
     }
 }
 
-#[test]
-fn helper_requires_clean_timely_eof_after_one_commit() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_requires_clean_timely_eof_after_one_commit() {
+    authorized_exchange().await;
     for case in 0..4 {
         let mut gate = Gate::new();
         let mut world = World::default();
-        let commit = inspect(&mut gate, &mut world, 1);
-        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
         assert_eq!(world.calls.len(), 1);
         assert!(!world.events.contains(&"journal".into()));
         match case {
             0 => {
-                assert!(gate.frame(&[0], &mut world).is_err());
+                assert!(gate.frame(&[0], &mut world).await.is_err());
             }
             1 => {
-                assert!(gate.frame(&commit, &mut world).is_err());
+                assert!(gate.frame(&commit, &mut world).await.is_err());
             }
             2 => {
-                assert!(gate.frame(&commit[..3], &mut world).is_err());
+                assert!(gate.frame(&commit[..3], &mut world).await.is_err());
             }
             _ => {
                 world.now = 5_001;
             }
         }
-        assert!(gate.eof(&mut world).is_err());
+        assert!(gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
         assert!(!world.events.contains(&"journal".into()));
     }
 }
 
-#[test]
-fn helper_requires_flushed_intent_before_reset() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_requires_flushed_intent_before_reset() {
+    authorized_exchange().await;
     let mut gate = Gate::new();
     let mut world = World::default();
-    let commit = inspect(&mut gate, &mut world, 1);
+    let commit = inspect(&mut gate, &mut world, 1).await;
     world.journal = false;
-    let sent = gate.frame(&commit, &mut world);
-    assert!(sent.is_err() || gate.eof(&mut world).is_err());
+    let sent = gate.frame(&commit, &mut world).await;
+    assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
     assert_eq!(world.calls.len(), 1);
     assert!(world.events.contains(&"journal".into()));
-    assert!(gate.frame(&commit, &mut world).is_err());
-    assert!(gate.eof(&mut world).is_err());
+    assert!(gate.frame(&commit, &mut world).await.is_err());
+    assert!(gate.eof(&mut world).await.is_err());
     assert_eq!(
         world.calls.len(),
         1,
@@ -475,6 +502,7 @@ struct PeerState {
     frames: Vec<Vec<u8>>,
     fault: Option<PeerFault>,
     cancel: Option<watch::Sender<bool>>,
+    hold: Option<Rc<TransportHold>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -495,6 +523,40 @@ enum PeerFault {
     ExtraNonStart,
     NoResponseEof,
     EarlyTerminal,
+    StalledCommit,
+    StalledTerminalEof,
+}
+
+#[derive(Default)]
+struct TransportHold {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    active: Cell<bool>,
+    finished: Cell<bool>,
+}
+#[derive(Default)]
+struct RunnerProbe {
+    running: Rc<TransportHold>,
+    reap: Rc<TransportHold>,
+    latched: Cell<usize>,
+    terminated: Cell<usize>,
+    reap_limit: Cell<Option<Duration>>,
+}
+
+struct PendingTransport(Rc<TransportHold>);
+impl Drop for PendingTransport {
+    fn drop(&mut self) {
+        self.0.active.set(false);
+    }
+}
+impl TransportHold {
+    async fn wait(self: &Rc<Self>) {
+        self.active.set(true);
+        let _owned = PendingTransport(self.clone());
+        self.entered.notify_one();
+        self.release.notified().await;
+        self.finished.set(true);
+    }
 }
 
 struct SyntheticPeer(Rc<RefCell<PeerState>>);
@@ -511,10 +573,22 @@ impl Transport for SyntheticPeer {
         }
         let PeerState { gate, world, .. } = &mut *state;
         gate.frame(frame, world)
+            .await
             .map_err(|_| TransportError::Refused)
     }
 
     async fn send_commit(&mut self, frame: &[u8]) -> Result<(), TransportError> {
+        let hold = {
+            let state = self.0.borrow();
+            if matches!(state.fault, Some(PeerFault::StalledCommit)) {
+                state.hold.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(hold) = hold {
+            hold.wait().await;
+        }
         let mut state = self.0.borrow_mut();
         state.frames.push(frame.to_vec());
         if frame.get(1) != Some(&3) {
@@ -523,6 +597,7 @@ impl Transport for SyntheticPeer {
         state.world.events.push("write-commit".into());
         let PeerState { gate, world, .. } = &mut *state;
         gate.frame(frame, world)
+            .await
             .map(|_| ())
             .map_err(|_| TransportError::Refused)
     }
@@ -554,13 +629,20 @@ impl Transport for SyntheticPeer {
         if matches!(fault, Some(PeerFault::FailedStartedReset)) {
             world.success = false;
         }
-        let result = gate.eof(world);
+        let result = gate.eof(world).await;
         if matches!(fault, Some(PeerFault::CancelAfterDispatch)) {
             if let Some(cancel) = cancel {
                 let _ = cancel.send(true);
             }
         }
         drop(state);
+        if matches!(fault, Some(PeerFault::StalledTerminalEof)) {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let hold = self.0.borrow().hold.clone();
+            if let Some(hold) = hold {
+                hold.wait().await;
+            }
+        }
         if matches!(fault, Some(PeerFault::LateSettlement)) {
             tokio::time::sleep(Duration::from_secs(6)).await;
             return result
@@ -618,6 +700,7 @@ struct SyntheticReporter {
 }
 
 impl CountReporter for SyntheticReporter {
+    async fn cancel_and_join(&mut self) {}
     async fn record(&mut self, count: &str) -> Result<(), ()> {
         self.state
             .borrow_mut()
@@ -673,6 +756,7 @@ async fn harness_exchange(rows: usize, mode: ReportMode) {
         frames: Vec::new(),
         fault: None,
         cancel: None,
+        hold: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -787,41 +871,41 @@ async fn harness_cancelled_report_prevents_commit() {
     harness_exchange(1, ReportMode::Cancel).await;
 }
 
-#[test]
-fn helper_recovery_with_outstanding_intent_never_rearms_or_replays() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_recovery_with_outstanding_intent_never_rearms_or_replays() {
+    authorized_exchange().await;
     let mut gate = Gate::recover_unresolved_intent();
     let mut world = World::default();
-    assert!(gate.frame(&[1, 1], &mut world).is_err());
-    assert!(gate.eof(&mut world).is_err());
+    assert!(gate.frame(&[1, 1], &mut world).await.is_err());
+    assert!(gate.eof(&mut world).await.is_err());
     assert!(world.calls.is_empty());
     assert!(!world.events.contains(&"journal".into()));
 }
 
-#[test]
-fn helper_refuses_receipt_at_and_after_absolute_expiry() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_refuses_receipt_at_and_after_absolute_expiry() {
+    authorized_exchange().await;
     for now in [5_000, 5_001] {
         let mut gate = Gate::new();
         let mut world = World::default();
-        let commit = inspect(&mut gate, &mut world, 1);
+        let commit = inspect(&mut gate, &mut world, 1).await;
         world.now = now;
-        let sent = gate.frame(&commit, &mut world);
-        assert!(sent.is_err() || gate.eof(&mut world).is_err());
+        let sent = gate.frame(&commit, &mut world).await;
+        assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
         assert!(!world.events.contains(&"journal".into()));
     }
 }
 
-#[test]
-fn helper_rejects_commit_with_trailing_byte_before_eof() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_rejects_commit_with_trailing_byte_before_eof() {
+    authorized_exchange().await;
     let mut gate = Gate::new();
     let mut world = World::default();
-    let mut commit = inspect(&mut gate, &mut world, 1);
+    let mut commit = inspect(&mut gate, &mut world, 1).await;
     commit.push(0);
-    let sent = gate.frame(&commit, &mut world);
-    assert!(sent.is_err() || gate.eof(&mut world).is_err());
+    let sent = gate.frame(&commit, &mut world).await;
+    assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
     assert_eq!(world.calls.len(), 1);
     assert!(!world.events.contains(&"journal".into()));
 }
@@ -846,6 +930,7 @@ async fn harness_uncertain(fault: PeerFault) {
         frames: Vec::new(),
         fault: Some(fault),
         cancel: Some(sender.clone()),
+        hold: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1065,24 +1150,24 @@ async fn harness_late_success_never_clears_uncertainty() {
     harness_uncertain(PeerFault::LateSettlement).await;
 }
 
-#[test]
-fn helper_checks_each_absolute_stop_deadline_before_both_dispatches() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_checks_each_absolute_stop_deadline_before_both_dispatches() {
+    authorized_exchange().await;
     for index in 0..5 {
         let mut world = World::default();
         world.deadlines[index] = 100;
         world.now = 100;
         let mut gate = Gate::new();
-        assert!(gate.frame(&[1, 1], &mut world).is_err());
+        assert!(gate.frame(&[1, 1], &mut world).await.is_err());
         assert!(world.calls.is_empty());
 
         let mut world = World::default();
         world.deadlines[index] = 100;
         let mut gate = Gate::new();
-        let commit = inspect(&mut gate, &mut world, 1);
+        let commit = inspect(&mut gate, &mut world, 1).await;
         world.now = 100;
-        let sent = gate.frame(&commit, &mut world);
-        assert!(sent.is_err() || gate.eof(&mut world).is_err());
+        let sent = gate.frame(&commit, &mut world).await;
+        assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
         assert!(!world.events.contains(&"journal".into()));
     }
@@ -1103,6 +1188,7 @@ async fn harness_accepts_authenticated_nonstart_as_certain_refusal() {
         frames: Vec::new(),
         fault: Some(PeerFault::ProvedNonStart),
         cancel: None,
+        hold: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1164,7 +1250,16 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
     assert_eq!(world.now_ms(), 0);
     assert_eq!(world.deadlines_ms(), [1_000_000; 5]);
     assert!(world.authorized(Authority::Active));
-    let output = world.run(SocketOperation::Inspect, &vector, CommandLimits::LIVE);
+    let output = world
+        .run(SocketOperation::Inspect, &vector, CommandLimits::LIVE)
+        .await;
+    world.on_uncertain(SocketOperation::Inspect);
+    world.terminate(SocketOperation::Inspect);
+    assert!(
+        world
+            .reap(SocketOperation::Inspect, Duration::from_secs(5))
+            .await
+    );
     assert!(output.started && output.success && output.capture_complete && output.reaped);
     assert!(!output.stdout.is_empty());
     assert!(output.stderr.is_empty());
@@ -1179,6 +1274,7 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
         frames: Vec::new(),
         fault: None,
         cancel: None,
+        hold: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     assert_eq!(
@@ -1199,6 +1295,7 @@ async fn synthetic_gate_dependencies_are_independently_observable() {
         cancel: sender,
     };
     assert_eq!(reporter.record("1").await, Ok(()));
+    reporter.cancel_and_join().await;
     assert_eq!(state.borrow().world.harness_report, Some(report_line("1")));
 
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -1226,21 +1323,23 @@ struct CapturedReport {
     fail_flush: bool,
     flushes: usize,
 }
-impl std::io::Write for CapturedReport {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+impl super::super::f4::ReportIo for CapturedReport {
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), ()> {
         if self.fail_write {
-            return Err(std::io::Error::other("synthetic write failure"));
+            return Err(());
         }
         self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
+        Ok(())
     }
-    fn flush(&mut self) -> std::io::Result<()> {
+    async fn flush(&mut self) -> Result<(), ()> {
         self.flushes += 1;
         if self.fail_flush {
-            return Err(std::io::Error::other("synthetic flush failure"));
+            return Err(());
         }
         Ok(())
     }
+    fn cancel(&mut self) {}
+    async fn join(&mut self) {}
 }
 
 #[tokio::test]
@@ -1269,8 +1368,8 @@ async fn f4_existing_reporter_uses_the_same_decimal_line_and_flush_boundary() {
     }
 }
 
-#[test]
-fn live_owned_f4_wires_the_existing_reporter_and_unresolved_lifecycle() {
+#[tokio::test]
+async fn live_owned_f4_wires_the_existing_reporter_and_unresolved_lifecycle() {
     let live = include_str!("../kubernetes_fixture.rs");
     let owned = include_str!("kubernetes_fixture_ownership.rs");
     assert!(
@@ -1283,9 +1382,9 @@ fn live_owned_f4_wires_the_existing_reporter_and_unresolved_lifecycle() {
     );
 }
 
-#[test]
-fn helper_rejects_unrelated_or_oversized_harness_report_lines() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_rejects_unrelated_or_oversized_harness_report_lines() {
+    authorized_exchange().await;
     for report in [
         b"unrelated stderr containing 1\n".to_vec(),
         b"Fixture established socket count: 01\n".to_vec(),
@@ -1295,28 +1394,28 @@ fn helper_rejects_unrelated_or_oversized_harness_report_lines() {
     ] {
         let mut gate = Gate::new();
         let mut world = World::default();
-        let commit = inspect(&mut gate, &mut world, 1);
+        let commit = inspect(&mut gate, &mut world, 1).await;
         world.harness_report = Some(report);
-        let sent = gate.frame(&commit, &mut world);
-        assert!(sent.is_err() || gate.eof(&mut world).is_err());
+        let sent = gate.frame(&commit, &mut world).await;
+        assert!(sent.is_err() || gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
     }
 }
 
-#[test]
-fn gate_distinguishes_nonstart_from_failed_started_or_unreaped_reset() {
-    authorized_exchange();
+#[tokio::test]
+async fn gate_distinguishes_nonstart_from_failed_started_or_unreaped_reset() {
+    authorized_exchange().await;
     for case in 0..3 {
         let mut gate = Gate::new();
         let mut world = World::default();
-        let commit = inspect(&mut gate, &mut world, 1);
-        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
         match case {
             0 => world.reset_started = false,
             1 => world.success = false,
             _ => world.reaped = false,
         }
-        let terminal = gate.eof(&mut world);
+        let terminal = gate.eof(&mut world).await;
         if case == 0 {
             assert_eq!(terminal, Ok(vec![1, 4, 0]));
         } else {
@@ -1329,40 +1428,40 @@ fn gate_distinguishes_nonstart_from_failed_started_or_unreaped_reset() {
     }
 }
 
-#[test]
-fn gate_rechecks_authority_and_deadline_after_successful_intent_flush() {
-    authorized_exchange();
+#[tokio::test]
+async fn gate_rechecks_authority_and_deadline_after_successful_intent_flush() {
+    authorized_exchange().await;
     for expire in [false, true] {
         let mut gate = Gate::new();
         let mut world = World::default();
-        let commit = inspect(&mut gate, &mut world, 1);
-        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
         if expire {
             world.deadlines[0] = 100;
             world.advance_during_journal = 100;
         } else {
-            world.deny_during_journal = true;
+            world.deny_during_journal = Some(Authority::Active);
         }
-        let terminal = gate.eof(&mut world);
+        let terminal = gate.eof(&mut world).await;
         assert!(terminal.is_err() || terminal == Ok(vec![1, 4, 0]));
         assert!(world.events.contains(&"journal".into()));
         assert_eq!(world.calls.len(), 1);
-        assert!(gate.frame(&commit, &mut world).is_err());
-        assert!(gate.eof(&mut world).is_err());
+        assert!(gate.frame(&commit, &mut world).await.is_err());
+        assert!(gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
     }
 }
 
-#[test]
-fn gate_disconnect_before_complete_commit_never_dispatches_or_rearms() {
-    authorized_exchange();
+#[tokio::test]
+async fn gate_disconnect_before_complete_commit_never_dispatches_or_rearms() {
+    authorized_exchange().await;
     let mut gate = Gate::new();
     let mut world = World::default();
-    let commit = inspect(&mut gate, &mut world, 1);
-    let partial = gate.frame(&commit[..commit.len() - 1], &mut world);
-    assert!(partial.is_err() || gate.eof(&mut world).is_err());
+    let commit = inspect(&mut gate, &mut world, 1).await;
+    let partial = gate.frame(&commit[..commit.len() - 1], &mut world).await;
+    assert!(partial.is_err() || gate.eof(&mut world).await.is_err());
     assert_eq!(world.calls.len(), 1);
-    assert!(gate.frame(&commit, &mut world).is_err());
+    assert!(gate.frame(&commit, &mut world).await.is_err());
     assert_eq!(world.calls.len(), 1);
 }
 
@@ -1387,8 +1486,8 @@ async fn harness_missing_response_eof_is_unresolved() {
     harness_uncertain(PeerFault::NoResponseEof).await;
 }
 
-#[test]
-fn client_requires_one_complete_equal_length_terminal_and_response_eof() {
+#[tokio::test]
+async fn client_requires_one_complete_equal_length_terminal_and_response_eof() {
     use super::super::f4::{TerminalOutcome, terminal_outcome};
     for (bytes, outcome) in [
         (vec![1, 4, 1], TerminalOutcome::Settled),
@@ -1426,9 +1525,9 @@ fn client_requires_one_complete_equal_length_terminal_and_response_eof() {
     }
 }
 
-#[test]
-fn receipt_deadline_starts_at_inspection_completion_and_includes_both_reports() {
-    authorized_exchange();
+#[tokio::test]
+async fn receipt_deadline_starts_at_inspection_completion_and_includes_both_reports() {
+    authorized_exchange().await;
     for (report_delay, succeeds) in [(2_999, true), (3_000, false)] {
         let mut gate = Gate::new();
         let mut world = World {
@@ -1437,11 +1536,11 @@ fn receipt_deadline_starts_at_inspection_completion_and_includes_both_reports() 
             advance_harness_report: report_delay,
             ..World::default()
         };
-        let commit = inspect(&mut gate, &mut world, 1);
+        let commit = inspect(&mut gate, &mut world, 1).await;
         assert_eq!(world.now, 6_000);
-        let sent = gate.frame(&commit, &mut world);
+        let sent = gate.frame(&commit, &mut world).await;
         let result = if sent.is_ok() {
-            gate.eof(&mut world)
+            gate.eof(&mut world).await
         } else {
             Err(super::super::f4_gate::Unresolved)
         };
@@ -1455,9 +1554,9 @@ fn receipt_deadline_starts_at_inspection_completion_and_includes_both_reports() 
     }
 }
 
-#[test]
-fn settlement_deadline_starts_at_receipt_consumption() {
-    authorized_exchange();
+#[tokio::test]
+async fn settlement_deadline_starts_at_receipt_consumption() {
+    authorized_exchange().await;
     for (reset_delay, succeeds) in [(4_999, true), (5_000, false)] {
         let mut gate = Gate::new();
         let mut world = World {
@@ -1465,9 +1564,9 @@ fn settlement_deadline_starts_at_receipt_consumption() {
             advance_reset: reset_delay,
             ..World::default()
         };
-        let commit = inspect(&mut gate, &mut world, 1);
-        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
-        let result = gate.eof(&mut world);
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
+        let result = gate.eof(&mut world).await;
         if succeeds {
             assert_eq!(result, Ok(vec![1, 4, 1]));
         } else {
@@ -1477,9 +1576,9 @@ fn settlement_deadline_starts_at_receipt_consumption() {
     }
 }
 
-#[test]
-fn operation_and_earliest_stop_expire_during_inspection_or_reset() {
-    authorized_exchange();
+#[tokio::test]
+async fn operation_and_earliest_stop_expire_during_inspection_or_reset() {
+    authorized_exchange().await;
     for stop in [100, 10_000] {
         let mut gate = Gate::new();
         let mut world = World {
@@ -1489,7 +1588,7 @@ fn operation_and_earliest_stop_expire_during_inspection_or_reset() {
         if stop == 100 {
             world.deadlines[2] = stop;
         }
-        assert!(gate.frame(&[1, 1], &mut world).is_err());
+        assert!(gate.frame(&[1, 1], &mut world).await.is_err());
         assert_eq!(world.calls.len(), 1);
         let mut gate = Gate::new();
         let mut world = World {
@@ -1499,9 +1598,9 @@ fn operation_and_earliest_stop_expire_during_inspection_or_reset() {
         if stop == 100 {
             world.deadlines[2] = stop;
         }
-        let commit = inspect(&mut gate, &mut world, 1);
-        assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
-        assert!(gate.eof(&mut world).is_err());
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
+        assert!(gate.eof(&mut world).await.is_err());
         assert_eq!(world.calls.len(), 2);
     }
 }
@@ -1520,6 +1619,7 @@ async fn owned_uncertainty_holds_the_named_reader_join_past_escalation() {
         frames: Vec::new(),
         fault: Some(PeerFault::LostAfterDispatch),
         cancel: None,
+        hold: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1581,9 +1681,12 @@ async fn owned_uncertainty_holds_the_named_reader_join_past_escalation() {
         result
     });
     let control = async {
-        tokio::time::sleep(Duration::from_secs(6)).await;
+        tokio::time::sleep(Duration::from_millis(4_999)).await;
         assert_eq!(latch_count.get(), 1);
         assert_eq!(cutoff.get(), Some(ReaderCutoff::Closed));
+        assert_eq!(overdue.get(), 0);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
         assert_eq!(overdue.get(), 1);
         assert_eq!(*events.borrow(), ["stop-cutoff", "join-start", "escalate"]);
         assert_eq!(
@@ -1611,56 +1714,60 @@ enum BlockAt {
     Flush,
 }
 
-struct BlockedWriter {
+#[derive(Default)]
+struct ReportState {
+    active: usize,
+    cancelled: usize,
+    joined: usize,
+    completed: usize,
+    entered: Rc<tokio::sync::Notify>,
+    release: Rc<tokio::sync::Notify>,
+}
+
+struct ActiveReport(Rc<RefCell<ReportState>>);
+impl Drop for ActiveReport {
+    fn drop(&mut self) {
+        self.0.borrow_mut().active -= 1;
+    }
+}
+
+struct BlockedReportIo {
     block_at: BlockAt,
-    entered: std::sync::Arc<tokio::sync::Notify>,
-    finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    release: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    state: Rc<RefCell<ReportState>>,
 }
 
-impl BlockedWriter {
-    fn block(&self) -> std::io::Result<()> {
-        self.entered.notify_one();
-        let (lock, wake) = &*self.release;
-        let guard = lock
-            .lock()
-            .map_err(|_| std::io::Error::other("synthetic lock poisoned"))?;
-        let (guard, _) = wake
-            .wait_timeout_while(guard, Duration::from_secs(8), |released| !*released)
-            .map_err(|_| std::io::Error::other("synthetic lock poisoned"))?;
-        self.finished
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        if *guard {
-            Ok(())
-        } else {
-            Err(std::io::Error::other("synthetic writer safety timeout"))
+impl BlockedReportIo {
+    async fn block(&self) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.active += 1;
+            state.entered.notify_one();
         }
+        let _owned = ActiveReport(self.state.clone());
+        let release = self.state.borrow().release.clone();
+        release.notified().await;
+        self.state.borrow_mut().completed += 1;
     }
 }
 
-impl std::io::Write for BlockedWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+impl super::super::f4::ReportIo for BlockedReportIo {
+    async fn write_all(&mut self, _bytes: &[u8]) -> Result<(), ()> {
         if matches!(self.block_at, BlockAt::Write) {
-            self.block()?;
-        }
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        if matches!(self.block_at, BlockAt::Flush) {
-            self.block()?;
+            self.block().await;
         }
         Ok(())
     }
-}
-
-struct ReleaseWriter(std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
-impl Drop for ReleaseWriter {
-    fn drop(&mut self) {
-        let (lock, wake) = &*self.0;
-        if let Ok(mut released) = lock.lock() {
-            *released = true;
-            wake.notify_all();
+    async fn flush(&mut self) -> Result<(), ()> {
+        if matches!(self.block_at, BlockAt::Flush) {
+            self.block().await;
         }
+        Ok(())
+    }
+    fn cancel(&mut self) {
+        self.state.borrow_mut().cancelled += 1;
+    }
+    async fn join(&mut self) {
+        self.state.borrow_mut().joined += 1;
     }
 }
 
@@ -1678,19 +1785,14 @@ async fn owned_blocked_existing_reporter(block_at: BlockAt) {
         frames: Vec::new(),
         fault: None,
         cancel: None,
+        hold: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
-    let entered = std::sync::Arc::new(tokio::sync::Notify::new());
-    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let started_wall = std::time::Instant::now();
-    let release = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
-    let _release_on_exit = ReleaseWriter(release.clone());
+    let io_state = Rc::new(RefCell::new(ReportState::default()));
     let mut reporter = ExistingReporter {
-        output: BlockedWriter {
+        output: BlockedReportIo {
             block_at,
-            entered: entered.clone(),
-            finished: finished.clone(),
-            release,
+            state: io_state.clone(),
         },
     };
     let mut lifecycle = ready_lifecycle();
@@ -1706,24 +1808,35 @@ async fn owned_blocked_existing_reporter(block_at: BlockAt) {
             .await
     });
     tokio::pin!(run);
+    let entered = io_state.borrow().entered.clone();
     tokio::select! {
         _ = entered.notified() => {},
-        result = &mut run => panic!("reporter never entered the blocking writer: {result:?}"),
+        result = &mut run => panic!("reporter never entered cancellable I/O: {result:?}"),
     }
-    tokio::time::advance(Duration::from_millis(5_001)).await;
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert_eq!(io_state.borrow().active, 1);
+    assert_eq!(io_state.borrow().cancelled, 0);
+    tokio::time::advance(Duration::from_millis(1)).await;
     let result = tokio::time::timeout(Duration::from_millis(1), &mut run)
         .await
-        .expect("owned F4 must return while the actual writer remains blocked");
+        .expect("owned F4 must complete cancellation and join at the deadline");
     assert!(result.is_err());
-    assert!(
-        !finished.load(std::sync::atomic::Ordering::SeqCst),
-        "the writer must still be blocked when the owned operation returns"
+    assert_eq!(
+        io_state.borrow().active,
+        0,
+        "no write or flush may outlive settlement"
     );
-    assert!(
-        started_wall.elapsed() < Duration::from_secs(6),
-        "a synchronous writer must not stall the runtime"
+    assert_eq!(io_state.borrow().cancelled, 1);
+    assert_eq!(io_state.borrow().joined, 1);
+    io_state.borrow().release.notify_one();
+    tokio::task::yield_now().await;
+    assert_eq!(
+        io_state.borrow().completed,
+        0,
+        "a late release cannot publish a report"
     );
     let state = state.borrow();
+    assert!(state.world.harness_report.is_none());
     assert_eq!(
         state
             .world
@@ -1776,6 +1889,7 @@ async fn owned_client_rejects_an_early_terminal_without_writing_commit() {
         frames: Vec::new(),
         fault: Some(PeerFault::EarlyTerminal),
         cancel: None,
+        hold: None,
     }));
     let mut client = Client::new(SyntheticPeer(state.clone()));
     let mut reporter = SyntheticReporter {
@@ -1802,17 +1916,275 @@ async fn owned_client_rejects_an_early_terminal_without_writing_commit() {
     assert!(state.borrow().world.calls.is_empty());
 }
 
-#[test]
-fn helper_accepts_the_exact_aggregate_capture_limit() {
-    authorized_exchange();
+#[tokio::test]
+async fn helper_accepts_the_exact_aggregate_capture_limit() {
+    authorized_exchange().await;
     let mut gate = Gate::new();
     let mut world = World::default();
     world.output = vec![b'\n'; 32_767];
     world.output.push(b'x');
     world.stderr = vec![b'x'; 32_768];
-    let commit = inspect(&mut gate, &mut world, 1);
+    let commit = inspect(&mut gate, &mut world, 1).await;
     assert_eq!(world.output.len() + world.stderr.len(), 64 * 1024);
-    assert_eq!(gate.frame(&commit, &mut world), Ok(Vec::new()));
-    assert_eq!(gate.eof(&mut world), Ok(vec![1, 4, 1]));
+    assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
+    assert_eq!(gate.eof(&mut world).await, Ok(vec![1, 4, 1]));
     assert_eq!(world.calls.len(), 2);
+}
+
+#[tokio::test]
+async fn gate_rechecks_every_authority_after_successful_journal_flush() {
+    authorized_exchange().await;
+    for check in CHECKS {
+        let mut gate = Gate::new();
+        let mut world = World {
+            deny_during_journal: Some(check),
+            ..World::default()
+        };
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
+        let result = gate.eof(&mut world).await;
+        assert!(result.is_err() || result == Ok(vec![1, 4, 0]), "{check:?}");
+        assert!(world.events.contains(&"journal".into()));
+        assert_eq!(world.calls.len(), 1, "{check:?}");
+        assert!(gate.frame(&commit, &mut world).await.is_err(), "{check:?}");
+        assert_eq!(world.calls.len(), 1, "{check:?}");
+    }
+}
+
+#[tokio::test]
+async fn cancellable_report_fixture_drops_and_joins_the_same_operation() {
+    use super::super::f4::ReportIo;
+    let mut capture = CapturedReport::default();
+    assert_eq!(capture.write_all(b"fixture").await, Ok(()));
+    assert_eq!(capture.flush().await, Ok(()));
+    let state = Rc::new(RefCell::new(ReportState::default()));
+    let mut io = BlockedReportIo {
+        block_at: BlockAt::Write,
+        state: state.clone(),
+    };
+    let entered = state.borrow().entered.clone();
+    {
+        let operation = io.write_all(b"fixture");
+        tokio::pin!(operation);
+        tokio::select! { _ = entered.notified() => {}, _ = &mut operation => panic!("write must remain pending") }
+        assert_eq!(state.borrow().active, 1);
+    }
+    io.cancel();
+    io.join().await;
+    assert_eq!(
+        (
+            state.borrow().active,
+            state.borrow().cancelled,
+            state.borrow().joined
+        ),
+        (0, 1, 1)
+    );
+    state.borrow().release.notify_one();
+    tokio::task::yield_now().await;
+    assert_eq!(state.borrow().completed, 0);
+}
+
+async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
+    let api = Api::new();
+    let sessions = KubernetesSessionStore::new();
+    let (sender, receiver) = watch::channel(false);
+    let hold = Rc::new(TransportHold::default());
+    let state = Rc::new(RefCell::new(PeerState {
+        gate: Gate::new(),
+        world: World {
+            harness_report: None,
+            advance_during_journal: if matches!(fault, PeerFault::StalledTerminalEof) {
+                2_000
+            } else {
+                0
+            },
+            ..World::default()
+        },
+        frames: Vec::new(),
+        fault: Some(fault),
+        cancel: None,
+        hold: Some(hold.clone()),
+    }));
+    let mut client = Client::new(SyntheticPeer(state.clone()));
+    let mut reporter = SyntheticReporter {
+        state: state.clone(),
+        mode: ReportMode::Flush,
+        cancel: sender,
+    };
+    let mut lifecycle = ready_lifecycle();
+    let latches = Cell::new(0);
+    let cutoff = Cell::new(None);
+    let limits = super::super::ownership::Limits {
+        setup: Duration::from_millis(stop_ms),
+        ..limits()
+    };
+    let run = run_with(&api, limits, receiver, async |owned| {
+        let watch = ReaderWatch {
+            sessions: &sessions,
+            session_id: "reader",
+            subscription_id: "watch",
+            latched: &|value| {
+                latches.set(latches.get() + 1);
+                cutoff.set(Some(value));
+            },
+            overdue: &|_| {},
+        };
+        owned
+            .interrupt_sockets_f4(
+                &mut client,
+                CommandLimits::LIVE,
+                watch,
+                &mut reporter,
+                &mut lifecycle,
+            )
+            .await
+    });
+    tokio::pin!(run);
+    tokio::select! { _ = hold.entered.notified() => {}, result = &mut run => panic!("pending boundary was never entered: {result:?}") }
+    let elapsed = if matches!(fault, PeerFault::StalledTerminalEof) {
+        2_000
+    } else {
+        0
+    };
+    let bound = stop_ms.min(5_000) - elapsed;
+    tokio::time::advance(Duration::from_millis(bound - 1)).await;
+    assert_eq!(latches.get(), 0);
+    assert!(hold.active.get());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        latches.get(),
+        1,
+        "cutoff must happen at the deadline before release"
+    );
+    assert_eq!(cutoff.get(), Some(ReaderCutoff::Unproved));
+    assert!(!hold.finished.get());
+    let result = tokio::time::timeout(Duration::from_millis(1), &mut run)
+        .await
+        .expect("pending transport must be cancelled and settled");
+    assert!(result.is_err());
+    assert!(!hold.active.get());
+    let frames = state.borrow().frames.len();
+    hold.release.notify_one();
+    tokio::task::yield_now().await;
+    assert!(!hold.finished.get());
+    assert_eq!(
+        state.borrow().frames.len(),
+        frames,
+        "late transport release must not replay"
+    );
+    assert_eq!(latches.get(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_commit_is_cut_off_at_receipt_deadline_before_release() {
+    owned_pending_transport(PeerFault::StalledCommit, 20_000).await;
+}
+#[tokio::test(start_paused = true)]
+async fn stalled_commit_is_cut_off_at_earliest_owned_stop_before_release() {
+    owned_pending_transport(PeerFault::StalledCommit, 3_000).await;
+}
+#[tokio::test(start_paused = true)]
+async fn stalled_terminal_eof_is_cut_off_from_consumption_including_journal_time() {
+    owned_pending_transport(PeerFault::StalledTerminalEof, 20_000).await;
+}
+
+async fn held_helper_operation(operation: SocketOperation, stop_ms: u64) {
+    let mut gate = Gate::new();
+    let probe = Rc::new(RunnerProbe::default());
+    let mut world = World {
+        runner_probe: Some(probe.clone()),
+        ..World::default()
+    };
+    if operation == SocketOperation::Inspect {
+        world.deadlines[0] = stop_ms;
+    }
+    let commit = if operation == SocketOperation::Reset {
+        world.advance_during_journal = 2_000;
+        let commit = inspect(&mut gate, &mut world, 1).await;
+        assert_eq!(gate.frame(&commit, &mut world).await, Ok(Vec::new()));
+        Some(commit)
+    } else {
+        None
+    };
+    world.hold_operation = Some(operation);
+    let task = async {
+        if commit.is_some() {
+            assert!(gate.eof(&mut world).await.is_err());
+        } else {
+            assert!(gate.frame(&[1, 1], &mut world).await.is_err());
+        }
+    };
+    tokio::pin!(task);
+    tokio::select! { _ = probe.running.entered.notified() => {}, _ = &mut task => panic!("the helper operation never entered the pending runner") }
+    let effective = if operation == SocketOperation::Reset {
+        3_000
+    } else {
+        stop_ms.min(10_000)
+    };
+    tokio::time::advance(Duration::from_millis(effective - 1)).await;
+    assert_eq!(probe.latched.get(), 0);
+    assert!(probe.running.active.get());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::task::yield_now().await;
+    assert_eq!(
+        probe.latched.get(),
+        1,
+        "uncertainty must latch at the effective deadline"
+    );
+    assert_eq!(probe.terminated.get(), 1);
+    assert!(!probe.running.finished.get());
+    assert_eq!(probe.reap_limit.get(), Some(Duration::from_secs(5)));
+    assert!(probe.reap.active.get(), "the owned reap must have started");
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(probe.reap.active.get());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    tokio::time::timeout(Duration::from_millis(1), &mut task)
+        .await
+        .expect("reap must end within its five-second bound");
+    assert!(!probe.running.active.get());
+    assert!(!probe.reap.active.get());
+    probe.running.release.notify_one();
+    probe.reap.release.notify_one();
+    tokio::task::yield_now().await;
+    assert!(!probe.running.finished.get());
+    assert!(!probe.reap.finished.get());
+    assert_eq!(probe.latched.get(), 1);
+    assert_eq!(probe.terminated.get(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn held_helper_inspect_obeys_operation_deadline_and_bounded_reap() {
+    held_helper_operation(SocketOperation::Inspect, 20_000).await;
+}
+#[tokio::test(start_paused = true)]
+async fn held_helper_inspect_obeys_earliest_stop_and_bounded_reap() {
+    held_helper_operation(SocketOperation::Inspect, 3_000).await;
+}
+#[tokio::test(start_paused = true)]
+async fn held_helper_reset_uses_consumption_deadline_after_journal_and_bounded_reap() {
+    held_helper_operation(SocketOperation::Reset, 20_000).await;
+}
+
+#[tokio::test]
+async fn held_runner_fixture_tracks_release_and_dropped_reap() {
+    let probe = Rc::new(RunnerProbe::default());
+    let running = probe.running.wait();
+    tokio::pin!(running);
+    tokio::select! { _ = probe.running.entered.notified() => {}, _ = &mut running => panic!("runner must remain pending") }
+    assert!(probe.running.active.get());
+    probe.running.release.notify_one();
+    running.await;
+    assert!(!probe.running.active.get());
+    assert!(probe.running.finished.get());
+    {
+        let reap = probe.reap.wait();
+        tokio::pin!(reap);
+        tokio::select! { _ = probe.reap.entered.notified() => {}, _ = &mut reap => panic!("reap must remain pending") }
+        assert!(probe.reap.active.get());
+    }
+    assert!(!probe.reap.active.get());
+    probe.reap.release.notify_one();
+    tokio::task::yield_now().await;
+    assert!(!probe.reap.finished.get());
 }

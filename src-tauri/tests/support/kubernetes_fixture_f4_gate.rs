@@ -95,12 +95,18 @@ pub(super) trait GateEnvironment {
     /// Independently observe one authority condition immediately before dispatch.
     fn authorized(&mut self, check: Authority) -> bool;
     /// Run one gate-selected operation under its bounds.
-    fn run(
+    async fn run(
         &mut self,
         operation: SocketOperation,
         vector: &CommandVector,
         limits: super::command::CommandLimits,
     ) -> Observation;
+    /// Latches uncertainty immediately before ending or reaping a started child.
+    fn on_uncertain(&mut self, operation: SocketOperation);
+    /// Requests termination of the one owned child exactly once.
+    fn terminate(&mut self, operation: SocketOperation);
+    /// Reaps the same child under the supplied absolute remaining bound.
+    async fn reap(&mut self, operation: SocketOperation, limit: std::time::Duration) -> bool;
     /// Record and flush the helper's exact decimal count.
     fn record_count(&mut self, count: &str) -> bool;
     /// Independently capture the complete flushed harness report line, bounded
@@ -142,7 +148,7 @@ impl Gate {
     /// fresh and bound to this connection and invocation.
     /// A valid commit is only buffered here: no receipt may be consumed and
     /// no reset may be journaled or dispatched until request EOF is proven.
-    pub(super) fn frame<E: GateEnvironment>(
+    pub(super) async fn frame<E: GateEnvironment>(
         &mut self,
         _frame: &[u8],
         _environment: &mut E,
@@ -152,7 +158,7 @@ impl Gate {
 
     /// Confirms request EOF within the deadline and yields a terminal outcome.
     /// A lost or malformed outcome after possible dispatch is unresolved.
-    pub(super) fn eof<E: GateEnvironment>(
+    pub(super) async fn eof<E: GateEnvironment>(
         &mut self,
         _environment: &mut E,
     ) -> Result<Vec<u8>, Unresolved> {
