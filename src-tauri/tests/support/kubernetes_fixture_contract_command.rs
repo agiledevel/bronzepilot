@@ -3,27 +3,33 @@
 //! product watch against the loopback synthetic API server.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io,
     os::unix::process::ExitStatusExt,
     path::Path,
+    pin::Pin,
     process::ExitStatus,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
 use bronzepilot::{
     kubernetes::{
-        KubernetesSessionStore, PodWatchEnd, PodWatchReceiver,
+        KubernetesSessionStore, PodWatchChange, PodWatchEnd, PodWatchReceiver,
         synthetic::{SyntheticApiserver, SyntheticResponse},
     },
     storage::{StorageRuntime, validate_kubeconfig},
 };
 use secrecy::SecretBox;
-use tokio::{io::AsyncRead, process::Command, sync::watch};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, ReadBuf},
+    process::Command,
+    sync::watch,
+};
 
 use super::super::command::{
     ChildProcess, CommandLimits, CommandOutcome, ReaderWatch, run_command, supervise,
@@ -59,8 +65,6 @@ fn quick() -> CommandLimits {
 /// Passes without harness code: the stubs do what the cases below assume.
 #[tokio::test]
 async fn control_stub_scripts_behave_as_described() {
-    use tokio::io::AsyncReadExt;
-
     let piped = |script: &str| {
         let mut command = sh(script);
         command
@@ -156,6 +160,102 @@ async fn output_beyond_the_aggregate_bound_is_never_accepted() {
     }
 }
 
+/// A finite synthetic pipe that counts what was taken from it, at most 8 KiB
+/// per read.
+struct Source {
+    left: usize,
+    taken: Arc<AtomicUsize>,
+}
+
+impl AsyncRead for Source {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let count = self.left.min(buffer.remaining()).min(8 * 1024);
+        buffer.put_slice(&vec![b'x'; count]);
+        self.left -= count;
+        self.taken.fetch_add(count, Ordering::SeqCst);
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// A child that exits with status zero and offers these many bytes per pipe.
+struct Producer {
+    pipes: Vec<usize>,
+    taken: Arc<AtomicUsize>,
+}
+
+impl ChildProcess for Producer {
+    fn take_output(&mut self) -> Vec<Box<dyn AsyncRead + Unpin>> {
+        self.pipes
+            .iter()
+            .map(|&left| {
+                let taken = Arc::clone(&self.taken);
+                Box::new(Source { left, taken }) as Box<dyn AsyncRead + Unpin>
+            })
+            .collect()
+    }
+
+    async fn wait(&mut self) -> io::Result<ExitStatus> {
+        Ok(ExitStatus::from_raw(0))
+    }
+
+    fn start_kill(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Far more than the bound, small enough to be harmless if all of it is read.
+const OFFERED: usize = 4 * 1024 * 1024;
+
+/// Passes without harness code: reading to the end takes everything, so the
+/// count below tells a bounded read from a check made after buffering.
+#[tokio::test]
+async fn control_reading_to_the_end_takes_every_offered_byte() {
+    let taken = Arc::new(AtomicUsize::new(0));
+    let mut source = Source {
+        left: OFFERED,
+        taken: Arc::clone(&taken),
+    };
+    let mut all = Vec::new();
+    assert!(source.read_to_end(&mut all).await.is_ok());
+    assert_eq!(taken.load(Ordering::SeqCst), OFFERED);
+}
+
+#[tokio::test]
+async fn output_is_bounded_while_it_is_read() {
+    let limit = quick().output;
+    for pipes in [vec![OFFERED], vec![0, OFFERED], vec![OFFERED, OFFERED]] {
+        let taken = Arc::new(AtomicUsize::new(0));
+        let child = Producer {
+            pipes: pipes.clone(),
+            taken: Arc::clone(&taken),
+        };
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            supervise(Ok(child), quick(), || {}),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the producer is finite"));
+        assert!(
+            matches!(result, CommandOutcome::Failed | CommandOutcome::Uncertain),
+            "{pipes:?}"
+        );
+        // The aggregate bound, plus one read per pipe to notice the excess.
+        let taken = taken.load(Ordering::SeqCst);
+        assert!(taken <= limit + 16 * 1024, "{pipes:?}: took {taken} bytes");
+    }
+    // Control: output below the bound is returned whole.
+    let child = Producer {
+        pipes: vec![32 * 1024],
+        taken: Arc::default(),
+    };
+    let result = supervise(Ok(child), quick(), || {}).await;
+    assert_eq!(result, CommandOutcome::Completed(vec![b'x'; 32 * 1024]));
+}
+
 /// Which process operation fails.
 #[derive(Clone, Copy)]
 enum Broken {
@@ -243,6 +343,7 @@ fn no_reader(sessions: &KubernetesSessionStore) -> ReaderWatch<'_> {
         sessions,
         session_id: "none",
         subscription_id: "none",
+        latched: &|| {},
     }
 }
 
@@ -466,11 +567,12 @@ struct Reader {
 }
 
 impl Reader {
-    fn watch(&self) -> ReaderWatch<'_> {
+    fn watch<'a>(&'a self, latched: &'a dyn Fn()) -> ReaderWatch<'a> {
         ReaderWatch {
             sessions: &self.sessions,
             session_id: &self.session_id,
             subscription_id: &self.subscription_id,
+            latched,
         }
     }
 
@@ -480,17 +582,6 @@ impl Reader {
             .iter()
             .filter(|request| request.path.contains("watch=true"))
             .count()
-    }
-
-    /// Chooses what the watcher meets when it reconnects.
-    fn prepare(&self, reconnect: Reconnect) {
-        match reconnect {
-            Reconnect::Established => {}
-            Reconnect::InFlight => self
-                .server
-                .set_response(SyntheticResponse::StallWatchResponse),
-            Reconnect::BackingOff => self.server.set_transient_failures(32),
-        }
     }
 
     /// No request after now, and every connection closes.
@@ -510,6 +601,60 @@ impl Reader {
         })
         .await
         .unwrap_or_else(|_| panic!("the reader must have sent {count} watch requests"));
+    }
+
+    /// Whether the replacement stream's event arrives within `within`.
+    async fn resumed(&mut self, within: Duration) -> bool {
+        tokio::time::timeout(within, async {
+            while let Some(message) = self.receiver.messages.recv().await {
+                if matches!(&message.change, PodWatchChange::Upsert(pod) if pod.name == "resumed") {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    /// Brings the reader to one verified idle state after its first stream.
+    async fn settle(&mut self, state: Reconnect) {
+        self.reaches(1).await;
+        match state {
+            Reconnect::Established => {
+                assert!(self.resumed(Duration::from_secs(10)).await);
+            }
+            Reconnect::InFlight => {
+                self.server
+                    .set_response(SyntheticResponse::StallWatchResponse);
+                self.reaches(2).await;
+                assert!(!self.resumed(Duration::from_millis(300)).await, "held");
+                assert_eq!(self.server.active_connections(), 1, "held");
+            }
+            Reconnect::BackingOff => {
+                // An answer without an early watch branch, so that 503 applies.
+                self.server.set_response(SyntheticResponse::EmptyList);
+                self.server.set_transient_failures(32);
+                self.reaches(2).await;
+                let first = Instant::now();
+                self.reaches(3).await;
+                assert!(
+                    first.elapsed() >= Duration::from_millis(450),
+                    "the first 503 was followed by the watcher's 500 ms delay"
+                );
+                // The second 503 is written and read; the 1 s delay has begun.
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    while self.server.active_connections() > 0 {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("the refused connection must close"));
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(self.watch_requests(), 3);
+            }
+        }
+        assert!(self.receiver.terminal.try_recv().is_err(), "still running");
     }
 }
 
@@ -562,122 +707,184 @@ enum Reconnect {
     BackingOff,
 }
 
-/// Passes without harness code: the three reconnect states are reachable, and
-/// joining the session really ends the reader's traffic.
+/// Latches well inside the watcher's one second delay.
+fn prompt() -> CommandLimits {
+    CommandLimits {
+        run: Duration::from_millis(200),
+        ..quick()
+    }
+}
+
+const STATES: [Reconnect; 3] = [
+    Reconnect::Established,
+    Reconnect::InFlight,
+    Reconnect::BackingOff,
+];
+
+/// Passes without harness code: each state is really reached, and joining the
+/// session ends the reader's traffic.
 #[tokio::test]
 async fn control_each_reconnect_state_is_reached_and_a_join_ends_it() {
-    for reconnect in [
-        Reconnect::Established,
-        Reconnect::InFlight,
-        Reconnect::BackingOff,
-    ] {
+    for state in STATES {
         let mut reader = reader().await;
-        reader.reaches(1).await;
-        reader.prepare(reconnect);
-        reader.reaches(2).await;
-        assert!(
-            reader.receiver.terminal.try_recv().is_err(),
-            "{reconnect:?}"
-        );
+        reader.settle(state).await;
         assert_eq!(reader.sessions.close(&reader.session_id).await, Ok(true));
-        assert!(reader.receiver.terminal.try_recv().is_ok(), "{reconnect:?}");
-        reader.quiet(&format!("{reconnect:?}")).await;
+        assert_eq!(
+            reader.receiver.terminal.try_recv(),
+            Ok(PodWatchEnd::Stopped),
+            "{state:?}"
+        );
+        reader.quiet(&format!("{state:?}")).await;
         reader.server.stop().await;
     }
 }
 
+/// Both request logs are counted at the latch, at the return of the joined call
+/// and again after a window. Proven only for a watcher that is idle at the
+/// latch; a reconnect racing the signal is outside what the harness controls.
 #[tokio::test]
-async fn an_uncertain_end_joins_the_competing_reconnect_before_returning() {
-    for reconnect in [
-        Reconnect::Established,
-        Reconnect::InFlight,
-        Reconnect::BackingOff,
-    ] {
-        let mut reader = reader().await;
-        reader.reaches(1).await;
-        reader.prepare(reconnect);
+async fn no_request_on_either_path_from_the_latch_on() {
+    for state in STATES {
         let api = Api::new();
+        let latches = Cell::new(0);
+        let at_latch = Cell::new((0, 0));
+        let mut server_end = 0;
         let mut admin_sent = 0;
         let failure = failed(
             owned(&api, limits(), async |fixture| {
-                if !matches!(reconnect, Reconnect::BackingOff) {
-                    reader.reaches(2).await;
-                }
+                // Started here, so that setup cannot outrun the chosen state.
+                let mut reader = reader().await;
+                reader.settle(state).await;
+                let server = &reader.server;
+                let latch = || {
+                    latches.set(latches.get() + 1);
+                    at_latch.set((api.requests().len(), server.requests().len()));
+                };
                 admin_sent = api.requests().len();
                 let ended = fixture
-                    .interrupt_sockets(sh(HANG), sh("exit 0"), quick(), reader.watch())
+                    .interrupt_sockets(sh(HANG), sh("exit 0"), prompt(), reader.watch(&latch))
                     .await;
+                assert_eq!(latches.get(), 1, "{state:?}");
                 // Already finished when the call returns: no wait, no yield.
-                let end: Result<PodWatchEnd, _> = reader.receiver.terminal.try_recv();
-                assert!(end.is_ok(), "{reconnect:?}: the watch task was not joined");
+                let end = reader.receiver.terminal.try_recv();
+                assert_eq!(end, Ok(PodWatchEnd::Stopped), "{state:?}: not joined");
+                let (admin, watched) = at_latch.get();
+                assert_eq!(api.requests().len(), admin, "{state:?}: admin, joined");
+                assert_eq!(reader.server.requests().len(), watched, "{state:?}: joined");
+                assert_eq!(
+                    reader.sessions.close(&reader.session_id).await,
+                    Ok(false),
+                    "{state:?}: the session is already closed"
+                );
+                reader.quiet(&format!("{state:?}")).await;
+                assert_eq!(reader.server.requests().len(), watched, "{state:?}: later");
+                server_end = watched;
+                reader.server.stop().await;
                 ended
             })
             .await,
         );
         assert_eq!(failure.cleanup.map(|f| f.cause), Some(Cause::Unresolved));
-        assert_eq!(api.requests().len(), admin_sent, "{reconnect:?}");
         assert_eq!(
-            reader.sessions.close(&reader.session_id).await,
-            Ok(false),
-            "{reconnect:?}: the session is already closed"
+            api.requests().len(),
+            at_latch.get().0,
+            "{state:?}: afterwards"
         );
-        reader.quiet(&format!("{reconnect:?}")).await;
-        reader.server.stop().await;
+        // Nor during the command itself, before the latch.
+        assert_eq!(api.requests().len(), admin_sent, "{state:?}: during");
+        assert!(server_end > 0, "{state:?}: the reader had sent requests");
     }
 }
 
+/// The delivery join outlasts both the setup limit and the five-second shutdown
+/// limit. The call may not return before it completed, and the dispatch gate
+/// stays closed meanwhile.
 #[tokio::test]
-async fn a_slow_join_is_retained_until_it_completes() {
-    let mut reader = reader().await;
-    reader.reaches(2).await;
-    let finished = Arc::new(AtomicBool::new(false));
-    let (release, held) = tokio::sync::oneshot::channel::<()>();
-    let flag = Arc::clone(&finished);
-    let mut delivery = Some(tokio::spawn(async move {
-        let _ = held.await;
-        flag.store(true, Ordering::SeqCst);
-    }));
-    reader
-        .sessions
-        .attach_watch_delivery(&reader.session_id, &reader.subscription_id, &mut delivery)
-        .unwrap_or_else(|_| panic!("the delivery task must attach"));
-    let releaser = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(2500)).await;
-        let _ = release.send(());
-    });
+async fn a_join_held_past_its_deadlines_is_retained_until_it_completes() {
     let api = Api::new();
+    let latches = Cell::new(0);
+    let at_latch = Cell::new((0, 0));
+    let finished = Arc::new(AtomicBool::new(false));
+    let mut admin_sent = 0;
+    let short = Limits {
+        setup: Duration::from_secs(3),
+        ..limits()
+    };
     let failure = failed(
-        owned(&api, limits(), async |fixture| {
-            let ended = fixture
-                .interrupt_sockets(sh(HANG), sh("exit 0"), quick(), reader.watch())
-                .await;
-            assert!(
-                finished.load(Ordering::SeqCst),
-                "returned while a reader task was still running"
+        owned(&api, short, async |fixture| {
+            let mut reader = reader().await;
+            reader.settle(Reconnect::Established).await;
+            let (release, held) = tokio::sync::oneshot::channel::<()>();
+            let flag = Arc::clone(&finished);
+            let mut delivery = Some(tokio::spawn(async move {
+                let _ = held.await;
+                flag.store(true, Ordering::SeqCst);
+            }));
+            reader
+                .sessions
+                .attach_watch_delivery(&reader.session_id, &reader.subscription_id, &mut delivery)
+                .unwrap_or_else(|_| panic!("the delivery task must attach"));
+            let server = &reader.server;
+            let latch = || {
+                latches.set(latches.get() + 1);
+                at_latch.set((api.requests().len(), server.requests().len()));
+            };
+            admin_sent = api.requests().len();
+            let interrupted =
+                fixture.interrupt_sockets(sh(HANG), sh("exit 0"), prompt(), reader.watch(&latch));
+            let releaser = async {
+                tokio::time::sleep(Duration::from_secs(7)).await;
+                // Still held, after both limits: nothing was sent meanwhile.
+                assert_eq!(latches.get(), 1);
+                assert_eq!(
+                    (api.requests().len(), server.requests().len()),
+                    at_latch.get()
+                );
+                assert!(release.send(()).is_ok(), "the join was not dropped");
+            };
+            let returned = async {
+                let ended = interrupted.await;
+                assert!(
+                    finished.load(Ordering::SeqCst),
+                    "returned while a reader task was still running"
+                );
+                ended
+            };
+            let (ended, ()) = tokio::join!(returned, releaser);
+            assert_eq!(
+                reader.receiver.terminal.try_recv(),
+                Ok(PodWatchEnd::Stopped)
             );
-            assert!(reader.receiver.terminal.try_recv().is_ok());
+            assert_eq!(
+                (api.requests().len(), reader.server.requests().len()),
+                at_latch.get()
+            );
+            reader.server.stop().await;
             ended
         })
         .await,
     );
     assert_eq!(failure.cleanup.map(|f| f.cause), Some(Cause::Unresolved));
-    assert!(releaser.await.is_ok());
-    reader.server.stop().await;
+    assert_eq!(api.requests().len(), at_latch.get().0);
+    assert_eq!(api.requests().len(), admin_sent);
 }
 
 #[tokio::test]
 async fn a_successful_command_leaves_the_reader_running() {
     let mut reader = reader().await;
-    reader.reaches(2).await;
+    reader.settle(Reconnect::Established).await;
     let api = Api::new();
+    let latches = Cell::new(0);
+    let latch = || latches.set(latches.get() + 1);
     succeeded(
         owned(&api, limits(), async |fixture| {
             fixture
-                .interrupt_sockets(sh(ACTIVE), sh("exit 0"), quick(), reader.watch())
+                .interrupt_sockets(sh(ACTIVE), sh("exit 0"), quick(), reader.watch(&latch))
                 .await
         })
         .await,
     );
+    assert_eq!(latches.get(), 0, "a certain end never latches");
     assert!(reader.receiver.terminal.try_recv().is_err());
     assert_eq!(
         reader.sessions.close(&reader.session_id).await,

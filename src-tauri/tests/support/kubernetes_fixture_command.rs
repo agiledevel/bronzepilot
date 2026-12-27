@@ -66,6 +66,11 @@ pub(super) struct ReaderWatch<'a> {
     pub(super) session_id: &'a str,
     /// Its Pod watch.
     pub(super) subscription_id: &'a str,
+    /// The latch of an uncertain end. Called once, synchronously, after the
+    /// dispatch gate is closed and the watch's cancellation was signalled, and
+    /// before any await or attempt to end or reap the command. Never called
+    /// for a certain end.
+    pub(super) latched: &'a dyn Fn(),
 }
 
 /// Supervises one spawn result. `on_uncertain` runs once, as soon as the end is
