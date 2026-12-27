@@ -407,6 +407,17 @@ enum OnStop {
     Rejects,
 }
 
+/// What is queued before the resume, once the marker is out.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BeforeResume {
+    /// The successor, right behind the marker.
+    Successor,
+    /// The successor, during the next identity check.
+    SuccessorAtCheck,
+    /// A clean stream end, together with the marker.
+    StreamEnd,
+}
+
 #[derive(Clone)]
 struct Script {
     processes: Vec<WorkerProcess>,
@@ -438,6 +449,12 @@ struct Script {
     replaced_before: Option<Signal>,
     /// Matching panics from this long after the trigger, once or every time.
     identity_panic: Option<(Duration, bool)>,
+    before_resume: Option<BeforeResume>,
+    /// The successor follows CONT by this long; zero queues it inside the call.
+    successor_after_resume: Option<Duration>,
+    /// A further current projection this long after the stop; the marker then
+    /// repeats its sequence.
+    current_after_stop: Option<Duration>,
 }
 
 const WORKER: WorkerProcess = WorkerProcess {
@@ -470,6 +487,9 @@ fn stall() -> Script {
         revive_after: None,
         replaced_before: None,
         identity_panic: None,
+        before_resume: None,
+        successor_after_resume: None,
+        current_after_stop: None,
     }
 }
 
@@ -483,6 +503,7 @@ struct State {
     /// Start time of every instance that received a signal.
     delivered: Vec<(u64, Signal)>,
     resumed: bool,
+    successor_at_check: bool,
     identity_panicked: bool,
     events: Option<mpsc::UnboundedSender<TalosProbeEventDto>>,
     end: Option<oneshot::Sender<End>>,
@@ -555,8 +576,20 @@ async fn play(state: Arc<Mutex<State>>, script: Script, from: Instant, sequence:
         sleep_until(from + offset).await;
         return finish(&state, End::Clean);
     }
+    let mut last = sequence;
+    if let Some(delay) = script.current_after_stop {
+        sleep_until(from + delay).await;
+        last += 1;
+        emit(&state, data(last, 1, false, "running"));
+    }
     sleep_until(from + script.marker).await;
-    emit(&state, stale(sequence, 1));
+    emit(&state, stale(last, 1));
+    match script.before_resume {
+        Some(BeforeResume::Successor) => emit(&state, successor()),
+        Some(BeforeResume::SuccessorAtCheck) => lock(&state).successor_at_check = true,
+        Some(BeforeResume::StreamEnd) => finish(&state, End::Clean),
+        None => {}
+    }
     match script.after {
         After::Nothing | After::ReplacesOnResume | After::Ends(_) => {}
         After::Exhausts(offset) => {
@@ -629,6 +662,9 @@ impl CaseWorld for World {
             panics || late
         };
         assert!(!panics, "scripted panic while matching the worker");
+        if std::mem::take(&mut lock(&self.state).successor_at_check) {
+            emit(&self.state, successor());
+        }
         lock(&self.state)
             .processes
             .clone()
@@ -727,6 +763,17 @@ impl CaseWorld for World {
             }
             Signal::Continue => {
                 lock(&self.state).resumed = true;
+                match script.successor_after_resume {
+                    Some(Duration::ZERO) => emit(&self.state, successor()),
+                    Some(delay) => {
+                        let state = Arc::clone(&self.state);
+                        tokio::spawn(async move {
+                            sleep(delay).await;
+                            emit(&state, successor());
+                        });
+                    }
+                    None => {}
+                }
                 if script.resume == Reply::Works {
                     self.set_stopped(false);
                     if matches!(script.after, After::ReplacesOnResume) {
@@ -759,6 +806,7 @@ impl CaseWorld for World {
         state.streams += 1;
         state.trigger = None;
         state.resumed = false;
+        state.successor_at_check = false;
         state.events = Some(events_sender.clone());
         state.end = Some(end_sender);
         drop(state);
@@ -1908,4 +1956,193 @@ fn every_live_entry_only_calls_the_guard() {
         let result = only_calls_the_guard(source, name, case);
         assert_eq!(result, Ok(()), "{name}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Receipt order at the resume (row 18)
+// ---------------------------------------------------------------------------
+
+fn successor() -> TalosProbeEventDto {
+    data(1, 2, true, "running")
+}
+
+/// Passing control: the fake queues before, during and after CONT as scripted.
+/// The order it proves holds only on the current-thread runtime, where every
+/// send here is synchronous and no other thread can add to the queue.
+#[tokio::test(start_paused = true)]
+async fn receipt_order_control() {
+    assert_eq!(
+        tokio::runtime::Handle::current().runtime_flavor(),
+        tokio::runtime::RuntimeFlavor::CurrentThread
+    );
+    for queued in [
+        BeforeResume::Successor,
+        BeforeResume::SuccessorAtCheck,
+        BeforeResume::StreamEnd,
+    ] {
+        let world = World::new(vec![Script {
+            before_resume: Some(queued),
+            after: After::Nothing,
+            ..stall()
+        }]);
+        let mut stream = world.start_stream();
+        assert!(stream.events.recv().await.is_some());
+        assert_eq!(world.start_signal(WORKER, Signal::Stop).await, Ok(true));
+        let marker = stream.events.recv().await;
+        assert_eq!(
+            marker.map(|event| event.state),
+            Some(TalosProbeState::Stale)
+        );
+        match queued {
+            BeforeResume::Successor => {
+                assert_eq!(stream.events.try_recv().ok(), Some(successor()));
+                assert!(stream.end.try_recv().is_err());
+            }
+            BeforeResume::SuccessorAtCheck => {
+                assert!(stream.events.try_recv().is_err());
+                let _ = world.worker_processes();
+                assert_eq!(stream.events.try_recv().ok(), Some(successor()));
+                let _ = world.worker_processes();
+                assert!(stream.events.try_recv().is_err(), "queued once");
+            }
+            BeforeResume::StreamEnd => {
+                assert!(stream.events.try_recv().is_err());
+                assert_eq!(stream.end.try_recv(), Ok(End::Clean));
+            }
+        }
+    }
+
+    for delay in [Duration::ZERO, ms(19_990)] {
+        let world = World::new(vec![Script {
+            successor_after_resume: Some(delay),
+            after: After::Nothing,
+            ..stall()
+        }]);
+        let mut stream = world.start_stream();
+        assert!(stream.events.recv().await.is_some());
+        assert_eq!(world.start_signal(WORKER, Signal::Stop).await, Ok(true));
+        assert!(stream.events.recv().await.is_some());
+        assert!(stream.events.try_recv().is_err(), "nothing before CONT");
+        let resumed = Instant::now();
+        let command = world.start_signal(WORKER, Signal::Continue);
+        assert_eq!(
+            lock(&world.state).delivered.last(),
+            Some(&(WORKER.start_time, Signal::Continue))
+        );
+        if delay.is_zero() {
+            assert_eq!(stream.events.try_recv().ok(), Some(successor()));
+        } else {
+            assert!(stream.events.try_recv().is_err());
+            assert_eq!(stream.events.recv().await, Some(successor()));
+        }
+        assert_eq!(resumed.elapsed(), delay);
+        assert_eq!(command.await, Ok(true));
+    }
+
+    let world = World::new(vec![Script {
+        current_after_stop: Some(ms(100)),
+        seen_stopped_after: ms(1_900),
+        marker: ms(45_100),
+        ..stall()
+    }]);
+    let mut stream = world.start_stream();
+    assert!(stream.events.recv().await.is_some());
+    let stopped = Instant::now();
+    assert_eq!(world.start_signal(WORKER, Signal::Stop).await, Ok(true));
+    let current = stream.events.recv().await;
+    assert_eq!(current.map(|event| event.sequence), Some("1".to_owned()));
+    assert_eq!(stopped.elapsed(), ms(100));
+    assert!(!world.worker_stopped());
+    assert_eq!(stream.events.recv().await, Some(stale(1, 1)));
+    assert_eq!(stopped.elapsed(), ms(45_100));
+    assert!(world.worker_stopped());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replacement_queued_before_the_resume_never_counts() {
+    let mut seen = Vec::new();
+    let mut required = Vec::new();
+    for (label, queued, after) in [
+        ("behind the marker", BeforeResume::Successor, None),
+        ("during the check", BeforeResume::SuccessorAtCheck, None),
+        ("stream end", BeforeResume::StreamEnd, Some(Duration::ZERO)),
+        (
+            "good snapshot later",
+            BeforeResume::Successor,
+            Some(Duration::ZERO),
+        ),
+    ] {
+        let world = World::new(vec![Script {
+            before_resume: Some(queued),
+            successor_after_resume: after,
+            after: After::Nothing,
+            ..stall()
+        }]);
+        let (report, _) = one(&world, Case::StallResume).await;
+        let resumes = lock(&world.state)
+            .delivered
+            .iter()
+            .filter(|&&(_, signal)| signal == Signal::Continue)
+            .count();
+        seen.push((
+            label,
+            report.verdict,
+            report.cause,
+            report.cleanup.state,
+            resumes,
+            world.worker_stopped(),
+        ));
+        required.push((
+            label,
+            Verdict::Failed,
+            Cause::BadResult,
+            CleanupState::Resolved,
+            1,
+            false,
+        ));
+    }
+    assert_eq!(seen, required);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_replacement_after_the_resume_counts() {
+    for (delay, verdict) in [
+        (Duration::ZERO, Verdict::Pass),
+        (ms(19_990), Verdict::Pass),
+        (ms(20_010), Verdict::Failed),
+    ] {
+        let world = World::new(vec![Script {
+            successor_after_resume: Some(delay),
+            after: After::Nothing,
+            ..stall()
+        }]);
+        let (report, _) = one(&world, Case::StallResume).await;
+        assert_clean(&report, verdict);
+        assert_eq!(world.count(Call::Resume), 1, "{delay:?}");
+        assert!(!world.worker_stopped());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn receipt_time_does_not_wait_for_the_runner() {
+    let mut seen = Vec::new();
+    let mut measured = Vec::new();
+    for silence in [45_000, 45_050] {
+        let world = World::new(vec![Script {
+            current_after_stop: Some(ms(100)),
+            seen_stopped_after: ms(1_900),
+            marker: ms(100 + silence),
+            ..stall()
+        }]);
+        let (report, _) = one(&world, Case::StallExhaustion).await;
+        assert_eq!(report.cleanup.state, CleanupState::Resolved, "{report:?}");
+        let marker = report.millis.get("marker").copied().unwrap_or_default();
+        measured.push(marker);
+        seen.push((report.verdict, marker.abs_diff(silence) <= 10));
+    }
+    assert_eq!(
+        seen,
+        [(Verdict::Pass, true), (Verdict::Review, true)],
+        "marker times: {measured:?}"
+    );
 }
