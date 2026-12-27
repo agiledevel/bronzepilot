@@ -174,10 +174,10 @@ impl GateEnvironment for World {
             vector.executable.into(),
             vector.arguments.iter().map(|s| (*s).into()).collect(),
         ));
-        if self.hold_operation == Some(operation) {
-            if let Some(probe) = &self.runner_probe {
-                probe.running.wait().await;
-            }
+        if self.hold_operation == Some(operation)
+            && let Some(probe) = &self.runner_probe
+        {
+            probe.running.wait().await;
         }
         let started = operation != SocketOperation::Reset || self.reset_started;
         Observation {
@@ -238,7 +238,7 @@ async fn inspect(gate: &mut Gate, world: &mut World, count: u64) -> Vec<u8> {
     let counted = gate
         .frame(&[1, 1], world)
         .await
-        .expect("authorized inspection must succeed");
+        .unwrap_or_else(|error| panic!("authorized inspection must succeed: {error:?}"));
     assert_eq!(counted.len(), 26);
     assert_eq!(&counted[..2], &[1, 2]);
     assert_eq!(&counted[2..10], &count.to_be_bytes());
@@ -402,7 +402,9 @@ async fn helper_inspection_refusals_never_dispatch_reset() {
         }
         let result = gate.frame(&[1, 1], &mut world).await;
         if case == 5 {
-            let counted = result.expect("zero count must be recorded and reported");
+            let counted = result.unwrap_or_else(|error| {
+                panic!("zero count must be recorded and reported: {error:?}")
+            });
             assert_eq!(&counted[2..10], &0_u64.to_be_bytes());
             let mut commit = counted;
             commit[1] = 3;
@@ -421,8 +423,10 @@ async fn helper_rechecks_every_authority_before_each_dispatch() {
     authorized_exchange().await;
     for check in CHECKS {
         let mut gate = Gate::new();
-        let mut world = World::default();
-        world.denied = Some(check);
+        let mut world = World {
+            denied: Some(check),
+            ..World::default()
+        };
         assert!(gate.frame(&[1, 1], &mut world).await.is_err());
         assert!(world.calls.is_empty(), "{check:?}");
         let mut gate = Gate::new();
@@ -673,10 +677,10 @@ impl Transport for SyntheticPeer {
             let (gate, world) = lease.parts();
             gate.eof(world).await
         };
-        if matches!(fault, Some(PeerFault::CancelAfterDispatch)) {
-            if let Some(cancel) = &self.0.borrow().cancel {
-                let _ = cancel.send(true);
-            }
+        if matches!(fault, Some(PeerFault::CancelAfterDispatch))
+            && let Some(cancel) = &self.0.borrow().cancel
+        {
+            let _ = cancel.send(true);
         }
         if matches!(fault, Some(PeerFault::StalledTerminalEof)) {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -1058,7 +1062,9 @@ async fn harness_uncertain(fault: PeerFault) {
         }
     })
     .await;
-    let failure = result.expect_err("uncertain settlement cannot succeed");
+    let failure = result
+        .err()
+        .unwrap_or_else(|| panic!("uncertain settlement cannot succeed"));
     assert_eq!(
         failure.run.map(|failure| failure.cause),
         Some(Cause::Unresolved)
@@ -1259,7 +1265,9 @@ async fn harness_accepts_authenticated_nonstart_as_certain_refusal() {
             .await
     })
     .await;
-    let failure = result.expect_err("a non-start is not a successful reset");
+    let failure = result
+        .err()
+        .unwrap_or_else(|| panic!("a non-start is not a successful reset"));
     assert_eq!(
         failure.run.map(|failure| failure.cause),
         Some(Cause::Failed)
@@ -1733,7 +1741,9 @@ async fn owned_uncertainty_holds_the_named_reader_join_past_escalation() {
         assert_eq!(*events.borrow(), ["stop-cutoff", "join-start", "escalate"]);
         assert_eq!(
             api.requests().len(),
-            requests_at_latch.get().expect("cutoff must precede join")
+            requests_at_latch
+                .get()
+                .unwrap_or_else(|| panic!("cutoff must precede join"))
         );
         assert!(
             release.send(()).is_ok(),
@@ -1741,7 +1751,9 @@ async fn owned_uncertainty_holds_the_named_reader_join_past_escalation() {
         );
     };
     let (result, ()) = tokio::join!(run, control);
-    let failure = result.expect_err("uncertainty must survive late join success");
+    let failure = result
+        .err()
+        .unwrap_or_else(|| panic!("uncertainty must survive late join success"));
     assert_eq!(
         failure.cleanup.map(|failure| failure.cause),
         Some(Cause::Unresolved)
@@ -1865,7 +1877,9 @@ async fn owned_blocked_existing_reporter(block_at: BlockAt) {
     tokio::time::advance(Duration::from_millis(1)).await;
     let result = tokio::time::timeout(Duration::from_millis(1), &mut run)
         .await
-        .expect("owned F4 must complete cancellation and join at the deadline");
+        .unwrap_or_else(|error| {
+            panic!("owned F4 must complete cancellation and join at the deadline: {error:?}")
+        });
     assert!(result.is_err());
     assert_eq!(
         io_state.borrow().active,
@@ -1966,8 +1980,10 @@ async fn owned_client_rejects_an_early_terminal_without_writing_commit() {
 async fn helper_accepts_the_exact_aggregate_capture_limit() {
     authorized_exchange().await;
     let mut gate = Gate::new();
-    let mut world = World::default();
-    world.output = vec![b'\n'; 32_767];
+    let mut world = World {
+        output: vec![b'\n'; 32_767],
+        ..World::default()
+    };
     world.output.push(b'x');
     world.stderr = vec![b'x'; 32_768];
     let commit = inspect(&mut gate, &mut world, 1).await;
@@ -2113,7 +2129,9 @@ async fn owned_pending_transport(fault: PeerFault, stop_ms: u64) {
         std::task::Poll::Ready(result) => result,
         std::task::Poll::Pending => tokio::time::timeout(Duration::from_millis(1), &mut run)
             .await
-            .expect("pending transport must be cancelled and settled"),
+            .unwrap_or_else(|error| {
+                panic!("pending transport must be cancelled and settled: {error:?}")
+            }),
     };
     assert!(result.is_err());
     assert!(!hold.active.get());
@@ -2205,7 +2223,7 @@ async fn held_helper_operation(operation: SocketOperation, stop_ms: u64) {
     tokio::time::advance(Duration::from_millis(1)).await;
     tokio::time::timeout(Duration::from_millis(1), &mut task)
         .await
-        .expect("reap must end within its five-second bound");
+        .unwrap_or_else(|error| panic!("reap must end within its five-second bound: {error:?}"));
     assert!(!probe.running.active.get());
     assert!(!probe.reap.active.get());
     probe.running.release.notify_one();
